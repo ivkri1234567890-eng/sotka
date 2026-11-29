@@ -1,10 +1,14 @@
 function engMarkers(p,r,map,size){
  if(!p)return '';
- return Eng.items(p).map((e,n)=>{
+ const occupied=[];
+ return Eng.items(p).map(e=>{
   const a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r?.id||!Eng.visible(p,e))return '';
-  const [x,y]=map(a.xy);
-  return '<g data-eng-marker="'+esc(e.id)+'"><circle cx="'+x+'" cy="'+y+'" r="'+size+'" fill="'+Eng.tone(e)+'"/>'+tx27(x,y+size*.36,Eng.marker(p,e),{s:size*.7,c:'#fff',mid:1})+'</g>';
+  const [x,y]=map(a.xy),label=Eng.marker(p,e),font=size<=2?2.1:size*1.15,width=label.length*font*.62+font*.7,height=font*1.5,left=x+size*.8;
+  let top=y-size-height;
+  while(occupied.some(q=>left<q[0]+q[2]&&left+width>q[0]&&top<q[1]+q[3]&&top+height>q[1]))top-=height+size*.3;
+  occupied.push([left,top,width,height]);
+  return '<g data-eng-marker="'+esc(e.id)+'"><path d="M '+x+' '+y+' L '+left+' '+(top+height/2)+'" stroke="'+Eng.tone(e)+'" stroke-width="'+size*.12+'"/><circle cx="'+x+'" cy="'+y+'" r="'+size*.55+'" fill="'+Eng.tone(e)+'"/><rect x="'+left+'" y="'+top+'" width="'+width+'" height="'+height+'" rx="'+size*.3+'" fill="'+Eng.tone(e)+'"/>'+tx27(left+font*.35,top+font*1.12,label,{s:font,c:'#fff',a:'start'})+'</g>';
  }).join('');
 }
 function engElev(p,r,i,X,Y,k){
@@ -40,7 +44,7 @@ function engTable(p){
  return pages;
 }
 async function engPhotoSheets(p){
- const photos=p.rooms.flatMap(r=>(r.photos||[]).map(f=>({id:f.id,title:r.name+(f.wall?' · стена '+f.wall:' · общее фото')}))).concat(p.engMedia?.photos||[]),pages=[];
+ const photos=p.rooms.flatMap(r=>(r.photos||[]).map(f=>({id:f.id,title:r.name+(f.wall?' · стена '+f.wall:' · общее фото')+(f.purpose==='window'?' · вид из окна':'')+(f.caption?' · '+f.caption:'')}))).concat(p.engMedia?.photos||[]),pages=[];
  for(let i=0;i<photos.length;i+=4){
   let body=tx27(16,16,'Фотофиксация объекта',{s:5,a:'start'});
   for(const [j,f] of photos.slice(i,i+4).entries()){
@@ -48,7 +52,7 @@ async function engPhotoSheets(p){
    const names=f.title?[f.title]:Eng.items(p).filter(e=>f.elements?.includes(e.id)).map(e=>Eng.marker(p,e)+' · '+Eng.label(e));
    const record=await PHDB.get(f.id);
    if(!record)throw Error('Отсутствует фото '+f.id);
-   body+=tx27(x,y,names.join(', ').slice(0,78),{s:3.2,a:'start'});
+   body+=tx27(x,y,names.concat(f.caption||[]).join(', ').slice(0,110),{s:3.2,a:'start'});
    if(record.data&&record.data.startsWith('data:image/jpeg;base64,'))body+='<image x="'+x+'" y="'+(y+4)+'" width="185" height="112" xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="'+record.data+'"/>';
    else body+=tx27(x,y+20,'Оригинал приложен в ZIP. Предпросмотр формата недоступен.',{s:2.7,a:'start'});
   }

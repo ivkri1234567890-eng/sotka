@@ -37,11 +37,12 @@ const Eng = (() => {
     let next=Number.isSafeInteger(p.engineeringNextMark)&&p.engineeringNextMark>0?p.engineeringNextMark:1;
     const used=new Set();
     for(const e of list){if(Number.isSafeInteger(e.markNo)&&e.markNo>0&&!used.has(e.markNo)){used.add(e.markNo);next=Math.max(next,e.markNo+1)}else delete e.markNo;}
+    if(next+list.length>=Number.MAX_SAFE_INTEGER)throw Error('Недопустимый счётчик инженерных номеров');
     for(const e of list){if(!e.markNo){while(used.has(next))next++;e.markNo=next++;used.add(e.markNo)}}
     if(list.length||p.engineeringNextMark)p.engineeringNextMark=next;
     return list;
   }
-  const marker=(p,e)=>{items(p);return 'И-'+String(e.markNo||0).padStart(3,'0')};
+  const marker=(p,e)=>{if(!Number.isSafeInteger(e.markNo)||e.markNo<=0)items(p);return 'И-'+String(e.markNo||0).padStart(3,'0')};
   const opt=(v,t,cur)=>'<option value="'+esc(v)+'" '+(String(cur)===String(v)?'selected':'')+'>'+esc(t)+'</option>';
   const opts=(arr,cur)=>arr.map(v=>opt(v,v,cur)).join('');
   const tone=e=>colors[Object.keys(groups).indexOf(e.group)]||'#555';
@@ -70,9 +71,11 @@ const Eng = (() => {
     if(p.engineering==null&&!p.engMedia)return;
     if(p.engMedia?.photos?.length&&!p.engineering?.length)throw Error('У фото нет инженерных элементов');
     if(!Array.isArray(p.engineering)||p.engineering.length>10000)throw Error('Повреждён инженерный список');
+    if(p.engineeringNextMark!=null&&(!Number.isSafeInteger(p.engineeringNextMark)||p.engineeringNextMark<=0||p.engineeringNextMark>=Number.MAX_SAFE_INTEGER-20000))throw Error('Повреждён счётчик инженерных элементов');
     const ids=new Set();
     for(const e of p.engineering){
       if(!e||typeof e.id!=='string'||!/^[\w-]{1,80}$/.test(e.id)||ids.has(e.id)||!Object.hasOwn(groups,e.group)||typeof e.type!=='string')throw Error('Повреждён инженерный элемент');
+      if(e.markNo!=null&&(!Number.isSafeInteger(e.markNo)||e.markNo<=0||e.markNo>=Number.MAX_SAFE_INTEGER-20000))throw Error('Повреждён номер инженерного элемента');
       ids.add(e.id);
       for(const k of [...Object.keys(fields),'slope'])if(e[k]!=null&&!Number.isFinite(e[k]))throw Error('Повреждён инженерный размер');
     }
@@ -132,7 +135,7 @@ const Eng = (() => {
       const record=await PHDB.get(f.id);if(!record)throw Error('Файл фотографии отсутствует на устройстве');
       const d=document.createElement('dialog');d.className='eng-dialog';const e=items(p).find(e=>e.id===b.dataset.owner);
       d.innerHTML='<h3></h3><div class="image"></div><p></p><div class="chips"><button class="chip" data-remove>Убрать из карточки</button><button class="btn" data-close>Закрыть</button></div>';
-      d.querySelector('h3').textContent=label(e);d.querySelector('p').textContent=[record.name,f.ts?new Date(f.ts).toLocaleDateString('ru-RU'):''].filter(Boolean).join(' · ');
+      d.querySelector('h3').textContent=marker(p,e)+' · '+label(e);d.querySelector('p').textContent=[record.name,f.ts?new Date(f.ts).toLocaleDateString('ru-RU'):''].filter(Boolean).join(' · ');
       const im=document.createElement('img');im.style.cssText='display:block;max-width:100%;max-height:55vh;object-fit:contain';im.alt='Инженерное фото';let url;
       if(record.original)url=URL.createObjectURL(record.original);
       if(record.data||url){im.src=record.data||url;d.querySelector('.image').append(im)}
@@ -144,7 +147,7 @@ const Eng = (() => {
         if(!commit(p,()=>p.engMedia={...p.engMedia,photos:next}))return;
         if(!DB.projects.some(p=>mediaOwners(p).some(r=>r.photos?.some(ph=>ph.id===f.id))))PHDB.removeAll([f.id]).catch(storageStatus);
         d.close();render();
-      };document.body.append(d);d.showModal();
+      };if(window.Survey)Survey.photoFields(p,f,d);document.body.append(d);d.showModal();
     }catch(error){storageStatus(error)}
   });
   function editor(p,source,{chooseType=false,chooseRoom=false}={}){
@@ -193,12 +196,12 @@ const Eng = (() => {
       const extraDiameter=!pipe&&(e.diameter!=null||['water','waste','heat','gas','air'].includes(e.group));
       form.querySelector('h3').textContent=chooseType?'Инженерная коммуникация':(e.name||typeTitle(e));
       form.querySelector('.eng-fields').innerHTML=(chooseType?category:'')+(chooseRoom?room:'')+position+
-        size('height',pipe?'От пола до центра трубы':'Высота от пола')+(pipe?size('diameter','Диаметр трубы'):'')+
+        size('height',pipe?'От пола до центра трубы':'Высота от пола')+(pipe?size('diameter','Диаметр трубы'):'')+(e.group==='waste'?sel('base','Высота измерена от',opts([...new Set(['Чистовой','Черновой','Стяжка','Перекрытие','Другой уровень',e.base].filter(Boolean))],e.base)):'')+
         '<details'+(expanded?' open':'')+'><summary>Дополнительно</summary><div class="eng-fields">'+
         (chooseType?'':category)+input('name','Название',e.name)+(chooseRoom?'':room)+sel('surface','Поверхность',opts(surfaces,e.surface))+
         input('zone',p.kind==='house'?'Зона дома или участка':'Зона',e.zone)+sel('floor','Этаж зоны',opt('',e.room?'По помещению':'Первый этаж / общий уровень',e.floor)+(p.floors||[]).map(f=>opt(f.id,f.name,e.floor)).join(''))+
         ['width','sizeH','depth','projection'].map(k=>size(k)).join('')+(extraDiameter?size('diameter'):'')+
-        sel('base','Уровень отсчёта',opts(['Чистовой','Черновой'],e.base))+input('direction','Направление',e.direction)+(e.group==='waste'?size('slope','Измеренный уклон'):'')+
+        (e.group==='waste'?'':sel('base','Уровень отсчёта',opts([...new Set(['Чистовой','Черновой','Стяжка','Перекрытие','Другой уровень',e.base].filter(Boolean))],e.base)))+input('baseNote','Описание уровня отсчёта',e.baseNote)+input('direction','Направление',e.direction)+(e.group==='waste'?size('slope','Измеренный уклон'):'')+
         sel('accuracy','Точность',opts(accuracy,e.accuracy))+sel('status','Состояние',opts(statuses,e.status))+input('comment','Комментарий',e.comment)+'<label class="eng-check"><input type="checkbox" name="visible" '+(e.visible?'checked':'')+'> Показывать на чертежах</label></div></details>';
     }
     form.onchange=ev=>{

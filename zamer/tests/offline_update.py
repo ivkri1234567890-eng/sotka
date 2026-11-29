@@ -55,7 +55,7 @@ def run(pw, server, root, profile):
         old_photo = page.evaluate('phData27("legacy")')
         assert old_photo.startswith('data:image/jpeg;')
         source = Path(__file__).resolve().parents[1]
-        for name in ('index.html', 'sw.js', 'media-zip.js', 'engineering.js', 'eng-views.js', 'drawing-dialog.js', 'drawing-project.js', 'drawing-reader.js', 'pdf-local.js', 'pdf-worker.js'):
+        for name in ('index.html', 'sw.js', 'media-zip.js', 'engineering.js', 'eng-views.js', 'drawing-dialog.js', 'drawing-project.js', 'drawing-reader.js', 'pdf-local.js', 'pdf-worker.js', 'survey-links.js', 'survey-details.js', 'survey-documents.js'):
             shutil.copyfile(source / name, root / 'zamer' / name)
         shutil.copytree(source / 'ocr', root / 'zamer' / 'ocr', dirs_exist_ok=True)
         server.interrupt_install = True
@@ -146,7 +146,7 @@ if __name__ == '__main__':
             # Newer baselines also cache drawing/engineering scripts and offline OCR.
             for name in ('engineering.js', 'eng-views.js', 'drawing-dialog.js', 'drawing-project.js',
                          'drawing-reader.js', 'pdf-local.js', 'pdf-worker.js', 'ocr/tesseract.min.js',
-                         'ocr/worker.min.js', 'ocr/tesseract-core-lstm.wasm.js', 'ocr/eng.traineddata.gz'):
+                         'ocr/worker.min.js', 'ocr/tesseract-core-lstm.wasm.js', 'ocr/eng.traineddata.gz', 'survey-links.js', 'survey-details.js', 'survey-documents.js'):
                 member='sotka/zamer/'+name
                 if member in previous.namelist():
                     out=root/'zamer'/name
