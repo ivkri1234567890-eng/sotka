@@ -54,12 +54,31 @@
   }
 
   /* ---------- вход для движка листов ---------- */
-  function proRoomInput(r) {
+  function proRoomInput(r, p) {
     const shape = corners(r), pts = shape.pts.map(p => [p[0], p[1]]);
     const n = pts.length || 1;
     const hv = proHeights(r);
     const edges = shape.segments.map(s => ({ len: s.length, curve: s.curve || 0, radius: s.radius || 0 }));
     const cut = i => Math.max(0, Math.min(n - 1, i));
+    const points = (r.points || []).map(pt => ({
+      type: pt.type, label: pt.label || '', edge: cut((Number(pt.wall) || 1) - 1),
+      offset: Number(pt.offset) || 0, height: Number(pt.h) || 0,
+    }));
+    /* инженерные точки объекта, привязанные к стенам этой комнаты */
+    if (p && Array.isArray(p.engineering)) {
+      for (const e of p.engineering) {
+        if (!e || e.surface !== 'Стена' || e.room !== r.id) continue;
+        const wi = (r.walls || []).findIndex(w => w.engKey && w.engKey === e.wallKey);
+        if (wi < 0) continue;
+        const seg = shape.segments[wi];
+        if (!seg || e.offset == null || e.offset > seg.length) continue;
+        const off = e.end ? seg.length - e.offset : e.offset;
+        points.push({
+          type: e.type, label: e.type || 'точка', group: e.group,
+          edge: wi, offset: off, height: Math.round((Number(e.height) || 0) * 1000),
+        });
+      }
+    }
     return {
       name: r.name || 'Помещение',
       pts, edges, heights: hv, hM: Number(r.h) || 2.7,
@@ -67,10 +86,7 @@
         type: o.type, edge: cut((Number(o.wall) || 1) - 1),
         offset: Number(o.offset) || 0, w: Number(o.w) || 0.9, h: Number(o.h) || 2.05, sill: Number(o.sill) || 0.9,
       })),
-      points: (r.points || []).map(p => ({
-        type: p.type, label: p.label || '', edge: cut((Number(p.wall) || 1) - 1),
-        offset: Number(p.offset) || 0, height: Number(p.h) || 0,
-      })),
+      points,
     };
   }
   const proProject = p => ({
@@ -84,8 +100,8 @@
     const rooms = proRooms(p), project = proProject(p);
     if (!rooms.length) return [];
     const pages = [titlePage(project, rooms)];
-    rooms.forEach(r => pages.push(ProSheets.planSheet({ project, room: proRoomInput(r), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 0 })));
-    rooms.forEach(r => pages.push(ProSheets.elevSheet({ project, room: proRoomInput(r), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 0 })));
+    rooms.forEach(r => pages.push(ProSheets.planSheet({ project, room: proRoomInput(r, p), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 0 })));
+    rooms.forEach(r => pages.push(ProSheets.elevSheet({ project, room: proRoomInput(r, p), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 0 })));
     pages.forEach((pg, i) => { pg.total = pages.length; pg.no = i + 1; });
     return pages;
   }
@@ -140,7 +156,7 @@
     const idx = Math.min(U.docsRoom || 0, rooms.length - 1);
     U.docsRoom = idx;
     const r = rooms[idx];
-    const project = proProject(p), room = proRoomInput(r);
+    const project = proProject(p), room = proRoomInput(r, p);
     const plan = ProSheets.planSheet({ project, room, scale: 50, sheet: 'A3', sheetNo: 2, totalSheets: 2 });
     const elev = ProSheets.elevSheet({ project, room, scale: 50, sheet: 'A3', sheetNo: 3, totalSheets: 3 });
     const geo = proGeometry(r), st = ProSheets.heightStats(proHeights(r));
@@ -225,6 +241,41 @@
     const cut = document.createElement('style');
     cut.textContent = '[data-a="roomest"],[data-a="roomfull"],[data-a="backest"],[data-a="prices"],[data-a="fexport"],[data-a="setv"],[data-a="addcustom"],[data-a="fcalc"]{display:none!important}';
     document.head.appendChild(cut);
+
+    /* Подсветка ошибки геометрии на интерактивном плане: если диагонали расходятся
+       больше 15 мм, контур обводится красным пунктиром и рисуется предупреждение. */
+    if (typeof planCanvas === 'function') {
+      const oldPlan = planCanvas;
+      planCanvas = function (ctx, room, x, y, W, H) {
+        oldPlan.apply(this, arguments);
+        try {
+          const g = proGeometry(room);
+          if (!g.ok) {
+            const P = planPrims(room, W, H, 34);
+            if (P && P.sp && P.sp.length > 2) {
+              ctx.save(); ctx.translate(x, y);
+              ctx.strokeStyle = '#c0392b'; ctx.lineWidth = 2.5; ctx.setLineDash([5, 4]);
+              ctx.beginPath();
+              P.sp.slice(0, -1).forEach((p, i) => (i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])));
+              ctx.closePath(); ctx.stroke();
+              ctx.setLineDash([]);
+              ctx.fillStyle = '#c0392b'; ctx.font = 'bold 10px ' + (typeof PF !== 'undefined' ? PF : 'sans-serif');
+              ctx.fillText('⚠ диагонали: ' + g.gap + ' мм', 10, 18);
+              ctx.restore();
+            }
+          }
+        } catch (e) { /* план без геометрии — пропускаем */ }
+      };
+    }
+
+    /* Автопереход по углам: после ввода высоты фокус переходит на следующее поле */
+    document.addEventListener('input', e => {
+      const el = e.target;
+      if (!el || !el.dataset || el.dataset.hv == null) return;
+      const inputs = [...document.querySelectorAll('[data-hv]')];
+      const i = inputs.indexOf(el);
+      if (i >= 0 && i + 1 < inputs.length) inputs[i + 1].focus();
+    });
 
     document.title = 'Замер — обмерная документация';
     const t = document.querySelector('meta[name="apple-mobile-web-app-title"]');

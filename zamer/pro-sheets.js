@@ -270,9 +270,9 @@
       const L = e.len || dist(a, q);
       const t = Math.max(0, Math.min(1, (p.offset || 0) / L));
       const w = T([a[0] + (q[0] - a[0]) * t, a[1] + (q[1] - a[1]) * t]);
-      items.push({ t: 'circle', cx: w[0], cy: w[1], r: 1.5, sw: W_THIN, color: INK.wall, layer: LAYER.MEP });
+      mepSymbol(p.group || p.type || 'power', w[0], w[1], items);
       const mark = 'Т-' + (i + 1);
-      items.push({ t: 'text', x: w[0] + 2.4, y: w[1] - 1.4, s: mark, size: 2, color: INK.wall, layer: LAYER.MEP });
+      items.push({ t: 'text', x: w[0] + 2.8, y: w[1] - 1.6, s: mark, size: 2, color: INK.wall, layer: LAYER.MEP });
       ptRows.push([mark, p.label || p.type || 'точка', Math.round((p.offset || 0) * 1000), Math.round((p.height || 0) * 1000)]);
     });
 
@@ -417,6 +417,34 @@
     return { items };
   }
 
+  /* ---------- ГОСТ-символы инженерных точек ----------
+     Рисуются из примитивов листа: розетка, выключатель, вода, канализация,
+     отопление, вентиляция, слаботочка, газ. Центр — (cx, cy), размер ~3 мм. */
+  function mepSymbol(group, cx, cy, items, layer) {
+    const L = layer || LAYER.MEP, c = INK.wall, w = W_THIN;
+    const line = (a, b) => items.push({ t: 'line', x1: cx + a[0], y1: cy + a[1], x2: cx + b[0], y2: cy + b[1], w, color: c, layer: L });
+    const circle = r => items.push({ t: 'circle', cx, cy, r, sw: w, color: c, layer: L });
+    const poly = pts => items.push({ t: 'poly', pts: pts.map(p => [cx + p[0], cy + p[1]]), close: true, w, color: c, layer: L });
+    switch (String(group || 'power')) {
+      case 'water':                        /* водорозетка: круг с отростком вниз */
+        circle(1.5); line([0, 1.5], [0, 2.8]); break;
+      case 'waste':                        /* канализация: квадрат с крестом */
+        poly([[-1.4, -1.4], [1.4, -1.4], [1.4, 1.4], [-1.4, 1.4]]); line([-1.4, -1.4], [1.4, 1.4]); line([-1.4, 1.4], [1.4, -1.4]); break;
+      case 'heat':                         /* радиатор: прямоугольник с диагональю */
+        poly([[-1.6, -1.2], [1.6, -1.2], [1.6, 1.2], [-1.6, 1.2]]); line([-1.6, -1.2], [1.6, 1.2]); break;
+      case 'air':                          /* вентиляция: квадрат с крестом */
+        poly([[-1.4, -1.4], [1.4, -1.4], [1.4, 1.4], [-1.4, 1.4]]); line([-1.4, 0], [1.4, 0]); line([0, -1.4], [0, 1.4]); break;
+      case 'data':                         /* слаботочка: ромб */
+        poly([[-1.5, 0], [0, -1.5], [1.5, 0], [0, 1.5]]); break;
+      case 'gas':                          /* газ: треугольник */
+        poly([[-1.4, 1.1], [1.4, 1.1], [0, -1.6]]); break;
+      case 'switch':                       /* выключатель: точка с крестом */
+        circle(1.2); line([-1.7, -1.7], [1.7, 1.7]); line([-1.7, 1.7], [1.7, -1.7]); break;
+      default:                             /* розетка: полукруг с двумя штрихами */
+        circle(1.5); line([-0.8, -1.5], [-0.8, -2.5]); line([0.8, -1.5], [0.8, -2.5]); break;
+    }
+  }
+
   /* ---------- SVG из модели ---------- */
   function svg(page) {
     const out = ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + page.w + ' ' + page.h + '" width="100%" style="background:#fff">'];
@@ -513,6 +541,6 @@
 
   const sub = d => String(d).replace(/[0-9]/g, ch => '₀₁₂₃₄₅₆₇₈₉'[+ch]);
 
-  window.ProSheets = { planSheet, elevSheet, heights, heightStats, svg, dxf, LAYER, table, stamp, declash, box };
+  window.ProSheets = { planSheet, elevSheet, heights, heightStats, svg, dxf, LAYER, table, stamp, declash, box, mepSymbol };
 })();
 
