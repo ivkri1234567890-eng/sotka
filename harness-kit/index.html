@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ru"><head><script src="/sotka/gate.js"></script><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#101722">
+<title>Harness Kit — вход</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef1f6;--card:#fff;--ink:#16202f;--mut:#5b6b80;--line:#d5dce6;--acc:#1d4ed8;--warn:#92400e;--warnbg:#fef3c7}
+@media(prefers-color-scheme:dark){:root{--bg:#101722;--card:#1a2432;--ink:#e8eef8;--mut:#a6b3c6;--line:#2d3a4d;--acc:#3b6fe0;--warn:#fcd34d;--warnbg:#3a2f14}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:620px;margin:0 auto;padding:18px 16px calc(32px + env(safe-area-inset-bottom))}
+h1{font-size:24px;margin:6px 0 4px}p.lead{color:var(--mut);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+.card h2{font-size:17px;margin:0 0 6px}.card p{margin:0;color:var(--mut);font-size:14px}
+a.b{display:block;text-align:center;text-decoration:none;font-weight:700;padding:16px;border-radius:12px;background:var(--acc);color:#fff;margin-top:12px;min-height:52px}
+a.b.sec{background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:600}
+.note{background:var(--warnbg);color:var(--warn);border-radius:12px;padding:12px;font-size:14px;margin-top:12px}
+ul{margin:8px 0 0;padding-left:20px;color:var(--mut);font-size:14px}li{margin:4px 0}
+code{font:13px ui-monospace,Consolas,monospace;overflow-wrap:anywhere}
+</style></head>
+<body><main>
+<h1>Harness Kit</h1>
+<p class="lead">Приватный интерфейс заданий: выбрать проект, написать задание, увидеть статус и забрать готовый файл. Задание выполняет Windows-сервер, поэтому страницу можно закрыть — работа продолжится.</p>
+
+<div class="card">
+ <h2>Открыть интерфейс</h2>
+ <p>Выберите доступ, который у вас уже настроен: Tailscale или локальная сеть.</p>
+ <a class="b" href="http://100.89.215.58:3080/" rel="noreferrer">Через Tailscale</a>
+ <a class="b sec" href="http://10.10.10.13:3080/" rel="noreferrer">В локальной сети</a>
+</div>
+
+<div class="card">
+ <h2>Как это работает</h2>
+ <ul>
+  <li>Код доступа спрашивается один раз на устройстве, дальше вход автоматический на 30 дней.</li>
+  <li>Проекты: «Замер», «Центр отчётов», HarnessLocal и тестовая папка. Задание пишет только в папку выбранного проекта.</li>
+  <li>Статусы: в очереди, выполняется, ждёт моего решения, завершено, ошибка, квота исчерпана.</li>
+  <li>То же задание открывается с компьютера: адрес вида <code>http://100.89.215.58:3080/#t=&lt;номер&gt;</code>.</li>
+  <li>Если бесплатная квота модели закончилась, задание сохраняется — его можно повторить или переключить на локальный маршрут.</li>
+ </ul>
+ <div class="note">Интерфейс не опубликован в интернете: порт доступен только с приватных адресов сервера (локальная сеть и Tailscale). На публичной странице «Сотки» нет ни кода доступа, ни истории заданий.</div>
+</div>
+
+<p style="text-align:center;margin-top:18px"><a href="/sotka/hub/" style="color:var(--mut);font-size:14px">← Все проекты</a></p>
+</main>
+<script src="/sotka/hub.js" defer></script>
+</body></html>

@@ -244,7 +244,7 @@ $('opFilled').onchange = async e => {
     else {
       const nums = it.map(e => e.no);
       $('opFilledStatus').textContent = 'Описей: ' + it.length + ' (№ ' + nums[0] + (nums.length > 1 ? '–' + nums[nums.length - 1] : '') + ').';
-      const tiles = [[it.length, 'описей'], [it.reduce((s, e) => s + e.vins.length, 0), 'автомобилей'], [it.filter(e => e.transferDate).length, 'с датой передачи'], [it.filter(e => e.poa).length, 'с доверенностью'], [it.filter(e => e.act).length, 'с актом'], [Math.round(it.reduce((s, e) => s + e.sheetsTotal, 0) * 100) / 100, 'листов']];
+      const tiles = [[it.length, 'описей'], [it.reduce((s, e) => s + e.vins.length, 0), 'автомобилей'], [it.filter(e => e.transferDate).length, 'с датой передачи'], [it.filter(e => e.poa).length, 'с доверенностью'], [it.filter(e => e.act).length, 'с актом']];
       $('opFilledTiles').replaceChildren(...tiles.map(([v, l]) => { const d = document.createElement('div'); d.className = 'tile'; const b = document.createElement('b'); b.textContent = v; d.append(b, l); return d; }));
       $('opFilledTiles').hidden = false;
       $('opFilledBuild').disabled = false;

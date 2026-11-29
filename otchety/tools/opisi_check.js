@@ -1,4 +1,4 @@
-// Регрессии заполненных описей и переноса листов в Word/Excel.
+// Регрессии заполненных описей, реестра описей без количества листов и переноса реквизитов.
 // node --test otchety/tools/opisi_check.js
 // OPISI_OFFLINE=1 запускает те же проверки на встроенном коде офлайн-HTML.
 // Только синтетические документы, зависимости берутся из приложения.
@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 const root = path.join(__dirname, '..');
-const context = vm.createContext({ console, Buffer, Uint8Array, ArrayBuffer, TextDecoder, setTimeout, clearTimeout, setImmediate });
+const context = vm.createContext({ console, Buffer, Uint8Array, ArrayBuffer, TextDecoder, TextEncoder, setTimeout, clearTimeout, setImmediate });
 context.window = context;
 context.self = context;
 const offline = process.env.OPISI_OFFLINE ? fs.readFileSync(path.join(root, 'offline', 'Отчёты.html'), 'utf8') : null;
@@ -26,6 +26,7 @@ for (const name of ['jszip.min.js', 'xlsx.full.min.js', 'gibdd-engine.js', 'opis
 }
 const O = context.OpisiEngine;
 const Zip = context.JSZip;
+const XLSX = context.XLSX;
 const settings = { gave: 'Тест Передала', took: 'Тест Приняла', org: 'Тест', unit: 'Отдел', date: '27.11.2026', sender: 'Отправитель', phone: '', where: 'Отдел', to: 'Получатель', receiver: '' };
 const escapeXml = value => String(value).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const cell = value => '<w:tc><w:p><w:r><w:t>' + escapeXml(value) + '</w:t></w:r></w:p></w:tc>';
@@ -54,30 +55,31 @@ async function fixture(rows, { no = 47, cars = 1, tables } = {}) {
   return zip.generateAsync({ type: 'uint8array' });
 }
 
+// Третья колонка «Кол-во листов» по-прежнему заполняется в самих описях,
+// но в реквизиты записи реестра она больше не попадает.
 const cases = [
-  ['одна машина и паспорт', documents(1, 1, 1, [['Ксерокопия паспорта', '', 2]]), 5, 1],
-  ['несколько машин и фактические девять листов актов', documents(1, 1, 9, [['Ксерокопия паспорта', '', 2]]), 13, 9],
-  ['без доверенности и паспорта', documents(1, null, 1), 2, 1],
-  ['произвольное приложение', documents(2, null, 1, [['Приложение', '№ 7', 3]]), 6, 1],
-  ['пустые значения', documents('', ' ', 1, [['Приложение', '', ''], ['', '', 50]]), 1, 1],
-  ['несколько дополнительных документов', documents(2, null, 1, [['Сертификат', '', 4], ['Фото', '', 3], ['Копия паспорта', '', 2]]), 12, 4],
-  ['все значения пустые', documents('', '', '', [['Приложение', '', '']]), 0, 1],
-  ['число листов не выводится из количества VIN', documents(2, null, 4), 6, 12],
-  ['девять отдельных актов', [...documents(1, 1, 1), ...Array.from({ length: 8 }, (_, i) => ['Акт', '№ А-' + (i + 2), 1]), ['Ксерокопия паспорта', '', 2]], 13, 9],
-  ['повтор заголовка и итоговая строка', [...documents(1, 1, 1), header, ['Ксерокопия паспорта', '', 2], ['Итого', '', 5], ['Всего листов', '', 5]], 5, 1],
-  ['промежуточные и общие итоги', [...documents(2, null, 1), ['Промежуточный итог', '', 3], ['Приложение', '', 3], ['Общий итог', '', 6], ['Сумма', '', 6], ['Общее количество листов', '', 6], ['Количество листов всего', '', 6], ['Итого по УПД', '99', 6]], 6, 1],
-  ['числовые значения с запятой и единицей', documents('2,5', '1 л.', '1 лист', [['Приложение', '', '3 листа']]), 7.5, 1],
-  ['посторонний текст в колонке листов', documents('2?', '-', '1/2', [['Приложение', '', 'нет'], ['Фото', '', '0']]), 0, 1],
-  ['название дополнительного документа содержит слово итог', documents(1, null, 1, [['Протокол итогов проверки', '', 3]]), 5, 1],
+  ['одна машина и паспорт', documents(1, 1, 1, [['Ксерокопия паспорта', '', 2]]), 1],
+  ['несколько машин и фактические девять листов актов', documents(1, 1, 9, [['Ксерокопия паспорта', '', 2]]), 1],
+  ['без доверенности и паспорта', documents(1, null, 1), 1],
+  ['произвольное приложение', documents(2, null, 1, [['Приложение', '№ 7', 3]]), 1],
+  ['пустые значения', documents('', ' ', 1, [['Приложение', '', ''], ['', '', 50]]), 1],
+  ['несколько дополнительных документов', documents(2, null, 1, [['Сертификат', '', 4], ['Фото', '', 3], ['Копия паспорта', '', 2]]), 1],
+  ['все значения пустые', documents('', '', '', [['Приложение', '', '']]), 1],
+  ['число листов не выводится из количества VIN', documents(2, null, 4), 12],
+  ['девять отдельных актов', [...documents(1, 1, 1), ...Array.from({ length: 8 }, (_, i) => ['Акт', '№ А-' + (i + 2), 1]), ['Ксерокопия паспорта', '', 2]], 1],
+  ['повтор заголовка и итоговая строка', [...documents(1, 1, 1), header, ['Ксерокопия паспорта', '', 2], ['Итого', '', 5], ['Всего листов', '', 5]], 1],
+  ['промежуточные и общие итоги', [...documents(2, null, 1), ['Промежуточный итог', '', 3], ['Приложение', '', 3], ['Общий итог', '', 6], ['Сумма', '', 6], ['Общее количество листов', '', 6], ['Количество листов всего', '', 6], ['Итого по УПД', '99', 6]], 1],
+  ['числовые значения с запятой и единицей', documents('2,5', '1 л.', '1 лист', [['Приложение', '', '3 листа']]), 1],
+  ['посторонний текст в колонке листов', documents('2?', '-', '1/2', [['Приложение', '', 'нет'], ['Фото', '', '0']]), 1],
+  ['название дополнительного документа содержит слово итог', documents(1, null, 1, [['Протокол итогов проверки', '', 3]]), 1],
 ];
 
-for (const [name, rows, expected, cars] of cases) {
+for (const [name, rows, cars] of cases) {
   test(name, async () => {
     // Разные номера исключают зависимость результата от конкретной описи.
     for (const no of [12, 847, 12036]) {
       const parsed = await O.parseOpis(await fixture(rows, { no, cars }), 'Опись.docx');
       assert.equal(parsed.no, no);
-      assert.equal(parsed.sheetsTotal, expected);
       assert.equal(parsed.invoice, invoice);
       assert.equal(parsed.date, '20.11.2026');
       assert.equal(parsed.vins.length, cars);
@@ -86,6 +88,8 @@ for (const [name, rows, expected, cars] of cases) {
       assert.equal(parsed.transferDate, '27.11.2026');
       assert.equal(parsed.gave, settings.gave);
       assert.equal(parsed.took, settings.took);
+      assert.ok(!('sheets' in parsed), 'колонка листов не разбирается');
+      assert.ok(!('sheetsTotal' in parsed), 'итог по листам не считается');
     }
   });
 }
@@ -96,12 +100,9 @@ test('сохраняются полные реквизиты УПД, довер�
   assert.equal(parsed.poa, 'Д-34 от 19.11.2026');
   assert.equal(parsed.act, 'А-56 от 20.11.2026');
   assert.equal(parsed.vins[0], vin);
-  assert.equal(parsed.sheets.upd, '2');
-  assert.equal(parsed.sheets.poa, '1');
-  assert.equal(parsed.sheets.act, '3');
 });
 
-test('колонка листов определяется по заголовку, итоги с объединением исключены', async () => {
+test('заголовок задаёт колонки имени и номера, итоговые строки исключены', async () => {
   const rows = [
     ['№ п/п', 'Наименование документа', 'Кол-во\nлистов', '№ документа'],
     ['1', 'УПД', '2', '№ ' + invoice],
@@ -111,27 +112,75 @@ test('колонка листов определяется по заголовк
   ];
   const merged = '<w:tr><w:tc><w:tcPr><w:gridSpan w:val="2"/></w:tcPr><w:p><w:r><w:t>Итого</w:t></w:r></w:p></w:tc>' + cell('6') + cell('') + '</w:tr>';
   const parsed = await O.parseOpis(await fixture([], { tables: '<w:tbl>' + rows.map(row).join('') + merged + '</w:tbl>' }), 'Опись.docx');
-  assert.equal(parsed.sheetsTotal, 6);
   assert.equal(parsed.invoice, invoice);
   assert.equal(parsed.act, 'А-56');
+  assert.ok(!('sheetsTotal' in parsed));
 });
 
 test('старые таблицы без заголовка и продолжение в отдельной таблице', async () => {
   const tables = '<w:tbl>' + documents(2, null, 1).map(row).join('') + '</w:tbl><w:tbl>' + row(['Фото', '', 3]) + '</w:tbl>';
-  assert.equal((await O.parseOpis(await fixture([], { tables }), 'Опись.docx')).sheetsTotal, 6);
+  const parsed = await O.parseOpis(await fixture([], { tables }), 'Опись.docx');
+  assert.equal(parsed.invoice, invoice);
+  assert.equal(parsed.act, 'А-56 от 20.11.2026');
+  assert.ok(!('sheetsTotal' in parsed));
 });
 
-test('ZIP с несколькими описями, Word и Excel содержат одинаковые суммы', async () => {
+test('сами описи сохраняют колонку «Кол-во листов»', async () => {
+  const zip = await Zip.loadAsync(await O.opisDocx({ no: 7, invoice, date: '20.11.2026', buyer: 'П', recipient: 'Г', vins: [vin], poa: '', act: '', transferDate: '' }, settings));
+  const xml = await zip.file('word/document.xml').async('string');
+  assert.match(xml, /Кол-во листов/);
+  assert.match(xml, /Опись передачи документов/);
+});
+
+test('реестр Excel без колонки и счётчика листов, порядок и поля сохранены', async () => {
+  const entries = [100, 101, 102].map((no, i) => ({
+    no, year: 2026, invoice, date: '20.11.' + (10 + i) + '', buyer: 'Покупатель ' + (i + 1), recipient: 'Получатель ' + (i + 1), direction: 'Направление',
+    vins: ['XTEST' + String(i + 1).padStart(12, '0')], created: '27.11.2026', transferDate: '27.11.2026', gave: 'Передала', took: 'Приняла',
+    poa: 'Д-' + i, sheets: '99', hasUpd: 'есть', hasPoa: 'есть', hasAct: 'нет', status: 'передана', comment: '', source: 'тест', file: 'Описи/Opis_10' + i + '.docx', version: 2, history: 'ранее',
+  }));
+  const bytes = await O.registryXlsx({ entries, start: 103, updated: '27.11.2026' });
+  const zip = await Zip.loadAsync(bytes);
+  const sheet1 = await zip.file('xl/worksheets/sheet1.xml').async('string');
+  assert.doesNotMatch(sheet1, /Кол-во листов/);
+  assert.doesNotMatch(sheet1, />sheets</);
+  for (const label of ['№ описи', 'Год отгрузки', 'Счёт-фактура (полный номер)', 'Покупатель', 'VIN', '№ доверенности', '№ акта', 'История изменений']) {
+    assert.ok(sheet1.includes(label), 'сохранилась колонка «' + label + '»');
+  }
+  const reread = await O.readRegistry(bytes, 'Реестр.xlsx');
+  assert.deepEqual(Array.from(reread.entries, e => e.no), [100, 101, 102]);
+  assert.ok(reread.entries.every(e => !('sheets' in e)), 'при чтении листы не появляются');
+  assert.deepEqual(Array.from(reread.entries, e => e.buyer), ['Покупатель 1', 'Покупатель 2', 'Покупатель 3']);
+  assert.equal(reread.entries[0].poa, 'Д-0');
+  assert.equal(O.nextNumber(reread), 103);
+});
+
+test('старый реестр Excel с колонкой листов читается без неё', async () => {
+  const rows = [
+    ['№ описи', 'Год отгрузки', 'Счёт-фактура (полный номер)', 'Дата счёт-фактуры', 'Покупатель', 'Кол-во листов', '№ акта', 'Статус'],
+    [5, 2026, invoice, '20.11.2026', 'Старый покупатель', 12, 'А-56', 'передана'],
+  ];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Реестр');
+  const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  const reread = await O.readRegistry(new Uint8Array(bytes), 'Реестр.xlsx');
+  assert.equal(reread.entries.length, 1);
+  assert.equal(reread.entries[0].no, 5);
+  assert.equal(reread.entries[0].buyer, 'Старый покупатель');
+  assert.equal(reread.entries[0].act, 'А-56');
+  assert.ok(!('sheets' in reread.entries[0]));
+  assert.equal(O.nextNumber(reread), 6);
+});
+
+test('ZIP с несколькими описями: реестр Word и Excel без листов, порядок номеров сохранён', async () => {
   const zip = new Zip();
-  const expected = [5, 13, 2, 6, 0];
   const rows = [...cases.slice(0, 4).map(c => c[1]), documents('', '', '')];
   for (let i = 0; i < rows.length; i++) zip.file('Описи/Opis_' + (100 + i) + '.docx', await fixture(rows[i], { no: 100 + i }));
   const result = await O.readOpisi([{ name: 'Описи.zip', bytes: await zip.generateAsync({ type: 'uint8array' }) }]);
   assert.equal(result.items.length, 5);
   assert.equal(result.issues.length, 0);
-  assert.deepEqual(Array.from(result.items, e => e.sheetsTotal), expected);
+  assert.ok(result.items.every(e => !('sheetsTotal' in e)));
 
-  const reg = { start: 105, entries: result.items.map(e => ({ ...e, sheets: '99', year: 2026, version: 4, status: 'передана', history: 'Ранее' })) };
+  const reg = { start: 105, entries: result.items.map(e => ({ ...e, poa: '', act: '', transferDate: '', year: 2026, version: 4, status: 'передана', history: 'Ранее' })) };
   assert.equal(O.mergeFilled(result.items, reg).updated, 5);
   const history = reg.entries.map(e => e.history);
   assert.equal(O.mergeFilled(result.items, reg).updated, 0);
@@ -141,15 +190,21 @@ test('ZIP с несколькими описями, Word и Excel содержа
 
   const word = await Zip.loadAsync(await O.registerDocx(result.items, settings, context.OpisiBlank));
   const xml = await word.file('word/document.xml').async('string');
-  assert.deepEqual(Array.from(xml.matchAll(/листов: ([\d.]+)/g), m => Number(m[1])), expected);
+  assert.doesNotMatch(xml, /листов:/, 'в реестре передачи нет количества листов');
+  assert.deepEqual(Array.from(xml.matchAll(/Опись № (\d+)/g), m => Number(m[1])), [100, 101, 102, 103, 104]);
+  assert.match(xml, /Опись № 100 от 27\.11\.2026 к УПД № TEST-000087\/20261120 от 20\.11\.2026/);
+  assert.match(xml, /доверенность № Д-34/);
+  assert.match(xml, /акт № А-56/);
+  assert.match(xml, /на исходящую корреспонденцию Тест/);
+  assert.match(xml, /Отправитель/);
   const xlsx = await O.registryXlsx(reg);
   const reread = await O.readRegistry(xlsx, 'Реестр.xlsx');
-  assert.deepEqual(Array.from(reread.entries, e => Number(e.sheets)), expected);
   assert.deepEqual(Array.from(reread.entries, e => e.no), [100, 101, 102, 103, 104]);
+  assert.ok(reread.entries.every(e => 'sheets' in e === false));
   assert.ok(reread.entries.every(e => e.invoice === invoice));
-  // Повторное создание Word из сохранённого Excel также использует сохранённую сумму.
+  // Повторное создание Word из сохранённого Excel также не содержит листов.
   const fromExcel = await Zip.loadAsync(await O.registerDocx(reread.entries, settings, context.OpisiBlank));
-  assert.deepEqual(Array.from((await fromExcel.file('word/document.xml').async('string')).matchAll(/листов: ([\d.]+)/g), m => Number(m[1])), expected);
+  assert.doesNotMatch(await fromExcel.file('word/document.xml').async('string'), /листов:/);
 });
 
 test('сверка не переносит данные в чужой УПД и не создаёт новых номеров', async () => {
@@ -160,5 +215,6 @@ test('сверка не переносит данные в чужой УПД и 
   assert.equal(result.mismatch.length, 1);
   assert.equal(result.unknown[0], 999);
   assert.equal(reg.entries[0].sheets, '8');
+  assert.equal(reg.entries[0].poa, undefined);
   assert.equal(reg.entries.length, 1);
 });

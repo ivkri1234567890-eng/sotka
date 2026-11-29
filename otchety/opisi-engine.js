@@ -151,7 +151,7 @@ const FIELDS = [
   ['no', '№ описи'], ['year', 'Год отгрузки'], ['invoice', 'Счёт-фактура (полный номер)'], ['date', 'Дата счёт-фактуры'],
   ['buyer', 'Покупатель'], ['recipient', 'Получатель'], ['direction', 'Направление'], ['cars', 'Кол-во автомобилей'], ['vins', 'VIN'],
   ['created', 'Дата формирования'], ['transferDate', 'Дата передачи'], ['gave', 'Передала'], ['took', 'Приняла'],
-  ['poa', '№ доверенности'], ['act', '№ акта'], ['sheets', 'Кол-во листов'],
+  ['poa', '№ доверенности'], ['act', '№ акта'],
   ['hasUpd', 'УПД'], ['hasPoa', 'Доверенность'], ['hasAct', 'Акт'], ['status', 'Статус'], ['comment', 'Комментарий'],
   ['source', 'Источник (файл / лист / строки)'], ['file', 'Файл описи'], ['version', 'Версия'], ['history', 'История изменений'],
 ];
@@ -169,7 +169,7 @@ function fromJson(list) {
       no: x.inventory_number, year: x.year, invoice: clean(x.invoice_number_full), date: x.invoice_date || '',
       buyer: clean(x.buyer), recipient: clean(x.recipient), direction: clean(x.direction), vins: (x.vins || []).map(clean),
       created: '', transferDate: x.transfer_date || '', gave: '', took: '', poa: x.power_of_attorney_number || '', act: x.act_number || '',
-      sheets: x.sheets_count || '', hasUpd: 'не проверено', hasPoa: 'не проверено', hasAct: 'не проверено', status: 'сформирована',
+      hasUpd: 'не проверено', hasPoa: 'не проверено', hasAct: 'не проверено', status: 'сформирована',
       comment: '', source: 'Исторический реестр', file: (x.archive ? x.archive + ' / ' : '') + (x.document_filename || ''), version: 1, history: 'Импорт исторического реестра',
     })),
   };
@@ -203,7 +203,7 @@ async function readRegistry(buf, fileName = '') {
       buyer: g('buyer'), recipient: g('recipient'), direction: g('direction'),
       vins: String(col.vins ? r.get(col.vins) : '').split(/[\n;,]+/).map(clean).filter(Boolean),
       created: dateText(g('created')), transferDate: dateText(g('transferDate')), gave: g('gave'), took: g('took'),
-      poa: g('poa'), act: g('act'), sheets: g('sheets'),
+      poa: g('poa'), act: g('act'),
       hasUpd: g('hasUpd') || 'не проверено', hasPoa: g('hasPoa') || 'не проверено', hasAct: g('hasAct') || 'не проверено',
       status: g('status') || 'сформирована', comment: g('comment'), source: g('source'), file: g('file'),
       version: parseInt(g('version'), 10) || 1, history: String(col.history ? r.get(col.history) : ''),
@@ -277,7 +277,7 @@ function apply(items, reg, settings) {
     } else {
       const e = {
         no: it.no, year: g.year || '', invoice: g.invoice, date, buyer: g.buyer, recipient: g.recipient, direction: g.direction,
-        vins: g.vins.slice(), created: stamp, transferDate: '', gave: settings.gave, took: settings.took, poa: '', act: '', sheets: '',
+        vins: g.vins.slice(), created: stamp, transferDate: '', gave: settings.gave, took: settings.took, poa: '', act: '',
         hasUpd: 'не проверено', hasPoa: 'не проверено', hasAct: 'не проверено', status: 'сформирована', comment: g.kind !== 'продажа' ? g.kind : '',
         source: g.source, file: 'Описи/' + fname, version: 1, history: stamp + ': создана',
       };
@@ -366,8 +366,7 @@ function replaceCells(tr, values) {
 function registerLine(e) {
   const out = ['Опись № ' + e.no + (e.transferDate ? ' от ' + e.transferDate : '') + (e.invoice ? ' к УПД № ' + e.invoice + (e.date ? ' от ' + e.date : '') : '')];
   if (e.vins && e.vins.length) out.push(e.vins.length > 3 ? e.vins.length + ' автомобилей' : 'VIN: ' + e.vins.join(', '));
-  const sheets = e.sheetsTotal ?? e.sheets;
-  const docs = [e.poa ? 'доверенность № ' + e.poa : '', e.act ? 'акт № ' + e.act : '', sheets != null && sheets !== '' && typeof sheets !== 'object' ? 'листов: ' + sheets : ''].filter(Boolean);
+  const docs = [e.poa ? 'доверенность № ' + e.poa : '', e.act ? 'акт № ' + e.act : ''].filter(Boolean);
   if (docs.length) out.push(docs.join(', '));
   return out.join('\n');
 }
@@ -434,15 +433,15 @@ async function parseOpis(bytes, name) {
   const paras = parts.filter(p => p.tag === 'p').map(p => xtext(p.xml));
   const head = paras.join('\n');
   if (!/опись/i.test(head)) throw Error('не похоже на опись');
-  const e = { file: name, no: null, transferDate: parseTransferDate(head), buyer: '', recipient: '', invoice: '', date: '', vins: [], poa: '', act: '', sheets: {}, sheetsTotal: 0, gave: '', took: '' };
+  const e = { file: name, no: null, transferDate: parseTransferDate(head), buyer: '', recipient: '', invoice: '', date: '', vins: [], poa: '', act: '', gave: '', took: '' };
   const nm = /№\s*(\d{1,6})\b/.exec(head) || /Opis_0*(\d+)/i.exec(name);
   if (nm) e.no = +nm[1];
   const sig = /Передал[аи]?:\s*_*\s*\/\s*([^/]+?)\s*\/[\s\S]*?Принял[аи]?:\s*_*\s*\/\s*([^/]+?)\s*\//i.exec(head);
   if (sig) { e.gave = clean(sig[1]); e.took = clean(sig[2]); }
   for (const t of parts.filter(p => p.tag === 'tbl')) {
     // Старые описи без заголовка имеют три колонки. В заполненной таблице
-    // положение колонки листов берём из заголовка, включая объединённые ячейки.
-    let sheetsColumn = 2, nameColumn = 0, numberColumn = 1;
+    // положение колонок имени и номера документа берём из заголовка, включая объединённые ячейки.
+    let nameColumn = 0, numberColumn = 1;
     for (const tr of rowsOf(t.xml)) {
       const cells = cellsOf(tr);
       const c = cells.map(xtext);
@@ -453,37 +452,25 @@ async function parseOpis(bytes, name) {
         columns.push(column);
         column += Number((/<w:gridSpan\b[^>]*w:val="(\d+)"/.exec(cell) || [])[1]) || 1;
       }
-      const header = c.findIndex(v => /^(?:кол-?во|количество)\s+листов$/i.test(headKey(v)));
-      if (header >= 0) {
-        sheetsColumn = columns[header];
-        const nameHeader = c.findIndex(v => /^(?:наименование|название|вид)(?:\s+документа|\s+документов)?$/.test(headKey(v)));
-        const numberHeader = c.findIndex(v => /^(?:№|номер)\s+документа$/.test(headKey(v)));
+      const nameHeader = c.findIndex(v => /^(?:наименование|название|вид)(?:\s+документа|\s+документов)?$/.test(headKey(v)));
+      const numberHeader = c.findIndex(v => /^(?:№|номер)\s+документа$/.test(headKey(v)));
+      if (nameHeader >= 0 || numberHeader >= 0) {
         if (nameHeader >= 0) nameColumn = columns[nameHeader];
         if (numberHeader >= 0) numberColumn = columns[numberHeader];
         continue;
       }
       const label = headKey(c[columns.indexOf(nameColumn)]), val = c[columns.indexOf(numberColumn)] || '';
-      const sheetCell = columns.indexOf(sheetsColumn);
-      const sh = sheetCell >= 0 ? clean(c[sheetCell]) : '';
-      const summary = /^(?:(?:общий|общие|промежуточный|промежуточные)\s+)?(?:итог(?:о|и)?|всего|подытог|сумма)(?:$|[\s:.,—-])|^общее\s+(?:количество|число)\s+листов|^(?:количество|число)\s+листов\s+всего/.test(label);
+      const summary = /^(?:(?:общий|общие|промежуточный|промежуточные)\s+)?(?:итог(?:о|и)?|всего|подытог|сумма)(?:$|[\s:.,—-])/.test(label);
       const heading = /^(?:наименование|название|вид)\s*(?:документа|документов)?$/.test(label);
       if (!label || summary || heading) continue;
-      let key = null;
-      if (/^покупател/.test(label)) { key = 'buyer'; e.buyer = clean(val); }
-      else if (/^получател/.test(label)) { key = 'recipient'; e.recipient = clean(val); }
-      else if (/упд|сч[её]т/.test(label)) { key = 'upd'; const m = /№?\s*([^\s]+\/\d{6,8}|[^\s]+)\s*(?:от\s*(\d{2}\.\d{2}\.\d{4}))?/.exec(val.replace(/^№\s*/, '')); if (m) { e.invoice = clean(m[1]); e.date = m[2] || (parseInvoice(e.invoice) ? ddmmyyyy(parseInvoice(e.invoice)) : ''); } }
-      else if (/vin|автомобил/.test(label)) { key = 'vin'; e.vins = val.split(/[\s,;]+/).map(clean).filter(v => v.length >= 8); }
-      else if (/^доверенност/.test(label)) { key = 'poa'; e.poa = clean(val).replace(/^№\s*/, ''); }
-      else if (/^акт/.test(label)) { key = 'act'; e.act = clean(val).replace(/^№\s*/, ''); }
-      if (key && sh) e.sheets[key] = sh;
-      // Название документа не ограничено перечнем извлекаемых реквизитов.
-      // Итоги и служебные строки исключаем независимо от чисел в их ячейках.
-      const service = /^(?:покупател|получател|автомобил|vin(?:$|[\s/:]))/.test(label);
-      const count = /^(\d+(?:[.,]\d+)?)(?:\s*(?:л\.?|лист(?:а|ов)?))?$/i.exec(sh);
-      if (!service && count) e.sheetsTotal += Number(count[1].replace(',', '.'));
+      if (/^покупател/.test(label)) { e.buyer = clean(val); }
+      else if (/^получател/.test(label)) { e.recipient = clean(val); }
+      else if (/упд|сч[её]т/.test(label)) { const m = /№?\s*([^\s]+\/\d{6,8}|[^\s]+)\s*(?:от\s*(\d{2}\.\d{2}\.\d{4}))?/.exec(val.replace(/^№\s*/, '')); if (m) { e.invoice = clean(m[1]); e.date = m[2] || (parseInvoice(e.invoice) ? ddmmyyyy(parseInvoice(e.invoice)) : ''); } }
+      else if (/vin|автомобил/.test(label)) { e.vins = val.split(/[\s,;]+/).map(clean).filter(v => v.length >= 8); }
+      else if (/^доверенност/.test(label)) { e.poa = clean(val).replace(/^№\s*/, ''); }
+      else if (/^акт/.test(label)) { e.act = clean(val).replace(/^№\s*/, ''); }
     }
   }
-  e.sheetsTotal = Math.round(e.sheetsTotal * 100) / 100;
   return e;
 }
 async function readOpisi(files, onProgress) {
@@ -527,7 +514,7 @@ function mergeFilled(items, reg) {
     if (o.invoice && e.invoice && invKey(o.invoice) !== invKey(e.invoice)) { out.mismatch.push('№ ' + o.no + ': в описи УПД ' + o.invoice + ', в реестре ' + e.invoice); continue; }
     const ch = [];
     const set = (k, v, label) => { if (v && String(e[k] || '') !== String(v)) { ch.push(label + ': ' + (e[k] || '—') + ' → ' + v); e[k] = v; } };
-    set('poa', o.poa, 'доверенность'); set('act', o.act, 'акт'); set('sheets', String(o.sheetsTotal), 'листов'); set('transferDate', o.transferDate, 'дата передачи');
+    set('poa', o.poa, 'доверенность'); set('act', o.act, 'акт'); set('transferDate', o.transferDate, 'дата передачи');
     if (o.poa && e.hasPoa !== 'есть') { e.hasPoa = 'есть'; }
     if (o.act && e.hasAct !== 'есть') { e.hasAct = 'есть'; }
     if (ch.length) { e.history = (e.history ? e.history + '\n' : '') + stamp + ': из заполненной описи — ' + ch.join('; '); out.updated++; }
@@ -570,7 +557,7 @@ function xsheet(headers, rows, widths, { pre = [] } = {}) {
     `<sheetData>${out.join('')}</sheetData><autoFilter ref="A${h}:${colName(headers.length)}${Math.max(last, h)}"/></worksheet>`;
 }
 async function registryXlsx(reg, issues = []) {
-  const W = { no: 9, year: 8, invoice: 20, date: 12, buyer: 36, recipient: 36, direction: 22, cars: 9, vins: 22, created: 12, transferDate: 12, gave: 16, took: 16, poa: 14, act: 12, sheets: 9, hasUpd: 13, hasPoa: 13, hasAct: 13, status: 13, comment: 24, source: 30, file: 34, version: 8, history: 40 };
+  const W = { no: 9, year: 8, invoice: 20, date: 12, buyer: 36, recipient: 36, direction: 22, cars: 9, vins: 22, created: 12, transferDate: 12, gave: 16, took: 16, poa: 14, act: 12, hasUpd: 13, hasPoa: 13, hasAct: 13, status: 13, comment: 24, source: 30, file: 34, version: 8, history: 40 };
   const reestr = reg.entries.map(e => FIELDS.map(([k]) => {
     if (k === 'cars') return e.vins.length;
     if (k === 'vins') return e.vins.join('\n');
