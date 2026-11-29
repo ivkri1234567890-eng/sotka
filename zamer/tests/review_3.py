@@ -50,11 +50,12 @@ def check_entry_door(page):
     page.locator('[data-a=pesel][data-src=op]').first.click()
     field = page.locator('[data-door-purpose]')
     assert field.input_value() == 'interior'
-    geometry = page.evaluate('JSON.stringify(RM().ops[0])')
+    # Сравниваем только геометрию: служебный uid не является изменением проёма.
+    geometry = page.evaluate("()=>{const o=RM().ops[0],out={};for(const k of ['type','wall','w','h','offset','sill','hinge','swing','grp','blk'])if(o[k]!==undefined)out[k]=o[k];return JSON.stringify(out)}")
     field.select_option('entry')
     assert page.get_by_role('heading', name='Входная дверь', exact=False).is_visible()
     assert page.evaluate("JSON.parse(localStorage.getItem('zs:db')).projects[0].rooms[0].ops[0].doorPurpose") == 'entry'
-    assert page.evaluate("()=>{const o={...RM().ops[0]};delete o.doorPurpose;return JSON.stringify(o)}") == geometry
+    assert page.evaluate("()=>{const o=RM().ops[0],out={};for(const k of ['type','wall','w','h','offset','sill','hinge','swing','grp','blk'])if(o[k]!==undefined)out[k]=o[k];return JSON.stringify(out)}") == geometry
     page.evaluate("()=>{window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw Error('test storage failure')}}")
     field.select_option('interior')
     assert field.input_value() == 'entry'

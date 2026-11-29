@@ -24,6 +24,11 @@ function room(id, walls, ops, extra) {
   return Object.assign({id, name:id, walls: walls.map(len => ({len})), ops: ops.map(o => Object.assign({type:'door'}, o))}, extra || {});
 }
 function project(rooms) { return {rooms, doorLinks: []}; }
+function mkLink(p, ridA, iA, ridB, iB, size, id) {
+  D.ensureUids(p);
+  const ra = D.roomById(p, ridA), rb = D.roomById(p, ridB);
+  return D.makeLink(D.refOf(ra, iA), D.refOf(rb, iB), size, id);
+}
 
 const out = {};
 function run(name, fn) {
@@ -88,7 +93,7 @@ run('sync_both_sides', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.9, h:2.0}]);
   const p = project([a, b]);
-  const link = D.makeLink('c', 0, 'b', 0, {w:0.9, h:2.1}, 'L1');
+  const link = mkLink(p, 'c', 0, 'b', 0, {w:0.9, h:2.1}, 'L1');
   p.doorLinks.push(link);
   const res = D.syncLink(p, link);
   return {changed: res.changed, a: {w:a.ops[0].w,h:a.ops[0].h}, b: {w:b.ops[0].w,h:b.ops[0].h}};
@@ -99,7 +104,7 @@ run('sync_is_idempotent', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.9, h:2.0}]);
   const p = project([a, b]);
-  const link = D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1');
+  const link = mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1');
   p.doorLinks.push(link);
   const first = D.syncLink(p, link).changed;
   const second = D.syncLink(p, link).changed;
@@ -110,7 +115,7 @@ run('drift_detected', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
   const p = project([a, b]);
-  p.doorLinks.push(D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  p.doorLinks.push(mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
   b.ops[0].w = 950;                       // hand-edited on one side only
   return D.drift(p);
 });
@@ -119,7 +124,7 @@ run('drift_clean', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
   const p = project([a, b]);
-  p.doorLinks.push(D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  p.doorLinks.push(mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
   return D.drift(p);
 });
 
@@ -127,7 +132,7 @@ run('delete_door_keeps_neighbour_room', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
   const p = project([a, b]);
-  p.doorLinks.push(D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  p.doorLinks.push(mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
   a.ops.splice(0, 1);                     // corridor door deleted
   const res = D.pruneLinks(p);
   return {removed: res.removed, links: p.doorLinks.length, rooms: p.rooms.length,
@@ -138,7 +143,7 @@ run('delete_room_keeps_neighbour_data', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
   const p = project([a, b]);
-  p.doorLinks.push(D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  p.doorLinks.push(mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
   p.rooms = p.rooms.filter(r => r.id !== 'c');
   const res = D.pruneLinks(p);
   return {removed: res.removed, rooms: p.rooms.length, neighbourWalls: b.walls.length,
@@ -149,7 +154,7 @@ run('link_of_opening', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
   const p = project([a, b]);
-  p.doorLinks.push(D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  p.doorLinks.push(mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
   return {hitA: !!D.linkOfOpening(p, 'c', 0), hitB: !!D.linkOfOpening(p, 'b', 0),
           miss: D.linkOfOpening(p, 'c', 3)};
 });
@@ -159,7 +164,7 @@ run('describe_room', () => {
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
   b.name = 'Санузел';
   const p = project([a, b]);
-  p.doorLinks.push(D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  p.doorLinks.push(mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
   return D.describe(p, 'c');
 });
 
@@ -205,17 +210,58 @@ run('link_existing', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.9, h:2.0}]);
   const p = project([a, b]);
-  const link = D.linkDoors(p, 'c', 0, 'b', 0, {w:0.9, h:2.1});
-  return {links: p.doorLinks.length, a: a.ops[0], b: b.ops[0], linkW: link.w};
+  const res = D.linkDoors(p, 'c', 0, 'b', 0, {w:0.9, h:2.1});
+  return {ok: res.ok, links: p.doorLinks.length, a: a.ops[0], b: b.ops[0], linkW: res.link.w};
 });
 run('sync_edited_propagates', () => {
   const a = room('c', [4, 2, 4, 2], [{type:'door', wall:1, w:0.8, h:2.1}]);
   const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
   const p = project([a, b]);
-  p.doorLinks.push(D.makeLink('c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  p.doorLinks.push(mkLink(p, 'c', 0, 'b', 0, {w:0.8, h:2.1}, 'L1'));
   a.ops[0].w = 0.9;                     // user edits corridor side
   const res = D.syncEdited(p, 'c', 0);
   return {changed: res.changed, a: a.ops[0].w, b: b.ops[0].w, linkW: p.doorLinks[0].w};
+});
+run('link_survives_neighbour_delete', () => {
+  // corridor has two doors; the second one is linked. Deleting the first must
+  // not re-bind the link to a different physical opening (index shift).
+  const a = room('c', [4, 2, 4, 2], [
+    {type:'door', wall:1, w:0.8, h:2.1, offset:0.2},
+    {type:'door', wall:1, w:0.8, h:2.1, offset:1.4}
+  ]);
+  const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
+  const p = project([a, b]);
+  D.ensureUids(p);
+  const linkedUid = a.ops[1].uid;
+  p.doorLinks.push(mkLink(p, 'c', 1, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  a.ops.splice(0, 1);                 // delete the neighbour door, index 1 -> 0
+  const pruned = D.pruneLinks(p);
+  const resolved = D.findOpening(p, p.doorLinks[0].a);
+  a.ops[0].w = 0.9;                   // edit the surviving physical door
+  const after = D.syncEdited(p, 'c', 0);
+  return {
+    pruned: pruned.removed,
+    stillLinked: p.doorLinks.length,
+    resolvedIndex: resolved ? resolved.i : null,
+    sameOpening: resolved ? resolved.op.uid === linkedUid : false,
+    syncChanged: after.changed,
+    aW: a.ops[0].w, bW: b.ops[0].w
+  };
+});
+
+run('link_drops_when_linked_door_deleted', () => {
+  const a = room('c', [4, 2, 4, 2], [
+    {type:'door', wall:1, w:0.8, h:2.1, offset:0.2},
+    {type:'door', wall:1, w:0.8, h:2.1, offset:1.4}
+  ]);
+  const b = room('b', [2, 1.5, 2, 1.5], [{type:'door', wall:2, w:0.8, h:2.1}]);
+  const p = project([a, b]);
+  D.ensureUids(p);
+  p.doorLinks.push(mkLink(p, 'c', 1, 'b', 0, {w:0.8, h:2.1}, 'L1'));
+  a.ops.splice(1, 1);                 // delete the LINKED door
+  const pruned = D.pruneLinks(p);
+  return {removed: pruned.removed, links: p.doorLinks.length, rooms: p.rooms.length,
+          neighbourDoorW: b.ops[0].w};
 });
 console.log(JSON.stringify(out));
 """
@@ -323,13 +369,25 @@ def main():
 
     v = value(r, 'link_existing')
     check('link_existing',
-          v['links'] == 1 and v['a']['w'] == 0.9 and v['a']['h'] == 2.1
+          v['ok'] and v['links'] == 1 and v['a']['w'] == 0.9 and v['a']['h'] == 2.1
           and v['b']['w'] == 0.9 and v['b']['h'] == 2.1 and v['linkW'] == 0.9, str(v))
 
 
     v = value(r, 'sync_edited_propagates')
     check('sync_edited_propagates',
           v['changed'] == 1 and v['a'] == 0.9 and v['b'] == 0.9 and v['linkW'] == 0.9, str(v))
+
+
+    v = value(r, 'link_survives_neighbour_delete')
+    check('link_survives_neighbour_delete',
+          v['pruned'] == 0 and v['stillLinked'] == 1 and v['resolvedIndex'] == 0
+          and v['sameOpening'] is True and v['syncChanged'] == 1
+          and v['aW'] == 0.9 and v['bW'] == 0.9, str(v))
+
+    v = value(r, 'link_drops_when_linked_door_deleted')
+    check('link_drops_when_linked_door_deleted',
+          v['removed'] == 1 and v['links'] == 0 and v['rooms'] == 2
+          and v['neighbourDoorW'] == 0.8, str(v))
 
     if failures:
         print('FAILED:')
