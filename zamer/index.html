@@ -8,6 +8,7 @@
 <script src="media-zip.js"></script>
 <script src="engineering.js"></script>
 <script src="door-link.js"></script>
+<script src="wall-thickness.js"></script>
 <script src="eng-views.js"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
@@ -196,7 +197,13 @@ function writeDB(db=DB){
   }
 }
 function save(){
-  try{writeDB();storageStatus(null);return true}
+  try{
+    // Stable identity for walls and openings: links and wall shares reference
+    // uids, so deleting a neighbour never re-binds them to the wrong object.
+    const cur=P();
+    if(cur&&window.DoorLink)DoorLink.ensureUids(cur);
+    if(cur&&window.WallThickness)WallThickness.ensureUids(cur);
+    writeDB();storageStatus(null);return true}
   catch(error){storageStatus(error);return false}
 }
 function mediaOwners(p){return [...p.rooms,...(p.engMedia?[p.engMedia]:[]),...(p.drawingSource?.id?[{photos:[p.drawingSource]}]:[])]}
@@ -590,14 +597,14 @@ app.addEventListener('click',e=>{if(handleElectricalClick23(e))return;const b=e.
   delproj:()=>{if(b.dataset.sure){if(removeProjectsOrRooms(DB,'projects',DB.projects.filter(x=>x!==p),mediaOwners(p)))back()}else{b.dataset.sure=1;b.textContent='✓';toast('Нажмите ещё раз, чтобы удалить объект')}},
   addroom:()=>{const n=b.dataset.n,same=p.rooms.filter(x=>x.name.startsWith(n)).length;const nr={id:uid(),name:same?n+' '+(same+1):n,walls:[],h:p.rooms.length?p.rooms[p.rooms.length-1].h:2.7,ops:[],fin:{floor:/Ванн|Санузел/.test(n)?'tile':'laminate',walls:/Ванн|Санузел/.test(n)?'tile':'paint',ceiling:'stretch'},cnt:{}};p.rooms.push(nr);p.ts=Date.now();save();UI.target='wall';UI.turn=90;UI.placeType='';go('room',{rid:nr.id})},
   room:()=>{UI.target='wall';UI.placeType='';go('room',{rid:b.dataset.id})},
-  delroom:()=>{if(b.dataset.sure){if(removeProjectsOrRooms(p,'rooms',p.rooms.filter(x=>x!==r),[r])){if(window.DoorLink)DoorLink.pruneLinks(p);back()}}else{b.dataset.sure=1;b.textContent='✓';toast('Нажмите ещё раз, чтобы удалить помещение')}},
+  delroom:()=>{if(b.dataset.sure){if(removeProjectsOrRooms(p,'rooms',p.rooms.filter(x=>x!==r),[r])){if(window.DoorLink)DoorLink.pruneLinks(p);if(window.WallThickness)WallThickness.pruneShared(p);back()}}else{b.dataset.sure=1;b.textContent='✓';toast('Нажмите ещё раз, чтобы удалить помещение')}},
   setv:()=>{p.v=b.dataset.v;save();render()},
   tgt:()=>{UI.target=b.dataset.t;if(UI.target==='opw'){UI.opw=null;UI.oph=null}render();if(UI.target==='opw')window.scrollTo(0,0)},
   turn:()=>{UI.turn=b.dataset.t==='c'?45:+b.dataset.t;render()},
   auto:()=>{UI.auto=b.checked},
   addwall:()=>{const i=$('#ang');if(i)UI.turn=num(i.value);if(r.closed){toast('Контур уже замкнут');return}addWall(r,num($('#wlen').value))},
   undo:()=>{if(r.walls.length)removeWall23(r,r.walls.length-1)},
-  delwall:()=>removeWall23(r,+b.dataset.i),
+  delwall:()=>{removeWall23(r,+b.dataset.i);if(window.WallThickness)WallThickness.pruneShared(P());if(window.DoorLink)DoorLink.pruneLinks(P());save();render()},
   close:()=>closeRoom(r),
   rect:()=>{const x=num($('#ra').value),y=num($('#rb').value);if(!x||!y){toast('Введите длину и ширину');return}if((r.walls.some(w=>w.engKey)||(r.ops||[]).length||(r.points||[]).length||r.photos?.some(x=>x.wall))&&!confirm('Перестроить контур? Проёмы и электроточки будут очищены. Фотографии останутся в помещении. У инженерных элементов потребуется проверить привязку к новым стенам.'))return;for(const photo of r.photos||[])photo.wall=null;UI.phWall=null;r.ops=[];r.points=[];r.walls=[{len:x,t:0},{len:y,t:90},{len:x,t:90},{len:y,t:90}];r.closed=true;save();render()},
   optype:()=>{UI.opType=b.dataset.t;keepOp();render()},
@@ -606,6 +613,18 @@ app.addEventListener('click',e=>{if(handleElectricalClick23(e))return;const b=e.
   delop:()=>{r.ops.splice(+b.dataset.i,1);if(window.DoorLink)DoorLink.pruneLinks(p);save();render()},
   linkadd:()=>{const i=+b.dataset.i,o=r.ops[i];if(!o||o.type!=='door')return;try{const res=DoorLink.createRoomBehindDoor(p,r.id,i,'Санузел '+(p.rooms.filter(x=>x.name.startsWith('Санузел')).length+1),uid);p.ts=Date.now();save();go('room',{rid:res.room.id});toast('Создано помещение за дверью и связанный проём')}catch(err){toast(err.message)}},
   linkpick:()=>{const i=+b.dataset.i,o=r.ops[i];if(!o||o.type!=='door')return;const list=DoorLink.listLinkableDoors(p,r.id);if(!list.length){toast('Нет других дверей для соединения');return}const ans=prompt('Выберите дверь для соединения:\n'+list.map((d,j)=>(j+1)+'. '+d.label).join('\n'));const n=ans?parseInt(ans.trim(),10):NaN;if(!Number.isFinite(n)||n<1||n>list.length){toast('Отменено или неверный номер');return}const d=list[n-1],cmp=DoorLink.compare(r,i,DoorLink.roomById(p,d.rid),d.idx);if(cmp.ok){if(confirm('Соединить помещения?\n'+r.name+' → '+d.roomName+'\nОбщий проём: '+mm(cmp.resolved.w)+'×'+mm(cmp.resolved.h))){DoorLink.linkDoors(p,r.id,i,d.rid,d.idx,cmp.resolved);p.ts=Date.now();save();render();toast('Помещения соединены')}}else{const msg=cmp.conflicts.map(c=>c.message).join('\n');const choose=prompt('Найдены расхождения:\n'+msg+'\n\nВведите согласованную ширину, мм (или пусто для отмены):');if(choose!==null&&choose.trim()!==''){const wm=num(choose.replace(',','.'))/1000;if(wm>0){const agreed={w:wm,h:cmp.resolved.h||num(o.h)};if(confirm('Применить: '+mm(agreed.w)+'×'+mm(agreed.h)+'?')){DoorLink.linkDoors(p,r.id,i,d.rid,d.idx,agreed);p.ts=Date.now();save();render();toast('Помещения соединены')}}}}},
+  thkact:()=>{const i=+b.dataset.i;UI.thkAct={rid:r.id,i:i};render();toast('Сделайте замер толщины стены рулеткой или дальномером в проёме')},
+  thkshare:()=>{const i=+b.dataset.i,p0=P(),room=RM();const cur=WallThickness.read(room,i);const list=[];
+   for(const rr of p0.rooms)if(rr.id!==room.id)(rr.walls||[]).forEach((w,j)=>list.push({rid:rr.id,roomName:rr.name||'помещение',i:j,mm:WallThickness.read(rr,j).mm}));
+   if(!list.length){toast('Нет других помещений со стенами');return}
+   const ans=prompt('Стена '+r.name+' → выберите стену соседнего помещения:'+String.fromCharCode(10)+list.map((d,k)=>(k+1)+'. '+(d.roomName)+', стена '+(d.i+1)+(d.mm!=null?' — '+Math.round(d.mm)+' мм':' — неизвестно')).join(String.fromCharCode(10)));
+   const n=ans?parseInt(ans.trim(),10):NaN;if(!Number.isFinite(n)||n<1||n>list.length){toast('Отменено');return}
+   const pick=list[n-1];const raw=cur.mm!=null?String(Math.round(cur.mm)):(pick.mm!=null?String(Math.round(pick.mm)):'');
+   const val=prompt('Согласованная толщина общей стены, мм:',raw);if(val===null)return;const mmVal=Number(String(val).replace(',','.'));
+   if(!Number.isFinite(mmVal)){toast('Введите число');return}
+   const res=WallThickness.linkShared(p0,WallThickness.refOf(room,i),WallThickness.refOf((p0.rooms||[]).find(x=>x.id===pick.rid),pick.i),{mm:mmVal,src:cur.src==='docs'?'docs':'measured',finish:cur.finish},uid);
+   if(res.ok){p0.ts=Date.now();save();render();toast('Стены связаны: '+Math.round(res.share.mm)+' мм записаны обеим сторонам')}else toast(res.error)},
+  thkunshare:()=>{const i=+b.dataset.i,p0=P(),room=RM();const sh=WallThickness.shareAt(p0,room.id,i);if(!sh)return;if(!confirm('Разъединить общую стену? Замеры останутся у обеих стен.'))return;WallThickness.removeShared(p0,sh.id);p0.ts=Date.now();save();render();toast('Связь стены удалена, значения сохранены')},
   linkunlink:()=>{const i=+b.dataset.i,o=r.ops[i];if(!o)return;const link=DoorLink.linkOfOpening(p,r.id,i);if(link&&confirm('Разъединить связанные двери? Замеры обеих дверей сохранятся.')){DoorLink.removeLink(p,link.id);p.ts=Date.now();save();render();toast('Связь удалена')}},
   fin:()=>{r.fin[b.dataset.k]=b.dataset.v;save();render()},
   extra:()=>{r.fin[b.dataset.k]=!r.fin[b.dataset.k];save();render()},
@@ -1809,7 +1828,7 @@ function plSave27(){const r=RM(),pl=UI.pl;if(!r||!pl)return;const wi=pl.wall-1,L
  else if(pl.kind==='radiator'){const rd={id:ed&&ed.src==='rad'?radsOf(r)[ed.i].id:uid(),wall:pl.wall,offset:o3,w:r3(w),h:r3(num(pl.h)),y:r3(num(pl.y))};if(ed&&ed.src==='rad')radsOf(r)[ed.i]=rd;else radsOf(r).push(rd)}
  else{const type=pl.ptType||pl.kind,pt={type,wall:pl.wall,offset:o3,height:r3(num(pl.y))};r.points=r.points||[];if(ed&&ed.src==='pt'){pt.id=r.points[ed.i].id;pt.label=r.points[ed.i].label||'';r.points[ed.i]=pt}else{pt.id=uid();pt.label='';r.points.push(pt)}}
  UI.plWall=pl.wall;UI.pl=null;save();render();toast(K.n+(ed?' — сохранено':' добавлен'+(pl.kind==='window'||pl.kind==='door'?'о':'')))}
-function plDel27(){const r=RM(),ed=UI.pl&&UI.pl.edit;if(!r||!ed)return;if(ed.src==='op')r.ops.splice(ed.i,1);else if(ed.src==='rad')radsOf(r).splice(ed.i,1);else r.points.splice(ed.i,1);UI.pl=null;if(window.DoorLink)DoorLink.pruneLinks(P());save();render();toast('Удалено')}
+function plDel27(){const r=RM(),ed=UI.pl&&UI.pl.edit;if(!r||!ed)return;if(ed.src==='op')r.ops.splice(ed.i,1);else if(ed.src==='rad')radsOf(r).splice(ed.i,1);else r.points.splice(ed.i,1);UI.pl=null;if(window.DoorLink)DoorLink.pruneLinks(P());if(window.WallThickness)WallThickness.pruneShared(P());save();render();toast('Удалено')}
 
 /* ---------- room photos (IndexedDB) ---------- */
 const PHDB={
@@ -2490,7 +2509,7 @@ function vWizard28(){const p=P(),r=RM();if(!r)return vProject();const g=geo(r),s
  h+=bleCard();
  const hint=HINT28[step];if(hint&&!sel)h+=`<p class="small muted hint28">${hint}</p>`;
  if(sel)h+=panel28(r,sel,false);
- else if(step==='walls')h+=wallsCard28(r);
+ else if(step==='walls')h+=wallsCard28(r)+thicknessCard28(r);
  else if(step==='height')h+=heightCard28(r);
  else if(step==='photo')h+=photosCard27(r);
  else if(step==='engineering')h+=Eng.roomStep(p,r,UI.peWall);
@@ -2511,6 +2530,20 @@ function wallsCard28(r){const turnChips=[[90,'↱ Вправо 90°'],[-90,'↰ 
  ${r.walls.length?'<p class="small muted" style="margin:4px 0 0">Слева длина, м; справа поворот перед стеной, °.</p>':''}
  <details style="margin-top:8px"><summary>Быстро: прямоугольная комната</summary><div class="row" style="margin-top:6px"><input id="ra" inputmode="decimal" placeholder="Длина, м"><input id="rb" inputmode="decimal" placeholder="Ширина, м"><button class="btn sec" data-a="rect">ОК</button></div></details>
  <details style="margin-top:6px"><summary>Изогнутая стена</summary>${curveTools23(r).replace('<div class="card" id="curveTools"><h3>Изогнутая стена</h3>','<div>')}</details></div>`}
+function thicknessCard28(r){const p=P(),rows=WallThickness.describe(p,r),unk=WallThickness.unknownCount(r),ble=hasBle28(),canMeasure=(r.ops||[]).length>0;
+ const sel=(i,v,opts)=>opts.map(([k,n])=>`<option value="${k}" ${v===k?'selected':''}>${n}</option>`).join('');
+ const SRC=WallThickness.SOURCES.map(x=>[x.id,x.label]),FIN=WallThickness.FINISH.map(x=>[x.id,x.label]);
+ return`<details class="card" ${unk?'open':''}><summary><b>Толщина стен, мм</b> · ${unk?unk+' из '+r.walls.length+' неизвестно':'заданы все'}</summary>
+ <p class="small muted" style="margin:6px 0 0">Толщина не вычисляется из ширины двери и размеров комнат. Неизвестная остаётся неизвестной: на плане условный зазор не рисуется.</p>
+ ${r.walls.length?`<div class="walls" style="margin-top:8px">${rows.map(t=>`<div class="w" style="flex-wrap:wrap;gap:6px"><span class="num">${t.wall}</span>
+ <input inputmode="numeric" data-thk-mm="${t.wall-1}" value="${t.mm!=null?Math.round(t.mm):''}" placeholder="мм" aria-label="Толщина стены ${t.wall}, мм" style="max-width:96px">
+ <select data-thk-src="${t.wall-1}" aria-label="Источник толщины стены ${t.wall}">${sel(t.wall-1,t.src,SRC)}</select>
+ <select data-thk-fin="${t.wall-1}" aria-label="Учёт отделки, стена ${t.wall}">${sel(t.wall-1,t.finish,FIN)}</select>
+ ${ble&&canMeasure?`<button type="button" class="btn sec sm" data-a="thkact" data-i="${t.wall-1}" aria-label="Замер толщины стены ${t.wall}">📏</button>`:''}
+ ${t.shared?`<button type="button" class="btn ghost sm" data-a="thkunshare" data-i="${t.wall-1}">Общая — разъединить</button>`:`<button type="button" class="btn ghost sm" data-a="thkshare" data-i="${t.wall-1}">Общая…</button>`}
+ </div>`).join('')}</div>`:'<p class="small muted">Сначала добавьте стены.</p>'}
+ <p class="small muted" style="margin:8px 0 0">Для общей стены двух помещений задаётся одно согласованное значение; оно записывается обеим сторонам.</p>
+ <details style="margin-top:6px"><summary>Как измерить</summary><p class="small muted">Измеряйте рулеткой в доступном проёме от одной поверхности до другой. Отметьте, входит ли отделка. Пол без доступа не вскрывайте — выберите «Неизвестно».</p></details></details>`}
 function heightCard28(r){const F=hFields28(r),H=r.hpts||{},act=UI.hAct||F[0][0],ble=hasBle28(),st=hStat28(r);
  return`<div class="card"><h3>Высота потолка</h3><div class="grid3">${F.map(([k,n])=>`<label class="f pl-f ${act===k&&ble?'on':''}"><span>${n}, мм</span><span class="row" style="gap:6px;flex-wrap:nowrap"><input inputmode="numeric" data-hp="${k}" value="${H[k]?mm(H[k]):''}">${ble?`<button type="button" class="btn ${act===k?'':'sec'} sm" data-a="hact" data-k="${k}" aria-label="Замер">📏</button>`:''}</span></label>`).join('')}</div>
  ${st?`<div class="stat" style="margin-top:10px"><div><b>${mm(num(r.h))}</b><span>средняя, мм</span></div><div><b>${mm(st.mn)}</b><span>минимум</span></div><div><b>${mm(st.mx)}</b><span>максимум</span></div><div><b class="${st.d>.01?'bad28':''}">${mm(st.d)}</b><span>перепад, мм</span></div></div>${st.d>.01?'<p class="warn" style="margin-top:8px">Перепад больше 10 мм — учтите при натяжном потолке и выравнивании.</p>':''}`:`<p class="small muted">Сейчас в расчётах: ${mm(num(r.h)||2.7)} мм.</p>`}
@@ -2583,6 +2616,16 @@ handleUpgradeAction23=function(action,button,room){const r=selRoom28(),sel=UI.se
   roomfull:()=>{UI.roomFull=true;render();window.scrollTo(0,0)},roomwiz:()=>{UI.roomFull=false;render();window.scrollTo(0,0)}
  };
  if(A[action]){A[action]();return true}return oldAction28(action,button,room)};
+document.addEventListener('change',event=>{
+ const mmEl=event.target.closest('[data-thk-mm],[data-thk-src],[data-thk-fin]');if(!mmEl)return;const room=RM();if(!room)return;
+ const i=Number(mmEl.dataset.thkMm??mmEl.dataset.thkSrc??mmEl.dataset.thkFin);const patch={};
+ if(mmEl.dataset.thkMm!==undefined)patch.mm=mmEl.value.trim()===''?null:Number(mmEl.value.replace(',','.'));
+ if(mmEl.dataset.thkSrc!==undefined)patch.src=mmEl.value;
+ if(mmEl.dataset.thkFin!==undefined)patch.finish=mmEl.value;
+ const res=WallThickness.write(room,i,patch);
+ if(!res.ok){toast(res.error);render();return}
+ const sh=WallThickness.shareAt(P(),room.id,i);if(sh&&res.record.mm!=null){WallThickness.updateShared(P(),sh.id,{mm:res.record.mm,src:res.record.src,finish:res.record.finish})}
+ save();render()});
 document.addEventListener('change',event=>{if(!event.target.matches('[data-door-purpose]'))return;const room=selRoom28(),door=room&&doorOf28(room,UI.sel28);if(!door)return;const old=door.doorPurpose;door.doorPurpose=event.target.value;if(!save())door.doorPurpose=old;render()});
 function doorOf28(r,sel){if(!sel)return null;if(sel.src==='blk')return blkOps28(r,sel.i).find(m=>m.type==='door');const o=obj28(r,sel.src,sel.i);return o&&o.type==='door'?o:null}
 const oldChange28=handleUpgradeChange23;
@@ -2593,7 +2636,9 @@ handleUpgradeChange23=function(event){const el=event.target;
 
 /* ---------- rangefinder: active field of the step ---------- */
 const oldOnMeasure28=onMeasure;
-onMeasure=function(v){if(Eng.measure(v))return;if(R.view==='room'&&!UI.roomFull&&RM()){const r=RM();
+onMeasure=function(v){if(Eng.measure(v))return;
+ if(UI.thkAct){const t=UI.thkAct,room=(P().rooms||[]).find(x=>x.id===t.rid);if(room){const res=WallThickness.write(room,t.i,{mm:Math.round(v*1000)});if(res.ok){save();toast('Толщина стены '+(t.i+1)+': '+Math.round(v*1000)+' мм')}else toast(res.error)}UI.thkAct=null;render();return}
+if(R.view==='room'&&!UI.roomFull&&RM()){const r=RM();
  if(UI.step28==='height'){const F=hFields28(r),k=UI.hAct||F[0][0];r.hpts=r.hpts||{};r.hpts[k]=r3(v);hApply28(r);const i=F.findIndex(f=>f[0]===k),nx=F.slice(i+1).find(f=>!r.hpts[f[0]])||F[i+1];UI.hAct=nx?nx[0]:k;UI.last=v;save();render();toast((F[i]||[,''])[1]+': '+mm(v)+' мм');return}
  const sel=UI.sel28;if(sel&&UI.peAct&&sel.rid===r.id){UI.last=v;const k=UI.peAct;if(set28(r,sel,k,v)){const F=fields28(r,sel).map(f=>f[0]),i=F.indexOf(k);UI.peAct=F[i+1]||null;save();if(window.DoorLink&&sel.src==='op'){const p0=P();if(DoorLink.syncEdited(p0,r.id,sel.i).changed)save()}toast(((fields28(r,sel).find(f=>f[0]===k)||[])[1]||'Замер')+': '+mm(v)+' мм')}render();return}
  if(UI.step28&&UI.step28!=='walls'){UI.last=v;render();toast('Замер '+mm(v)+' мм — выберите поле с 📏');return}}

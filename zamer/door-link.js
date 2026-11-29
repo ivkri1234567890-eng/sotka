@@ -1,17 +1,21 @@
 /*!
  * door-link.js — permanent connection of two rooms through one shared opening.
  *
- * A link stores only identities and the agreed size; geometry is derived from
- * the live wall data on every read, so changing a wall length, turning a room
- * or moving an opening keeps both sides consistent.
+ * A link stores identity plus the agreed size; geometry is derived from the
+ * live wall data on every read, so changing a wall length, turning a room or
+ * moving an opening keeps both sides consistent.
+ *
+ * Identity: every wall and opening receives a stable uid (ensureUids). Links
+ * reference the uid, so deleting an unrelated opening or wall never re-binds a
+ * link to the wrong object — the old index alone shifted on splice. References
+ * written before uids existed keep resolving by index for compatibility.
  *
  * Model (project.doorLinks[]):
- *   {id, a:{rid,i,side}, b:{rid,i,side}, w, h, note, createdAt}
- * `side` is 'a' or 'b' of the opening's own wall (offset measured from that
- * wall's start point), so rooms measured in opposite directions still match.
+ *   {id, a:{rid, uid, i}, b:{rid, uid, i}, w, h, note, createdAt}
  *
  * Nothing here mutates a measurement without an explicit decision object:
- * resolve() reports conflicts, apply() writes only what the caller approved.
+ * compare() reports conflicts, the caller decides, linkDoors()/syncEdited()
+ * write only what was approved.
  */
 (function (root) {
   'use strict';
@@ -21,32 +25,75 @@
   var SIZE_TOL = 0.005;   // 5 mm — below this the two sides are the same door
 
   function num(v) { var n = Number(v); return Number.isFinite(n) ? n : 0; }
-  function pt(a, b, i) { var w = ((a.walls || [])[b]); return w ? num(w.len) : 0; }
 
-  /** Length of a wall, index-guarded. */
-  function wallLen(room, i) { return pt(room, 'walls', i) || (room.walls && room.walls[i] ? num(room.walls[i].len) : 0); }
-
-  /**
-   * Opening record addressed by a link side.
-   * @param {any} room room object.
-   * @param {number} i opening index.
-   * @returns {any|null} opening or null.
-   */
-  function openingOf(room, i) {
-    var ops = (room && room.ops) || [];
-    var o = ops[i];
-    return o && typeof o === 'object' ? o : null;
+  /** Stable id for a wall or an opening, so links survive splicing. */
+  function newUid() {
+    return 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   }
 
   /**
-   * Position of an opening along its wall, in metres from the wall start,
-   * normalised so an unset offset means "centred".
-   * @param {any} room room.
-   * @param {any} op opening.
-   * @returns {{start:number, width:number, center:number, wallLen:number}} span on the wall.
+   * Give every wall and opening a stable uid once.
+   * @param {any} project project.
+   * @returns {number} how many objects received a uid.
+   */
+  function ensureUids(project) {
+    var added = 0;
+    ((project && project.rooms) || []).forEach(function (room) {
+      (room.walls || []).forEach(function (w) { if (w && !w.uid) { w.uid = newUid(); added += 1; } });
+      (room.ops || []).forEach(function (o) { if (o && !o.uid) { o.uid = newUid(); added += 1; } });
+    });
+    return added;
+  }
+
+  /** Look a room up by id. */
+  function roomById(project, rid) {
+    return ((project && project.rooms) || []).filter(function (r) { return r && r.id === rid; })[0] || null;
+  }
+
+  /** Opening record at an index, index-guarded. */
+  function openingOf(room, i) {
+    var o = ((room && room.ops) || [])[i];
+    return o && typeof o === 'object' ? o : null;
+  }
+
+  /** Length of a wall by index. */
+  function wallLen(room, i) {
+    var w = ((room && room.walls) || [])[i];
+    return w ? num(w.len) : 0;
+  }
+
+  /** Reference object for an opening, carrying the uid when one exists. */
+  function refOf(room, i) {
+    var op = openingOf(room, i);
+    var ref = { rid: room && room.id, i: i };
+    if (op && op.uid) ref.uid = op.uid;
+    return ref;
+  }
+
+  /**
+   * Resolve a link side to the live opening.
+   * Prefers the stable uid; falls back to the index only for legacy refs.
+   * @returns {{room:any, i:number, op:any}|null} resolved opening.
+   */
+  function findOpening(project, ref) {
+    var room = roomById(project, ref && ref.rid);
+    if (!room) return null;
+    var ops = room.ops || [];
+    if (ref.uid) {
+      for (var k = 0; k < ops.length; k += 1) {
+        if (ops[k] && ops[k].uid === ref.uid) return { room: room, i: k, op: ops[k] };
+      }
+      return null;                        // the uid is gone: the opening was deleted
+    }
+    if (typeof ref.i !== 'number') return null;
+    return ops[ref.i] ? { room: room, i: ref.i, op: ops[ref.i] } : null;
+  }
+
+  /**
+   * Position of an opening along its wall in metres, normalised so an unset
+   * offset means "centred".
    */
   function spanOf(room, op) {
-    // wall length and offset are metres; the opening width is millimetres.
     var L = wallLen(room, num(op.wall));
     var w = num(op.w);
     var off = op.offset == null ? (L - w) / 2 : num(op.offset);
@@ -54,16 +101,9 @@
     return { start: off, width: w, center: off + w / 2, wallLen: L };
   }
 
-  /** Wall length of the wall the opening sits on. */
-  function spanLength(room, op) { return wallLen(room, num(op.wall)); }
-
   /**
-   * Compare the two sides of a candidate link and describe every disagreement.
-   * @param {any} roomA first room.
-   * @param {number} idxA opening index in roomA.
-   * @param {any} roomB second room.
-   * @param {number} idxB opening index in roomB.
-   * @returns {{ok:boolean, conflicts:Array, resolved:{w:number,h:number}, sides:object}} report.
+   * Compare two candidate sides and describe every disagreement.
+   * @returns {{ok:boolean, conflicts:Array, resolved:object|null, sides:object|null}} report.
    */
   function compare(roomA, idxA, roomB, idxB) {
     var oa = openingOf(roomA, idxA), ob = openingOf(roomB, idxB);
@@ -90,20 +130,18 @@
   }
 
   /**
-   * Build a link record from two openings once the user confirmed the size.
-   * @param {string} ridA first room id.
-   * @param {number} idxA opening index.
-   * @param {string} ridB second room id.
-   * @param {number} idxB opening index.
-   * @param {{w:number,h:number}} size agreed size.
-   * @param {string} id link id generator result.
+   * Build a link record from two resolved sides.
+   * @param {{rid:string, uid?:string, i:number}} refA first side.
+   * @param {{rid:string, uid?:string, i:number}} refB second side.
+   * @param {{w:number, h:number}} size agreed size.
+   * @param {string} id link id.
    * @returns {object} link record.
    */
-  function makeLink(ridA, idxA, ridB, idxB, size, id, side) {
+  function makeLink(refA, refB, size, id) {
     return {
       id: id,
-      a: { rid: ridA, i: idxA, side: side && side.a ? side.a : 'a' },
-      b: { rid: ridB, i: idxB, side: side && side.b ? side.b : 'b' },
+      a: { rid: refA.rid, uid: refA.uid, i: refA.i },
+      b: { rid: refB.rid, uid: refB.uid, i: refB.i },
       w: num(size && size.w),
       h: num(size && size.h),
       note: '',
@@ -118,33 +156,34 @@
     });
   }
 
-  /** True when an opening already participates in a link. */
+  /** Link that owns an opening, or null. */
   function linkOfOpening(project, rid, i) {
+    var room = roomById(project, rid);
+    var op = openingOf(room, i);
+    var uid = op && op.uid;
     var all = (project && project.doorLinks) || [];
-    for (var k = 0; k < all.length; k++) {
+    for (var k = 0; k < all.length; k += 1) {
       var l = all[k];
       if (!l) continue;
-      if (l.a && l.a.rid === rid && l.a.i === i) return l;
-      if (l.b && l.b.rid === rid && l.b.i === i) return l;
+      for (var s = 0; s < 2; s += 1) {
+        var side = s === 0 ? l.a : l.b;
+        if (!side || side.rid !== rid) continue;
+        if (uid && side.uid) { if (side.uid === uid) return l; continue; }
+        if (!side.uid && side.i === i) return l;
+      }
     }
     return null;
   }
 
-  /**
-   * Copy the agreed size onto both openings of a link.
-   * @param {any} project project.
-   * @param {object} link link record.
-   * @returns {{changed:number}} how many openings were updated.
-   */
+  /** Copy the agreed size onto both openings of a link. */
   function syncLink(project, link) {
-    var ra = roomById(project, link.a.rid), rb = roomById(project, link.b.rid);
-    var oa = openingOf(ra, link.a.i), ob = openingOf(rb, link.b.i);
-    if (!oa || !ob) return { changed: 0 };
+    var ra = findOpening(project, link.a), rb = findOpening(project, link.b);
+    if (!ra || !rb) return { changed: 0 };
     var changed = 0;
-    if (Math.abs(num(oa.w) - num(link.w)) > EPS) { oa.w = num(link.w); changed += 1; }
-    if (Math.abs(num(oa.h) - num(link.h)) > EPS) { oa.h = num(link.h); changed += 1; }
-    if (Math.abs(num(ob.w) - num(link.w)) > EPS) { ob.w = num(link.w); changed += 1; }
-    if (Math.abs(num(ob.h) - num(link.h)) > EPS) { ob.h = num(link.h); changed += 1; }
+    [ra.op, rb.op].forEach(function (o) {
+      if (Math.abs(num(o.w) - num(link.w)) > EPS) { o.w = num(link.w); changed += 1; }
+      if (Math.abs(num(o.h) - num(link.h)) > EPS) { o.h = num(link.h); changed += 1; }
+    });
     return { changed: changed };
   }
 
@@ -155,38 +194,37 @@
     return total;
   }
 
-  /** Look a room up by id. */
-  function roomById(project, rid) {
-    return ((project && project.rooms) || []).filter(function (r) { return r.id === rid; })[0] || null;
+  /**
+   * Accept a user edit on one linked opening as the new agreed size and
+   * propagate it to the other side.
+   */
+  function syncEdited(project, rid, idx) {
+    var room = roomById(project, rid);
+    var op = openingOf(room, idx);
+    var link = linkOfOpening(project, rid, idx);
+    if (!op || !link) return { changed: 0 };
+    link.w = num(op.w);
+    link.h = num(op.h);
+    return syncLink(project, link);
   }
 
-  /**
-   * Links whose stored size no longer matches the live openings.
-   * @param {any} project project.
-   * @returns {Array} drift reports.
-   */
+  /** Links whose stored size no longer matches the live openings. */
   function drift(project) {
     var out = [];
     ((project && project.doorLinks) || []).forEach(function (l) {
-      var ra = roomById(project, l.a.rid), rb = roomById(project, l.b.rid);
-      var oa = openingOf(ra, l.a.i), ob = openingOf(rb, l.b.i);
-      if (!oa || !ob) { out.push({ link: l, code: 'broken', message: 'Дверь связи больше не существует.' }); return; }
-      if (Math.abs(num(oa.w) - num(l.w)) > SIZE_TOL || Math.abs(num(ob.w) - num(l.w)) > SIZE_TOL) {
-        out.push({ link: l, code: 'width', message: 'Ширина двери связи расходится с согласованной.', a: num(oa.w), b: num(ob.w), agreed: num(l.w) });
+      var ra = findOpening(project, l.a), rb = findOpening(project, l.b);
+      if (!ra || !rb) { out.push({ link: l, code: 'broken', message: 'Дверь связи больше не существует.' }); return; }
+      if (Math.abs(num(ra.op.w) - num(l.w)) > SIZE_TOL || Math.abs(num(rb.op.w) - num(l.w)) > SIZE_TOL) {
+        out.push({ link: l, code: 'width', message: 'Ширина двери связи расходится с согласованной.', a: num(ra.op.w), b: num(rb.op.w), agreed: num(l.w) });
       }
-      if (Math.abs(num(oa.h) - num(l.h)) > SIZE_TOL || Math.abs(num(ob.h) - num(l.h)) > SIZE_TOL) {
-        out.push({ link: l, code: 'height', message: 'Высота двери связи расходится с согласованной.', a: num(oa.h), b: num(ob.h), agreed: num(l.h) });
+      if (Math.abs(num(ra.op.h) - num(l.h)) > SIZE_TOL || Math.abs(num(rb.op.h) - num(l.h)) > SIZE_TOL) {
+        out.push({ link: l, code: 'height', message: 'Высота двери связи расходится с согласованной.', a: num(ra.op.h), b: num(rb.op.h), agreed: num(l.h) });
       }
     });
     return out;
   }
 
-  /**
-   * Remove a link without touching either room's measurements.
-   * @param {any} project project.
-   * @param {string} linkId link id.
-   * @returns {boolean} true when something was removed.
-   */
+  /** Remove a link without touching either room's measurements. */
   function removeLink(project, linkId) {
     var list = (project && project.doorLinks) || [];
     var i = list.findIndex(function (l) { return l && l.id === linkId; });
@@ -198,18 +236,13 @@
   /**
    * Drop links that point at openings or rooms that disappeared.
    * Deleting a door or a room removes only the reference, never the neighbour.
-   * @param {any} project project.
-   * @returns {{removed:number}} cleanup report.
    */
   function pruneLinks(project) {
     var list = (project && project.doorLinks) || [];
-    var keep = [];
-    var removed = 0;
+    var keep = [], removed = 0;
     list.forEach(function (l) {
-      var ra = roomById(project, l.a && l.a.rid), rb = roomById(project, l.b && l.b.rid);
-      var oa = openingOf(ra, l.a && l.a.i), ob = openingOf(rb, l.b && l.b.i);
-      if (ra && rb && oa && ob) keep.push(l);
-      else removed += 1;
+      var ra = findOpening(project, l.a), rb = findOpening(project, l.b);
+      if (ra && rb) keep.push(l); else removed += 1;
     });
     if (removed > 0 && project) project.doorLinks = keep;
     return { removed: removed };
@@ -224,7 +257,6 @@
     });
   }
 
-
   /** All door openings that can be linked, except the current room. */
   function listLinkableDoors(project, exceptRid) {
     var out = [];
@@ -232,9 +264,12 @@
       if (!room || room.id === exceptRid) return;
       (room.ops || []).forEach(function (o, i) {
         if (!o || o.type !== 'door') return;
-        var wall = num(o.wall);
-        out.push({ rid: room.id, roomName: room.name || 'помещение', idx: i,
-                   wall: wall, w: num(o.w), h: num(o.h), label: (room.name || 'помещение') + ', стена ' + wall + ' · ' + Math.round(num(o.w) * 1000) + '×' + Math.round(num(o.h) * 1000) + ' мм' });
+        out.push({
+          rid: room.id, idx: i, uid: o.uid, roomName: room.name || 'помещение',
+          wall: num(o.wall), w: num(o.w), h: num(o.h),
+          label: (room.name || 'помещение') + ', стена ' + num(o.wall) + ' · '
+            + Math.round(num(o.w) * 1000) + '×' + Math.round(num(o.h) * 1000) + ' мм'
+        });
       });
     });
     return out;
@@ -242,84 +277,66 @@
 
   /**
    * Create a linked room behind a door and connect it immediately.
-   * The new room is a simple rectangle whose first wall carries the shared door.
-   * @param {any} project project.
-   * @param {string} sourceRid source room id.
-   * @param {number} opIdx source opening index.
-   * @param {string} name new room name.
-   * @param {Function} idGen id generator.
-   * @returns {{room:any,link:object}} created room and link.
+   * The new room is a rectangle whose first wall carries the shared door.
    */
   function createRoomBehindDoor(project, sourceRid, opIdx, name, idGen) {
+    ensureUids(project);
     var src = roomById(project, sourceRid);
     var op = openingOf(src, opIdx);
     if (!src || !op || op.type !== 'door') throw new Error('Дверь не найдена');
-    var w = num(op.w) || 800;
-    var h = num(op.h) || 2100;
-    var depth = 1.5; // initial depth; the surveyor enters the real size later
+    var w = num(op.w) || 0.8;
+    var h = num(op.h) || 2.1;
+    var depth = 1.5;              // initial depth; the surveyor enters the real size later
     var rid = (typeof idGen === 'function' ? idGen() : ('room-' + Date.now()));
     var room = {
       id: rid,
       name: name || 'Санузел',
       walls: [{ len: w, t: 0 }, { len: depth, t: 90 }, { len: w, t: 90 }, { len: depth, t: 90 }],
       h: num(src.h) || 2.7,
-      ops: [{ type: 'door', wall: 0, w: w, h: h, offset: null, doorPurpose: 'interior' }],
+      ops: [{ type: 'door', wall: 0, w: w, h: h, offset: null, doorPurpose: 'interior', uid: (typeof idGen === 'function' ? idGen() : newUid()) }],
       fin: { floor: 'tile', walls: 'tile', ceiling: 'stretch' },
       cnt: {}
     };
     (project.rooms = project.rooms || []).push(room);
+    room.walls.forEach(function (wall) { wall.uid = (typeof idGen === 'function' ? idGen() : newUid()); });
     project.doorLinks = project.doorLinks || [];
-    var linkId = (typeof idGen === 'function' ? idGen() : ('link-' + Date.now()));
-    var link = makeLink(sourceRid, opIdx, rid, 0, { w: w, h: h }, linkId, { a: 'a', b: 'a' });
+    var link = makeLink(refOf(src, opIdx), refOf(room, 0), { w: w, h: h },
+      (typeof idGen === 'function' ? idGen() : ('link-' + Date.now())));
     project.doorLinks.push(link);
     syncLink(project, link);
     return { room: room, link: link };
   }
 
   /** Link two existing doors after the user approved the agreed size. */
-  function linkDoors(project, aRid, aIdx, bRid, bIdx, agreed) {
+  function linkDoors(project, aRid, aIdx, bRid, bIdx, agreed, idGen) {
+    ensureUids(project);
+    var ra = roomById(project, aRid), rb = roomById(project, bRid);
+    if (!ra || !rb) return { ok: false, error: 'Помещение не найдено' };
+    if (!openingOf(ra, aIdx) || !openingOf(rb, bIdx)) return { ok: false, error: 'Дверь не найдена' };
     project.doorLinks = project.doorLinks || [];
-    var link = makeLink(aRid, aIdx, bRid, bIdx, agreed, (project.doorLinks.length ? 'link-' + Date.now() : 'link-' + Date.now()), { a: 'a', b: 'b' });
+    var link = makeLink(refOf(ra, aIdx), refOf(rb, bIdx), agreed,
+      (typeof idGen === 'function' ? idGen() : ('link-' + Date.now())));
     project.doorLinks.push(link);
     syncLink(project, link);
-    return link;
+    return { ok: true, link: link };
   }
 
-
-  /**
-   * Accept a user edit on one linked opening as the new agreed size and
-   * propagate it to the other side. Never overwrites silently: the caller
-   * already changed one side; this makes that side the source of truth.
-   * @param {any} project project.
-   * @param {string} rid room id.
-   * @param {number} idx opening index.
-   * @returns {{changed:number}} how many openings were updated.
-   */
-  function syncEdited(project, rid, idx) {
-    var room = roomById(project, rid);
-    var op = openingOf(room, idx);
-    var link = linkOfOpening(project, rid, idx);
-    if (!op || !link) return { changed: 0 };
-    link.w = num(op.w);
-    link.h = num(op.h);
-    return syncLink(project, link);
-  }
-
-  root.listLinkableDoors = listLinkableDoors;
-  root.createRoomBehindDoor = createRoomBehindDoor;
-  root.linkDoors = linkDoors;
   root.DoorLink = {
     SIZE_TOL: SIZE_TOL,
+    newUid: newUid,
+    ensureUids: ensureUids,
     openingOf: openingOf,
-    spanOf: spanOf,
-    spanLength: spanLength,
     wallLen: wallLen,
+    refOf: refOf,
+    findOpening: findOpening,
+    spanOf: spanOf,
     compare: compare,
     makeLink: makeLink,
     linksOfRoom: linksOfRoom,
     linkOfOpening: linkOfOpening,
     syncLink: syncLink,
     syncAll: syncAll,
+    syncEdited: syncEdited,
     drift: drift,
     removeLink: removeLink,
     pruneLinks: pruneLinks,
@@ -327,7 +344,6 @@
     describe: describe,
     listLinkableDoors: listLinkableDoors,
     createRoomBehindDoor: createRoomBehindDoor,
-    linkDoors: linkDoors,
-    syncEdited: syncEdited
+    linkDoors: linkDoors
   };
 })(typeof window !== 'undefined' ? window : globalThis);
