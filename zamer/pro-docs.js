@@ -228,8 +228,9 @@
         } catch (err) { doToast('Ошибка PDF: ' + err.message); }
       };
     }
-    /* вкладки: добавить «Документация», убрать сметные */
-    const drop = new Set(['est', 'var', 'foreman', 'design', 'furn', 'fence', '3d']);
+    /* вкладки: добавить «Документация», убрать только сметные.
+       «3D · 5D» возвращена по просьбе владельца. */
+    const drop = new Set(['est', 'var', 'foreman', 'design', 'furn', 'fence']);
     for (const name of ['TABS25', 'MAIN_TABS27', 'MORE_TABS27']) {
       let arr;
       try { arr = eval(name); } catch (e) { continue; }
@@ -268,14 +269,7 @@
       };
     }
 
-    /* Автопереход по углам: после ввода высоты фокус переходит на следующее поле */
-    document.addEventListener('input', e => {
-      const el = e.target;
-      if (!el || !el.dataset || el.dataset.hv == null) return;
-      const inputs = [...document.querySelectorAll('[data-hv]')];
-      const i = inputs.indexOf(el);
-      if (i >= 0 && i + 1 < inputs.length) inputs[i + 1].focus();
-    });
+    /* Автопереход намеренно НЕ на input: фокус переводится в saveHeight после blur/Enter. */
 
     document.title = 'Замер — обмерная документация';
     const t = document.querySelector('meta[name="apple-mobile-web-app-title"]');
@@ -302,6 +296,7 @@
     }
     if (a !== 'docs') return;
     const p = app(); if (!p) return;
+    syncHeightsFromDom(curRoom());
     const msg = document.getElementById('docsmsg');
     const set = s => { if (msg) msg.textContent = s; };
     const m = el.dataset.m;
@@ -343,17 +338,74 @@
     }
   });
 
+  /* Ввод высоты угла: сохраняем, когда пользователь закончил с полем (blur/Enter),
+     и только тогда переводим фокус на следующее поле. На каждый символ фокус не трогаем —
+     иначе в поле попадает одна цифра, а в модель уходит мусор. */
+  const HV_MIN = 500, HV_MAX = 15000;
+  const hvValue = el => {
+    const v = Number(String(el.value == null ? '' : el.value).replace(',', '.').trim());
+    return Number.isFinite(v) ? v : null;
+  };
+  function saveHeight(el, advance) {
+    const r = curRoom(); if (!r) return false;
+    const i = +el.dataset.hv, v = hvValue(el);
+    const hv = proHeights(r);
+    if (v == null || v < HV_MIN || v > HV_MAX) {          // не число или вне диапазона — возвращаем прежнее
+      el.value = hv[i] == null ? '' : hv[i];
+      doToast('Высота должна быть от ' + HV_MIN + ' до ' + HV_MAX + ' мм');
+      return false;
+    }
+    hv[i] = Math.round(v);
+    proSetHeights(r, hv);
+    doSave();
+    if (advance) {
+      const inputs = [...document.querySelectorAll('[data-hv]')];
+      const k = inputs.indexOf(el);
+      if (k >= 0 && k + 1 < inputs.length) inputs[k + 1].focus();
+    }
+    return true;
+  }
   document.addEventListener('change', e => {
     const el = e.target;
     if (!el || !el.dataset || el.dataset.hv == null) return;
-    const r = curRoom(); if (!r) return;
-    const hv = proHeights(r);
-    hv[+el.dataset.hv] = Math.max(500, Math.min(15000, Math.round(Number(String(el.value).replace(',', '.')) || 0)));
-    proSetHeights(r, hv);
-    doSave();
+    saveHeight(el, true);
+  });
+  document.addEventListener('keydown', e => {
+    const el = e.target;
+    if (!el || !el.dataset || el.dataset.hv == null) return;
+    if (e.key === 'Enter') { e.preventDefault(); if (saveHeight(el, true)) el.blur(); }
   });
 
-  const start = () => { try { proUpload(); } catch (e) { console.warn('pro-docs:', e); } };
+  /* Перед выгрузкой подбираем всё, что пользователь мог не подтвердить: читаем поля из DOM. */
+  function syncHeightsFromDom(r) {
+    if (!r) return;
+    const inputs = [...document.querySelectorAll('[data-hv]')];
+    if (!inputs.length) return;
+    const hv = proHeights(r);
+    let touched = false;
+    inputs.forEach(el => {
+      const i = +el.dataset.hv, v = hvValue(el);
+      if (Number.isFinite(i) && v != null && v >= HV_MIN && v <= HV_MAX && Math.round(v) !== hv[i]) { hv[i] = Math.round(v); touched = true; }
+    });
+    if (touched) { proSetHeights(r, hv); doSave(); }
+  }
+
+  /* Починка данных после сбоя автоперехода: высоты вне диапазона и «средняя» больше 6 м. */
+  function repairHeights() {
+    if (!has('DB') || !Array.isArray(eval('DB').projects)) return 0;
+    let fixed = 0;
+    for (const p of eval('DB').projects) for (const r of (p.rooms || [])) {
+      if (Array.isArray(r.hv) && r.hv.some(v => !(Number(v) >= 500 && Number(v) <= 15000))) { delete r.hv; fixed++; }
+      if (!(Number(r.h) >= 1.5 && Number(r.h) <= 6)) { r.h = 2.7; fixed++; }
+    }
+    if (fixed) doSave();
+    return fixed;
+  }
+
+  const start = () => {
+    try { repairHeights(); } catch (e) { console.warn('pro-docs: repair', e); }
+    try { proUpload(); } catch (e) { console.warn('pro-docs:', e); }
+  };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
   window.ProDocs = { proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, vDocs };

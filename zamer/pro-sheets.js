@@ -69,8 +69,10 @@
   const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
   /* Разводит подписи: если рамка пересекает препятствие — выносит текст по нормали
-     на свободное место и дорисовывает полку-выноску. */
-  function declash(items, obstacles) {
+     на свободное место, не выпуская его за лист, и дорисовывает полку-выноску. */
+  function declash(items, obstacles, page) {
+    const pageW = (page && page.w) || 420, pageH = (page && page.h) || 297;
+    const inside = b => b.x > 2 && b.y > 2 && b.x + b.w < pageW - 2 && b.y + b.h < pageH - 2;
     const texts = items.filter(i => i.t === 'text' && i.box);
     const placed = [];
     for (const t of texts) {
@@ -78,7 +80,9 @@
       const dir = t.out || [0, -1];
       while (tries < 14 && (obstacles.some(o => hit(b, o)) || placed.some(p => hit(b, p)))) {
         const step = 1.6 * (tries + 1);
-        b = { x: t.box.x + dir[0] * step, y: t.box.y + dir[1] * step, w: t.box.w, h: t.box.h };
+        const cand = { x: t.box.x + dir[0] * step, y: t.box.y + dir[1] * step, w: t.box.w, h: t.box.h };
+        if (!inside(cand)) break;                      // дальше — за край листа, оставляем как есть
+        b = cand;
         tries++; moved = true;
       }
       if (moved) {
@@ -165,16 +169,19 @@
   function planSheet(input) {
     const room = input.room, hv = heights(room), n = room.pts.length;
     const [PW, PH] = SIZES[input.sheet || 'A3'];
-    const scale = input.scale || 50;
-    const k = 1 / scale;                                     // метры -> мм листа * 1000/масштаб
-    const paper = p => [p[0] * 1000 / scale, p[1] * 1000 / scale];
-
-    const b = bbox(room.pts);
-    const stamped = room.pts.map(paper);
-    const pb = bbox(stamped);
     const M = 16;                                            // поля
     const tableW = 118;                                      // правая колонка
     const drawW = PW - M * 2 - tableW - 8, drawH = PH - M * 2 - 24;
+
+    /* Масштаб подбираем так, чтобы чертёж занимал лист: из ряда стандартных
+       берём самый крупный, который ещё помещается в поле чертежа. */
+    const rb = bbox(room.pts);
+    const needW = rb.w * 1000 / drawW, needH = rb.h * 1000 / drawH;
+    const need = Math.max(needW, needH, 1);
+    const scale = [20, 25, 50, 100, 200].find(s => s >= need) || 200;
+
+    const paper = p => [p[0] * 1000 / scale, p[1] * 1000 / scale];
+    const pb = bbox(room.pts.map(paper));
     const ox = M + (drawW - pb.w) / 2 - pb.x0;
     const oy = M + (drawH - pb.h) / 2 - pb.y0;
     const T = p => { const q = paper(p); return [q[0] + ox, q[1] + oy]; };
@@ -200,7 +207,7 @@
     }
 
     /* подписи внутри контура */
-    items.push({ t: 'text', x: cc[0], y: cc[1] - 6, s: 'ПОМЕЩЕНИЕ', size: 2.4, anchor: 'middle', color: INK.note, layer: LAYER.TEXT });
+    items.push({ t: 'text', x: cc[0], y: cc[1] - 9.5, s: 'ПОМЕЩЕНИЕ', size: 2.4, anchor: 'middle', color: INK.note, layer: LAYER.TEXT });
     items.push({ t: 'text', x: cc[0], y: cc[1], s: String(room.name || '1'), size: 6.5, anchor: 'middle', color: INK.wall, layer: LAYER.TEXT });
     items.push({ t: 'text', x: cc[0], y: cc[1] + 5.4, s: 'S = ' + fmt(areaM2, 2) + ' м²', size: 3, anchor: 'middle', color: INK.wall, layer: LAYER.TEXT });
 
@@ -276,45 +283,55 @@
       ptRows.push([mark, p.label || p.type || 'точка', Math.round((p.offset || 0) * 1000), Math.round((p.height || 0) * 1000)]);
     });
 
-    /* разведение подписей */
-    const textObstacles = obstacles.slice();
-    declash(items, textObstacles);
-
-    /* правая колонка: таблицы */
+    /* правая колонка: таблицы, легенда и штамп */
+    const side = [];
     const tx0 = PW - M - tableW + 2;
+    const stampTop = PH - M - 36;
     let ty = M;
     const hs = heightStats(hv);
     const t1 = table(tx0, ty, [{ title: '№', w: 9 }, { title: 'Наименование', w: 46 }, { title: 'S, м²', w: 20, align: 'end' }, { title: 'P, мм', w: 20, align: 'end' }, { title: 'H min–max', w: 23, align: 'end' }],
       [['1', room.name || 'Помещение', fmt(areaM2, 2), String(Math.round(((room.edges || []).reduce((s, e) => s + (e.len || 0), 0)) * 1000)), hs.min + '–' + hs.max]],
       { title: 'Экспликация помещений', grid: true, size: 2.1, rowH: 4.2 });
-    items.push(...t1.items); ty += t1.h + 6;
+    side.push(...t1.items); ty += t1.h + 6;
 
     if (opRows.length) {
       const t2 = table(tx0, ty, [{ title: 'Марка', w: 13 }, { title: 'Тип', w: 15 }, { title: 'Ш × В', w: 24, align: 'end' }, { title: 'Подок., мм', w: 22, align: 'end' }, { title: 'Откр.', w: 18 }], opRows,
         { title: 'Ведомость проёмов', grid: true, size: 2.1, rowH: 4.2 });
-      items.push(...t2.items); ty += t2.h + 6;
+      side.push(...t2.items); ty += t2.h + 6;
     }
     if (ptRows.length) {
       const t3 = table(tx0, ty, [{ title: 'Марка', w: 13 }, { title: 'Тип', w: 30 }, { title: 'От угла, мм', w: 26, align: 'end' }, { title: 'От пола, мм', w: 25, align: 'end' }], ptRows,
         { title: 'Экспликация инженерных точек', grid: true, size: 2.1, rowH: 4.2 });
-      items.push(...t3.items); ty += t3.h + 6;
+      side.push(...t3.items); ty += t3.h + 6;
     }
 
-    /* легенда */
+    /* легенда: если она не помещается над штампом, уводим её под чертёж слева */
+    const lgRoom = stampTop - 4 - ty;
     const lg = legend(tx0, ty);
-    items.push(...lg.items);
+    if (lg.h + 4 <= lgRoom) { side.push(...lg.items); ty += lg.h + 4; }
+    else {
+      const lg2 = legend(M + 4, PH - M - 34);
+      side.push(...lg2.items);
+    }
 
     /* штамп */
-    const st = stamp(PW - M - tableW + 2, PH - M - 36, tableW - 2, {
+    const st = stamp(PW - M - tableW + 2, stampTop, tableW - 2, {
       project: input.project && input.project.name, room: room.name, date: input.project && input.project.date,
       master: input.project && input.project.master, scale: '1:' + scale, sheetNo: input.sheetNo, total: input.totalSheets,
     });
-    items.push(...st.items);
+    side.push(...st.items);
+
+    /* подписи чертежа разводим с учётом таблиц и штампа */
+    const textObstacles = obstacles.concat([
+      { x: tx0 - 2, y: M - 2, w: (PW - M + 2) - (tx0 - 2), h: (ty + 2) - (M - 2) },
+      { x: PW - M - tableW + 2, y: stampTop, w: tableW, h: 40 },
+    ]);
+    declash(items, textObstacles, { w: PW, h: PH });
 
     /* рамка листа */
-    items.push({ t: 'rect', x: M / 2, y: M / 2, w: PW - M, h: PH - M, sw: 0.5, line: INK.wall });
+    side.push({ t: 'rect', x: M / 2, y: M / 2, w: PW - M, h: PH - M, sw: 0.5, line: INK.wall });
 
-    return { w: PW, h: PH, items, meta: { kind: 'plan', room: room.name, area: areaM2, heights: hs } };
+    return { w: PW, h: PH, items: items.concat(side), meta: { kind: 'plan', room: room.name, area: areaM2, heights: hs } };
   }
 
   /* ---------- легенда условных обозначений ---------- */
@@ -346,37 +363,45 @@
     const M = 16;
     const items = [];
     const hMax = Math.max(...hv, 1000);
-    const cols = n <= 4 ? 2 : 3, rows = Math.ceil(n / cols);
-    const cellW = (PW - M * 2) / cols, cellH = (PH - M * 2 - 34) / rows;
+
+    /* Место под мини-схему сверху и штамп снизу — сетка развёрток между ними. */
+    const MINI_H = 66, STAMP_H = 40;
+    const gridTop = M + MINI_H;
+    const gridBottom = PH - M - STAMP_H;
+    const cols = n <= 4 ? 2 : 3, rows = Math.max(1, Math.ceil(n / cols));
+    const cellW = (PW - M * 2) / cols;
+    const cellH = Math.max(40, (gridBottom - gridTop) / rows);
 
     /* мини-схема помещения */
-    const mini = miniPlan(room, M, M, 62);
+    const mini = miniPlan(room, M, M, 56);
     items.push(...mini.items);
 
     for (let i = 0; i < n; i++) {
       const col = i % cols, row = Math.floor(i / cols);
-      const x0 = M + col * cellW, y0 = M + 74 + row * cellH;
-      const wAvail = cellW - 12, hAvail = cellH - 20;
+      const x0 = M + col * cellW, y0 = gridTop + row * cellH;
       const edge = (room.edges || [])[i] || {};
       const lenMm = Math.round((edge.len || dist(room.pts[i], room.pts[(i + 1) % n])) * 1000);
       const hL = hv[i], hR = hv[(i + 1) % n];
+      /* внутри ячейки: 8 мм на заголовок, 6 мм на подпись длины снизу, 8 мм запаса */
+      const wAvail = cellW - 26, hAvail = Math.max(20, cellH - 26);
       const kx = Math.min(wAvail / Math.max(lenMm, 1), 0.09);
       const ky = Math.min(hAvail / Math.max(hMax, 1), 0.09);
       const wD = lenMm * kx, hLd = hL * ky, hRd = hR * ky;
 
-      items.push({ t: 'text', x: x0, y: y0, s: 'Развёртка стены №' + (i + 1), size: 2.9, color: INK.wall, layer: LAYER.TEXT });
-      items.push({ t: 'text', x: x0, y: y0 + 4, s: 'Угол ' + (i + 1) + ' — Угол ' + ((i + 1) % n + 1) + (edge.curve ? '  ·  по дуге L=' + lenMm : ''), size: 2.1, color: INK.note, layer: LAYER.TEXT });
+      items.push({ t: 'text', x: x0, y: y0 + 3, s: 'Развёртка стены №' + (i + 1), size: 2.9, color: INK.wall, layer: LAYER.TEXT });
+      items.push({ t: 'text', x: x0, y: y0 + 7, s: 'Угол ' + (i + 1) + ' — Угол ' + ((i + 1) % n + 1) + (edge.curve ? '  ·  по дуге L=' + lenMm : ''), size: 2.1, color: INK.note, layer: LAYER.TEXT });
 
-      const baseY = y0 + 10 + hAvail;
-      const ax = x0 + 6, bx = ax + wD;
-      /* трапеция по фактическим высотам краёв */
+      const baseY = y0 + 12 + hAvail;                 // уровень пола развёртки
+      const ax = x0 + 12, bx = ax + wD;
       items.push({ t: 'poly', pts: [[ax, baseY], [bx, baseY], [bx, baseY - hRd], [ax, baseY - hLd]], close: true, w: W_WALL, color: INK.wall, layer: LAYER.WALL });
       items.push({ t: 'line', x1: ax, y1: baseY, x2: bx, y2: baseY, w: W_WALL, color: INK.wall, layer: LAYER.WALL });
 
-      /* размеры по краям */
-      items.push({ t: 'text', x: ax - 2.2, y: baseY - hLd / 2, s: String(hL), size: 2.2, anchor: 'end', rot: -90, color: INK.wall, layer: LAYER.H });
-      items.push({ t: 'text', x: bx + 3.4, y: baseY - hRd / 2, s: String(hR), size: 2.2, anchor: 'middle', rot: -90, color: INK.wall, layer: LAYER.H });
-      items.push({ t: 'text', x: (ax + bx) / 2, y: baseY + 4, s: String(lenMm), size: 2.2, anchor: 'middle', color: INK.wall, layer: LAYER.DIM });
+      /* высоты по краям: слева и справа от развёртки, с выносками */
+      items.push({ t: 'line', x1: ax - 4.5, y1: baseY, x2: ax - 4.5, y2: baseY - hLd, w: 0.12, color: INK.thin, layer: LAYER.H });
+      items.push({ t: 'text', x: ax - 5.5, y: baseY - hLd / 2, s: String(hL), size: 2.2, anchor: 'middle', rot: -90, color: INK.wall, layer: LAYER.H });
+      items.push({ t: 'line', x1: bx + 4.5, y1: baseY, x2: bx + 4.5, y2: baseY - hRd, w: 0.12, color: INK.thin, layer: LAYER.H });
+      items.push({ t: 'text', x: bx + 7.5, y: baseY - hRd / 2, s: String(hR), size: 2.2, anchor: 'middle', rot: -90, color: INK.wall, layer: LAYER.H });
+      items.push({ t: 'text', x: (ax + bx) / 2, y: baseY + 4.5, s: String(lenMm), size: 2.2, anchor: 'middle', color: INK.wall, layer: LAYER.DIM });
 
       /* проёмы на этой стене */
       (room.openings || []).filter(o => o.edge === i).forEach(o => {
@@ -396,6 +421,17 @@
     });
     items.push(...st.items);
     items.push({ t: 'rect', x: M / 2, y: M / 2, w: PW - M, h: PH - M, sw: 0.5, line: INK.wall });
+
+    /* подписи разводим, препятствия — контуры развёрток и штамп */
+    const obstacles = [];
+    for (const it of items) {
+      if (it.t === 'poly' || it.t === 'rect') {
+        const xs = it.t === 'poly' ? it.pts.map(p => p[0]) : [it.x, it.x + it.w];
+        const ys = it.t === 'poly' ? it.pts.map(p => p[1]) : [it.y, it.y + it.h];
+        obstacles.push({ x: Math.min(...xs) - 1, y: Math.min(...ys) - 1, w: Math.max(...xs) - Math.min(...xs) + 2, h: Math.max(...ys) - Math.min(...ys) + 2 });
+      }
+    }
+    declash(items, obstacles, { w: PW, h: PH });
 
     return { w: PW, h: PH, items, meta: { kind: 'elev', room: room.name, heights: heightStats(hv) } };
   }
