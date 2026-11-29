@@ -3,7 +3,7 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер и смета 3.0</title>
+<title>Замер 3.0</title>
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
 <script src="engineering.js"></script>
@@ -13,11 +13,15 @@
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
+<script src="pro-pdf.js"></script>
+<script src="pro-sheets.js"></script>
+<script src="pro-docs.js"></script>
+<style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Замер и смета">
+<meta name="apple-mobile-web-app-title" content="Замер">
 <meta name="theme-color" content="#f4f3f0">
 <style>
 :root{--bg:#f4f3f0;--surface:#fff;--ink:#1d1f22;--muted:#6b6f76;--line:#e3e0da;--acc:#e0620d;--acc-ink:#fff;--acc-soft:#fde9d9;--ok:#1f8a5b;--bad:#c2412d;--blue:#2f6fd0;
@@ -168,7 +172,7 @@ function loadDB(){
     return db;
   }catch(error){dbReadError=error;return null}
 }
-let DB=loadDB()||{projects:[],settings:{company:'',master:'',phone:'',note:'Цены на материалы ориентировочные и уточняются при закупке. Смета действительна 14 дней.',prices:{},variant:'s'}};
+let DB=loadDB()||{projects:[],settings:{company:'',master:'',phone:'',note:'Обмерный чертёж фиксирует геометрию и высоты; стоимость работ не рассчитывается.',prices:{},variant:'s'}};
 function storageStatus(error){
   let status=document.getElementById('storage-error');
   if(!status&&error){
@@ -396,7 +400,7 @@ function foot(html){return `<div class="foot"><div class="in">${html}</div></div
 
 function vHome(){
  const ps=DB.projects.slice().sort((a,b)=>b.ts-a.ts);
- return bar('Замер и смета','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+bleCard()+
+ return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+bleCard()+
  `<div class="list">${ps.length?ps.map(p=>{const t=projTotals(p,p.v||DB.settings.variant||'s');const r0=p.rooms[0];
   return `<button class="item" data-a="open" data-id="${p.id}">${r0?planSVG(r0,64,64,{small:1,cls:'thumb'}):'<div class="thumb"></div>'}<div class="grow"><div class="t">${esc(p.name||'Объект')}</div><div class="small muted">${esc(p.client||'Клиент не указан')} · ${p.rooms.length} пом. · ${esc(p.date||'')}</div></div><div class="small" style="font-weight:700">${rub(t.total)}</div></button>`}).join(''):
   '<div class="card"><h3>Как это работает</h3><p class="small muted" style="margin:0">1. Создайте объект и помещение.<br>2. Подключите дальномер Bosch GLM и мерьте стены по кругу — план рисуется сразу.<br>3. Выберите отделку: смета считается автоматически.<br>4. Сравните варианты и отправьте клиенту PDF.</p></div>'}</div>`+
@@ -738,7 +742,7 @@ function buildPdfPages(p){
  const v=p.v||DB.settings.variant||'s',T=projTotals(p,v),s=DB.settings,doc={pages:[]};newPage(doc);const c=doc.ctx;
  c.fillStyle='#e0620d';c.fillRect(0,0,PW,6);
  if(s.company||s.master||s.phone){txt(doc,[s.company,s.master].filter(Boolean).join(' · ')||'',{b:1,s:11});if(s.phone)txt(doc,'Тел.: '+s.phone,{s:9,c:'#555'});doc.y+=6}
- txt(doc,'Смета на ремонт',{b:1,s:22});txt(doc,p.name||'Объект',{s:13,c:'#444'});doc.y+=6;hr(doc);
+ txt(doc,'Обмерный чертёж',{b:1,s:22});txt(doc,p.name||'Объект',{s:13,c:'#444'});doc.y+=6;hr(doc);
  [['Тип объекта',p.kind&&p.kind!=='flat'?kindOf(p).n:''],['Заказчик',p.client],['Телефон',p.phone],['Адрес',p.addr],['Дата',p.date||today()],['Вариант отделки',vName(v)]].filter(x=>x[1]).forEach(([k,val])=>txt(doc,k+': '+val,{s:10}));doc.y+=8;
  txt(doc,'Сводка',{b:1,s:13});doc.y+=2;
  const cs=[{w:200},{w:70,r:1},{w:80,r:1},{w:70,r:1},{w:79.28,r:1}];
@@ -777,7 +781,7 @@ function makePdf(cvs){const enc=new TextEncoder(),parts=[],offs=[];let len=0;con
 function bytesB64(u){let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode.apply(null,u.subarray(i,i+0x8000));return btoa(s)}
 async function makeAndSend(p,mode){
  if(!p.rooms.length){toast('Добавьте хотя бы одно помещение');return}toast('Готовлю PDF…');await new Promise(r=>setTimeout(r,30));
- const pdf=makePdf(buildPdfPages(p)),name=('Смета '+(p.name||'')+' '+(p.date||today())).replace(/[\\/:*?"<>|]/g,'-').trim()+'.pdf';
+ const pdf=makePdf(buildPdfPages(p)),name=('Обмерный чертёж '+(p.name||'')+' '+(p.date||today())).replace(/[\\/:*?"<>|]/g,'-').trim()+'.pdf';
  if(NATIVE){const b=bytesB64(pdf);mode==='save'?NATIVE.savePdf(name,b):NATIVE.sharePdf(name,b);return}
  const file=new File([pdf],name,{type:'application/pdf'});
  if(mode==='share'&&navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:name});return}catch(e){}}
@@ -1485,7 +1489,7 @@ function furnCSV(p,r){const fx=fxOf(r),rows=[['Объект',p.name],['Поме�
 function ifcGuid(){const c='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_$',b=new Uint8Array(16);crypto.getRandomValues(b);let n=0n;for(const x of b)n=(n<<8n)|BigInt(x);let s='';for(let i=0;i<22;i++){s=c[Number(n%64n)]+s;n/=64n}return s}
 const ifcStr=s=>"'"+[...String(s)].map(ch=>{const c=ch.codePointAt(0);return c<32||c>126?'\\X2\\'+ch.split('').map(unit=>unit.charCodeAt(0).toString(16).toUpperCase().padStart(4,'0')).join('')+'\\X0\\':ch==="'"?"''":ch==='\\'?'\\\\':ch}).join('')+"'";
 function planIFC(p){const L=[];let id=0;const E=s=>{L.push('#'+(++id)+'='+s+';');return'#'+id},F=v=>{const x=Math.round(v*1000)/1000;return Number.isInteger(x)?x+'.':String(x)},pt=(...c)=>E('IFCCARTESIANPOINT(('+c.map(F).join(',')+'))'),dir=(...c)=>E('IFCDIRECTION(('+c.map(F).join(',')+'))');
- const person=E("IFCPERSON($,$,'',$,$,$,$,$)"),org=E("IFCORGANIZATION($,"+ifcStr('Замер и смета')+",$,$,$)"),po=E(`IFCPERSONANDORGANIZATION(${person},${org},$)`),appl=E(`IFCAPPLICATION(${org},'3.0',${ifcStr('Замер и смета')},'ZS')`),oh=E(`IFCOWNERHISTORY(${po},${appl},$,.ADDED.,$,${po},${appl},${Math.floor(Date.now()/1000)})`);
+ const person=E("IFCPERSON($,$,'',$,$,$,$,$)"),org=E("IFCORGANIZATION($,"+ifcStr('Замер')+",$,$,$)"),po=E(`IFCPERSONANDORGANIZATION(${person},${org},$)`),appl=E(`IFCAPPLICATION(${org},'3.0',${ifcStr('Замер')},'ZS')`),oh=E(`IFCOWNERHISTORY(${po},${appl},$,.ADDED.,$,${po},${appl},${Math.floor(Date.now()/1000)})`);
  const u1=E('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)'),u2=E('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'),u3=E('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'),u4=E('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)'),units=E(`IFCUNITASSIGNMENT((${u1},${u2},${u3},${u4}))`);
  const o0=pt(0,0,0),zD=dir(0,0,1),xD=dir(1,0,0),ax0=E(`IFCAXIS2PLACEMENT3D(${o0},${zD},${xD})`),ctx=E(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${ax0},$)`),body=E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Body','Model',*,*,*,*,${ctx},$,.MODEL_VIEW.,$)`),axisCtx=E(`IFCGEOMETRICREPRESENTATIONSUBCONTEXT('Axis','Model',*,*,*,*,${ctx},$,.GRAPH_VIEW.,$)`);
  const proj=E(`IFCPROJECT('${ifcGuid()}',${oh},${ifcStr(p.name||'Объект')},$,$,$,$,(${ctx}),${units})`);
@@ -1533,7 +1537,7 @@ function planIFC(p){const L=[];let id=0;const E=s=>{L.push('#'+(++id)+'='+s+';')
   if(spaces.length)E(`IFCRELAGGREGATES('${ifcGuid()}',${oh},$,$,${st},(${spaces.join(',')}))`);if(elems.length)E(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${ifcGuid()}',${oh},$,$,(${elems.join(',')}),${st})`)}
  if(storeys.length)E(`IFCRELAGGREGATES('${ifcGuid()}',${oh},$,$,${bld},(${storeys.join(',')}))`);
  const now=new Date().toISOString().slice(0,19);return utf8(`ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION(('ViewDefinition [CoordinationView]'),'2;1');\nFILE_NAME(${ifcStr((p.name||'object')+'.ifc')},'${now}',(''),(''),'Zamer i Smeta 3.0','Zamer i Smeta','');\nFILE_SCHEMA(('IFC2X3'));\nENDSEC;\nDATA;\n${L.join('\n')}\nENDSEC;\nEND-ISO-10303-21;\n`)}
-function studioJSON(p){return utf8(JSON.stringify({app:'Замер и смета 3.0',exported:new Date().toISOString(),settings:{},projects:[p]}))}
+function studioJSON(p){return utf8(JSON.stringify({app:'Замер 3.0',exported:new Date().toISOString(),settings:{},projects:[p]}))}
 
 /* ---------- designer tab ---------- */
 function vDesign(p){const groups=roomsByFloor(p),tot=groups.reduce((s,g)=>s+g.rooms.reduce((a,r)=>a+geo(r).floor,0),0),unplaced=!p.layout||p.rooms.filter(r=>geo(r).closed).some(r=>!(p.layout||{})[r.id]);
@@ -2044,7 +2048,7 @@ function frame27(p,o){const s=DB.settings,x0=20,y0=5,x1=415,y1=292,bx=x1-185,by=
  g+=`<rect x="${bx}" y="${by}" width="185" height="40" fill="#fff" stroke="#000" stroke-width=".7"/>`;
  const row=(y,h)=>ln27([bx,y],[x1,y],.35);g+=row(by+8)+row(by+16)+row(by+24)+row(by+32)+ln27([bx+130,by+16],[bx+130,y1],.35)+ln27([bx+155,by+16],[bx+155,y1],.35);
  g+=tx27(bx+92,by+6,(p.name||'Объект')+(p.addr?' · '+p.addr:''),{s:3.2,b:1})+tx27(bx+92,by+14,o.title,{s:3.4,b:1});
- g+=tx27(bx+3,by+21,'Исполнитель: '+(s.master||s.company||''),{a:'start',s:2.6})+tx27(bx+3,by+29,'Заказчик: '+(p.client||''),{a:'start',s:2.6})+tx27(bx+3,by+37,'Дата: '+(p.date||today())+'  ·  '+(s.company||'Замер и смета'),{a:'start',s:2.6});
+ g+=tx27(bx+3,by+21,'Исполнитель: '+(s.master||s.company||''),{a:'start',s:2.6})+tx27(bx+3,by+29,'Заказчик: '+(p.client||''),{a:'start',s:2.6})+tx27(bx+3,by+37,'Дата: '+(p.date||today())+'  ·  '+(s.company||'Замер'),{a:'start',s:2.6});
  g+=tx27(bx+142.5,by+21,'Масштаб',{s:2.3})+tx27(bx+142.5,by+30,o.scale,{s:3.4,b:1})+tx27(bx+170,by+21,'Лист',{s:2.3})+tx27(bx+170,by+30,o.n+' / '+o.N,{s:3.4,b:1})+tx27(bx+142.5,by+37.5,'',{});
  return g}
 function sampleSeg27(s,n){if(!s.curve)return[s.at(0),s.at(1)];const m=Math.max(8,Math.ceil(n));return Array.from({length:m+1},(_,i)=>s.at(i/m))}
@@ -2676,7 +2680,7 @@ const GATE28={salt:'zamer-web-v1|',hash:'322e7e44d50396905b786e1b78e03220da39886
 async function sha28(s){try{if(window.crypto&&crypto.subtle){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}}catch(e){}return sha256js(s)}
 function gate28(){let ok=(function(){try{return sessionStorage.getItem('sotka-gate')==='12289529ade70f5af2421da0e846bbc2504e603809e2ab3146ea7dcae4d750c5'}catch(e){return false}})();try{ok=ok||localStorage.getItem('zs:gate')===GATE28.hash}catch(e){}
  if(NATIVE||window.Access||ok){render();return}
- app.innerHTML=`<div class="gate28"><div class="card"><div style="font-size:42px;text-align:center">📐</div><h2 style="text-align:center;margin:6px 0">Замер и смета</h2><p class="small muted" style="text-align:center">Введите код доступа</p>
+ app.innerHTML=`<div class="gate28"><div class="card"><div style="font-size:42px;text-align:center">📐</div><h2 style="text-align:center;margin:6px 0">Замер</h2><p class="small muted" style="text-align:center">Введите код доступа</p>
  <input id="g28" type="password" inputmode="numeric" autocomplete="off" maxlength="12" style="text-align:center;font-size:22px;letter-spacing:6px" aria-label="Код доступа"><button class="btn wide" id="g28b" style="margin-top:10px">Войти</button><p id="g28e" class="small" style="color:#c0392b;text-align:center;min-height:1.2em"></p></div></div>`;
  const go28=async()=>{const v=document.getElementById('g28').value.trim();if(!v)return;const h=await sha28(GATE28.salt+v);if(h===GATE28.hash){try{localStorage.setItem('zs:gate',h)}catch(e){}render()}else{document.getElementById('g28e').textContent='Неверный код';document.getElementById('g28').value=''}};
  document.getElementById('g28b').onclick=go28;document.getElementById('g28').onkeydown=e=>{if(e.key==='Enter')go28()};setTimeout(()=>document.getElementById('g28')?.focus(),50)}
