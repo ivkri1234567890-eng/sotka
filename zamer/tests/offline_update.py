@@ -1,4 +1,4 @@
-"""Run alongside media_roundtrip.py. Pass a 2.8 or 2.9 web distribution ZIP (sotka/ prefix) as the only argument."""
+"""Run alongside media_roundtrip.py. Pass a previous web distribution ZIP (sotka/ prefix) as the only argument."""
 import functools
 import http.server
 import os
@@ -143,6 +143,15 @@ if __name__ == '__main__':
                 out = root / name
                 out.parent.mkdir(parents=True, exist_ok=True)
                 out.write_bytes(previous.read('sotka/' + name))
+            # Newer baselines also cache drawing/engineering scripts and offline OCR.
+            for name in ('engineering.js', 'eng-views.js', 'drawing-dialog.js', 'drawing-project.js',
+                         'drawing-reader.js', 'pdf-local.js', 'pdf-worker.js', 'ocr/tesseract.min.js',
+                         'ocr/worker.min.js', 'ocr/tesseract-core-lstm.wasm.js', 'ocr/eng.traineddata.gz'):
+                member='sotka/zamer/'+name
+                if member in previous.namelist():
+                    out=root/'zamer'/name
+                    out.parent.mkdir(parents=True,exist_ok=True)
+                    out.write_bytes(previous.read(member))
         handler = functools.partial(UpdateHandler, directory=root)
         with http.server.ThreadingHTTPServer(('127.0.0.1', 0), handler) as server, sync_playwright() as pw:
             server.interrupt_install = False

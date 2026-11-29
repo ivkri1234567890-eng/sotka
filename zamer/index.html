@@ -502,9 +502,11 @@ async function exportProjectZip(project,button){
   finally{button.disabled=false}
 }
 async function projectDocuments(project){
+  Eng.items(project);
   const documents=[];
   const add=(path,bytes)=>documents.push({path:'documents/'+path,bytes});
   add('estimate.pdf',makePdf(buildPdfPages(project)));
+  add('survey-tz.txt',utf8('\ufeff'+surveyText(project)));
   add('designer/project.json',studioJSON(project));
   add('designer/plan.dxf',planDXF(project));
   add('designer/model.ifc',planIFC(project));
@@ -1447,7 +1449,7 @@ function elevDXF(p,r){const D=Dxf();[['СТЕНЫ',7],['ДВЕРИ',30],['ОКН
  r.walls.forEach((w,wi)=>{const L=wlen(r,wi)*1000;D.rect('СТЕНЫ',x,0,L,H);D.text('РАЗМЕРЫ',[x+L/2,-200],120,'Стена '+(wi+1)+': '+Math.round(L)+(w.curve?' (по дуге)':''));D.text('РАЗМЕРЫ',[x-150,H/2],100,Math.round(H));
   for(const o of(r.ops||[]).filter(o=>o.wall===wi+1)){const a=opAt(r,o);if(!a)continue;const sill=o.type==='door'?0:o.sill!=null?num(o.sill):.85;D.rect(o.type==='door'?'ДВЕРИ':'ОКНА',x+a.off*1000,sill*1000,a.w*1000,num(o.h)*1000);D.text(o.type==='door'?'ДВЕРИ':'ОКНА',[x+a.off*1000+a.w*500,sill*1000+num(o.h)*500],90,(o.type==='door'?'Д ':'О ')+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000)+' от угла '+Math.round(a.off*1000)+(o.type!=='door'?(o.sill!=null?' пд '+Math.round(sill*1000):' пд не изм.'):''))}
   (r.points||[]).forEach((pt,i)=>{const d=ELECTRICAL[pt.type];if(!d||!d.wall||num(pt.wall)!==wi+1)return;const q=[x+num(pt.offset)*1000,num(pt.height)*1000];D.circle('ЭЛЕКТРИКА',q,40);D.text('ЭЛЕКТРИКА',[q[0]+60,q[1]+50],70,pointTag(r,i)+' '+Math.round(num(pt.offset)*1000)+'/'+Math.round(num(pt.height)*1000),0)});
-  for(const e of Eng.items(p)){const a=Eng.anchor(p,e);if(!a||a.r!==r||a.i!==wi||e.height==null||!Eng.visible(p,e))continue;const layer='ENG_'+e.group.toUpperCase(),q=[x+a.offset*1000,e.height*1000];D.L(layer,4);D.circle(layer,q,Math.max(20,(e.diameter||0)*500));D.text(layer,[q[0]+50,q[1]+40],60,Eng.label(e)+' '+Math.round(e.offset*1000)+' / '+Math.round(e.height*1000),0)}
+  for(const e of Eng.items(p)){const a=Eng.anchor(p,e);if(!a||a.r!==r||a.i!==wi||e.height==null||!Eng.visible(p,e))continue;const layer='ENG_'+e.group.toUpperCase(),q=[x+a.offset*1000,e.height*1000];D.L(layer,4);D.circle(layer,q,Math.max(20,(e.diameter||0)*500));D.text(layer,[q[0]+50,q[1]+40],60,Eng.marker(p,e)+' '+Eng.label(e)+' '+Math.round(e.offset*1000)+' / '+Math.round(e.height*1000),0)}
   const f=fx.walls[wi]||{};const lab=FX_KEYS.filter(([k])=>f[k]).map(([k,n])=>n+' '+Math.round(f[k]*1000)).join('; ');if(lab)D.text('РАЗМЕРЫ',[x,-400],90,lab,0);x+=L+1500});
  D.text('РАЗМЕРЫ',[0,H+400],200,r.name+' — развёртки стен, мм; вид изнутри, слева направо по ходу обмера',0);return D.bytes()}
 function furnCSV(p,r){const fx=fxOf(r),rows=[['Объект',p.name],['Помещение',r.name],['Высота по замеру, мм',Math.round(num(r.h)*1000)],[],['Стена','Длина, мм','Дуга','Длина у пола','на 1 м','под потолком','Высота в начале','в конце']];
@@ -2288,7 +2290,7 @@ const lr28=(r,wall,off,w)=>{const L=wlen(r,wall-1),lis=leftIsStart27(r),fl=lis?o
 const offFromLeft28=(r,wall,d,w)=>{const L=wlen(r,wall-1);return leftIsStart27(r)?d:L-d-w};
 const hingeAB28=(r,side)=>(side==='left')===leftIsStart27(r)?'a':'b';
 const hingeSide28=(r,ab)=>(ab!=='b')===leftIsStart27(r)?'left':'right';
-function name28(r,src,i){const o=obj28(r,src,i);if(!o)return'';if(src==='blk')return'Балконный блок';if(src==='op')return o.type==='door'?'Дверь':'Окно';if(src==='rad')return'Радиатор';if(src==='ac')return'Кондиционер';return ELECTRICAL[o.type].name}
+function name28(r,src,i){const o=obj28(r,src,i);if(!o)return'';if(src==='blk')return'Балконный блок';if(src==='op')return o.type==='door'?(o.doorPurpose==='entry'?'Входная дверь':'Дверь'):'Окно';if(src==='rad')return'Радиатор';if(src==='ac')return'Кондиционер';return ELECTRICAL[o.type].name}
 function tag28(r,src,i){if(src==='pt')return pointTag(r,i);const L=items28(r).filter(x=>x.src===src&&(src!=='op'||x.cat===(obj28(r,src,i).type==='door'?'door':'window')));const n=L.findIndex(x=>x.i===i)+1;return(src==='op'?(obj28(r,src,i).type==='door'?'Д':'О'):src==='blk'?'ББ':src==='rad'?'Р':'К')+n}
 
 /* ---------- ceiling heights: corners + middle ---------- */
@@ -2456,6 +2458,7 @@ function panel28(r,sel,asSheet){const o=obj28(r,sel.src,sel.i);if(!o){UI.sel28=n
  if(p.x!=null)h+=`<div class="row" style="margin-top:6px"><button class="btn sec" data-a="pecenter">По центру комнаты</button></div>`;
  const door=sel.src==='op'&&o.type==='door'?o:sel.src==='blk'?blkOps28(r,sel.i).find(m=>m.type==='door'):null;
  if(sel.src==='blk'){const ds=blkDoorSide28(r,sel.i);h+=`<div class="small muted" style="margin:10px 0 4px">Дверь в блоке</div><div class="chips"><button class="chip" data-a="peblk" data-v="left" aria-pressed="${ds==='left'}">⬅ дверь слева</button><button class="chip" data-a="peblk" data-v="right" aria-pressed="${ds==='right'}">дверь справа ➡</button></div>`}
+ if(door&&sel.src==='op')h+=`<label class="f">Назначение двери<select data-door-purpose><option value="interior" ${door.doorPurpose!=='entry'?'selected':''}>Межкомнатная / другая</option><option value="entry" ${door.doorPurpose==='entry'?'selected':''}>Входная снаружи</option></select></label>`;
  if(door){const hs=hingeSide28(r,door.hinge||'a'),sw=door.swing==='out'?'out':'in';h+=`<div class="small muted" style="margin:10px 0 4px">Петли (стоя в комнате лицом к двери)</div><div class="chips"><button class="chip" data-a="pehinge" data-v="left" aria-pressed="${hs==='left'}">⬅ петли слева</button><button class="chip" data-a="pehinge" data-v="right" aria-pressed="${hs==='right'}">петли справа ➡</button></div>
   <div class="small muted" style="margin:8px 0 4px">Открывается</div><div class="chips"><button class="chip" data-a="peswing" data-v="in" aria-pressed="${sw==='in'}">внутрь комнаты</button><button class="chip" data-a="peswing" data-v="out" aria-pressed="${sw==='out'}">наружу</button><button class="chip" data-a="peflip">↻ поменять</button></div>
   <p class="small muted" style="margin:6px 0 0">На плане створка анимирована — видно, куда она открывается.</p>`}
@@ -2575,6 +2578,7 @@ handleUpgradeAction23=function(action,button,room){const r=selRoom28(),sel=UI.se
   roomfull:()=>{UI.roomFull=true;render();window.scrollTo(0,0)},roomwiz:()=>{UI.roomFull=false;render();window.scrollTo(0,0)}
  };
  if(A[action]){A[action]();return true}return oldAction28(action,button,room)};
+document.addEventListener('change',event=>{if(!event.target.matches('[data-door-purpose]'))return;const room=selRoom28(),door=room&&doorOf28(room,UI.sel28);if(!door)return;const old=door.doorPurpose;door.doorPurpose=event.target.value;if(!save())door.doorPurpose=old;render()});
 function doorOf28(r,sel){if(!sel)return null;if(sel.src==='blk')return blkOps28(r,sel.i).find(m=>m.type==='door');const o=obj28(r,sel.src,sel.i);return o&&o.type==='door'?o:null}
 const oldChange28=handleUpgradeChange23;
 handleUpgradeChange23=function(event){const el=event.target;

@@ -31,7 +31,17 @@ const Eng = (() => {
   const millimetres=v=>Number((v*1000).toFixed(6));
   const formatMm=v=>String(millimetres(v)).replace('.',',');
   const id=()=>uid()+uid();
-  const items=p=>p.engineering||[];
+  // Marks survive sorting, deletion, copying and exporting. Never reuse a used serial.
+  function items(p){
+    const list=p.engineering||[];
+    let next=Number.isSafeInteger(p.engineeringNextMark)&&p.engineeringNextMark>0?p.engineeringNextMark:1;
+    const used=new Set();
+    for(const e of list){if(Number.isSafeInteger(e.markNo)&&e.markNo>0&&!used.has(e.markNo)){used.add(e.markNo);next=Math.max(next,e.markNo+1)}else delete e.markNo;}
+    for(const e of list){if(!e.markNo){while(used.has(next))next++;e.markNo=next++;used.add(e.markNo)}}
+    if(list.length||p.engineeringNextMark)p.engineeringNextMark=next;
+    return list;
+  }
+  const marker=(p,e)=>{items(p);return 'И-'+String(e.markNo||0).padStart(3,'0')};
   const opt=(v,t,cur)=>'<option value="'+esc(v)+'" '+(String(cur)===String(v)?'selected':'')+'>'+esc(t)+'</option>';
   const opts=(arr,cur)=>arr.map(v=>opt(v,v,cur)).join('');
   const tone=e=>colors[Object.keys(groups).indexOf(e.group)]||'#555';
@@ -76,8 +86,9 @@ const Eng = (() => {
     }
   }
   function commit(p,fn){
-    const old={engineering:p.engineering,engineeringLayers:p.engineeringLayers,engMedia:p.engMedia,engineering3d:p.engineering3d};
+    const old={engineering:p.engineering?.map(e=>({...e})),engineeringNextMark:p.engineeringNextMark,engineeringLayers:p.engineeringLayers,engMedia:p.engMedia,engineering3d:p.engineering3d};
     fn();
+    items(p);
     if(save())return true;
     Object.assign(p,old);return false;
   }
@@ -109,7 +120,7 @@ const Eng = (() => {
         if(e.height!=null)dimensions.push('от пола '+formatMm(e.height)+' мм');
         if(e.diameter!=null)dimensions.push('Ø '+formatMm(e.diameter)+' мм');
       }
-      return '<div class="card"><b>'+esc(e.name||typeTitle(e))+'</b><p>'+esc([roomOf(p,e)?.name,e.zone,a?.i!=null?'стена '+(a.i+1):a?e.surface:'без определённой привязки',e.accuracy].filter(Boolean).join(' · '))+'</p>'+(dimensions.length?'<p class="small">'+esc(dimensions.join(' · '))+'</p>':'')+['edit','copy','photo','camera','delete'].map((k,i)=>'<button class="btn ghost" data-id="'+esc(e.id)+'" data-eng="'+k+'">'+['Изменить','Копировать','Фото из галереи','Снять фото','Удалить'][i]+'</button>').join('')+ thumbnails(p,e)+'</div>';
+      return '<div class="card"><b>'+esc(marker(p,e)+' · '+(e.name||typeTitle(e)))+'</b><p>'+esc([roomOf(p,e)?.name,e.zone,a?.i!=null?'стена '+(a.i+1):a?e.surface:'без определённой привязки',e.accuracy].filter(Boolean).join(' · '))+'</p>'+(dimensions.length?'<p class="small">'+esc(dimensions.join(' · '))+'</p>':'')+['edit','copy','photo','camera','delete'].map((k,i)=>'<button class="btn ghost" data-id="'+esc(e.id)+'" data-eng="'+k+'">'+['Изменить','Копировать','Фото из галереи','Снять фото','Удалить'][i]+'</button>').join('')+ thumbnails(p,e)+'</div>';
     }).join('');
   }
   function thumbnails(p,e){
@@ -237,7 +248,7 @@ const Eng = (() => {
     if(action==='photo'||action==='camera'){Eng.pick(p,e,action==='camera'?'camera':'gallery');return}
     if(action==='delete'&&!confirm('Удалить инженерный элемент?'))return;
     const oldPhotos=(p.engMedia?.photos||[]).map(f=>f.id);
-    const copy={...e,id:id(),date:new Date().toISOString()};
+    const copy={...e,id:id(),date:new Date().toISOString()};delete copy.markNo;
     if(!commit(p,()=>{
       p.engineering=action==='copy'?items(p).concat(copy):items(p).filter(x=>x!==e);
       if(p.engMedia)p.engMedia={...p.engMedia,photos:p.engMedia.photos.map(f=>({...f,elements:action==='copy'&&f.elements.includes(e.id)?f.elements.concat(copy.id):action==='delete'?f.elements.filter(k=>k!==e.id):f.elements})).filter(f=>f.elements.length)};
@@ -262,5 +273,5 @@ const Eng = (() => {
     else toast('Выберите поле размера в миллиметрах');
     return true;
   }
-  return {groups,items,inRoom,anchor,outside,visible,label,tone,formatMm,list,roomStep,editor,measure,validate};
+  return {groups,items,inRoom,anchor,outside,visible,label,marker,tone,formatMm,list,roomStep,editor,measure,validate};
 })();

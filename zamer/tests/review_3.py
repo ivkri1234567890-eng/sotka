@@ -43,6 +43,35 @@ def pdf_fixture():
     return bytes(out)
 
 
+def check_entry_door(page):
+    page.click('[data-t=rooms]')
+    page.locator('[data-a=room]').filter(has_text='Кухня').click()
+    page.locator('.steps28 [data-k=door]').click()
+    page.locator('[data-a=pesel][data-src=op]').first.click()
+    field = page.locator('[data-door-purpose]')
+    assert field.input_value() == 'interior'
+    geometry = page.evaluate('JSON.stringify(RM().ops[0])')
+    field.select_option('entry')
+    assert page.get_by_role('heading', name='Входная дверь', exact=False).is_visible()
+    assert page.evaluate("JSON.parse(localStorage.getItem('zs:db')).projects[0].rooms[0].ops[0].doorPurpose") == 'entry'
+    assert page.evaluate("()=>{const o={...RM().ops[0]};delete o.doorPurpose;return JSON.stringify(o)}") == geometry
+    page.evaluate("()=>{window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw Error('test storage failure')}}")
+    field.select_option('interior')
+    assert field.input_value() == 'entry'
+    assert page.evaluate('RM().ops[0].doorPurpose') == 'entry'
+    page.evaluate('Storage.prototype.setItem=window.originalSetItem;delete window.originalSetItem')
+    # The same card is available on the general plan without an active room.
+    page.evaluate("()=>{R.view='project';R.tab='plan';R.rid=null;UI.peSheet=true;render()}")
+    assert not page.evaluate('Boolean(RM())')
+    field.select_option('interior')
+    assert page.evaluate('P().rooms[0].ops[0].doorPurpose') == 'interior'
+    field.select_option('entry')
+    if os.environ.get('ZAMER_SCREENSHOT'):
+        page.screenshot(path=os.environ['ZAMER_SCREENSHOT'])
+    page.locator('button[data-a=peclose][aria-label]').click()
+    page.click('[data-t=rooms]')
+
+
 def check_room_step(page):
     page.click('[data-t=rooms]')
     def open_room(name):
@@ -116,7 +145,7 @@ def check_room_step(page):
     back()
     page.click('[data-a=moretabs]')
     page.click('[data-t=engineering]')
-    assert page.get_by_text('Труба отопления',exact=True).is_visible()
+    assert page.get_by_text('И-001 · Труба отопления',exact=True).is_visible()
     assert page.get_by_text('Ø 26,5 мм',exact=False).is_visible()
     assert page.evaluate("engTable(P())[0].svg.includes('Ø 26,5') && engElev(P(),P().rooms.find(r=>r.id===P().engineering[0].room),1,x=>x,y=>y,1).includes('Ø26,5')")
     assert page.evaluate("P().engineering[0].group==='heat' && P().engineering[0].diameter===.0265")
@@ -239,6 +268,7 @@ def run(page, url):
     for size in (360,390):
         page.set_viewport_size({'width':size,'height':800})
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+    check_entry_door(page)
     check_room_step(page)
     page.click('[data-a=moretabs]')
     page.click('[data-t=engineering]')
@@ -253,6 +283,14 @@ def run(page, url):
     dlg.locator('[name=name]').fill('Ввод воды')
     dlg.locator('[name=diameter]').fill('25')
     dlg.locator('button[type=submit]').click()
+    assert page.evaluate('P().engineering[0].markNo===2 && P().engineeringNextMark===3')
+    # Legacy records get unique stable numbers; changing array order keeps them.
+    assert page.evaluate('''()=>{
+        const p={engineering:[{id:'old-a'},{id:'old-b',markNo:8},{id:'old-c',markNo:8}]};
+        Eng.items(p);const before=Object.fromEntries(p.engineering.map(e=>[e.id,Eng.marker(p,e)]));
+        p.engineering.reverse();Eng.items(p);
+        return new Set(Object.values(before)).size===3 && p.engineering.every(e=>Eng.marker(p,e)===before[e.id]);
+    }''')
     orig=image_bytes()
     with page.expect_file_chooser() as picker:
         page.click('[data-eng=photo]')
@@ -262,9 +300,16 @@ def run(page, url):
     assert page.locator('.eng-dialog a[download]').get_attribute('download')=='sample.png'
     page.click('.eng-dialog [data-close]')
     page.click('[data-eng=copy]')
-    assert page.evaluate('P().engineering.length===2&&P().engMedia.photos[0].elements.length===2')
+    assert page.evaluate('P().engineering.length===2&&P().engMedia.photos[0].elements.length===2&&P().engineering[1].markNo===3&&P().engineeringNextMark===4')
     page.locator('[data-eng=delete]').last.click()
-    assert page.evaluate('P().engineering.length===1&&P().engMedia.photos[0].elements.length===1')
+    assert page.evaluate('P().engineering.length===1&&P().engMedia.photos[0].elements.length===1&&P().engineering[0].markNo===2&&P().engineeringNextMark===4')
+    before_failure=page.evaluate('JSON.stringify(P())')
+    page.evaluate("()=>{window.originalSetItem=Storage.prototype.setItem;Storage.prototype.setItem=function(){throw Error('test storage failure')}}")
+    page.click('[data-eng=copy]')
+    assert page.evaluate('JSON.stringify(P())')==before_failure
+    page.click('[data-eng=delete]')
+    assert page.evaluate('JSON.stringify(P())')==before_failure
+    page.evaluate('Storage.prototype.setItem=window.originalSetItem;delete window.originalSetItem;save()')
     page.click('[data-eng=edit]')
     assert dlg.locator('[name=wallIndex]').input_value()=='0'
     dlg.locator('[name=offset]').fill('650')
@@ -292,11 +337,22 @@ def run(page, url):
     archive=download.value.path().read_bytes()
     with zipfile.ZipFile(io.BytesIO(archive)) as z:
         saved = json.loads(z.read('project.json'))['projects'][0]
+        assert saved['engineering'][0]['markNo']==2 and saved['engineeringNextMark']==4
+        assert saved['rooms'][0]['ops'][0]['doorPurpose']=='entry'
+        designer=json.loads(z.read('documents/designer/project.json'))['projects'][0]
+        assert designer['engineering']==saved['engineering']
+        assert designer['rooms'][0]['ops'][0]['doorPurpose']=='entry'
+        assert any('И-002' in z.read(n).decode() for n in z.namelist() if n.endswith('.svg'))
+        assert 'И-002' in z.read('documents/designer/plan.dxf').decode('cp1251')
+        assert 'И-002' in z.read('documents/rooms/room-1.dxf').decode('cp1251')
         assert next(r for r in saved['rooms'] if r['name']=='Мансарда')['surveyTZ']['walls'] == {
             'status': 'measured', 'notes': 'Стена 2: 180 мм с отделкой'}
         assert z.read('source/drawing.pdf')==pdf_fixture()
         assert z.read('media/0-original.png')==orig
         assert z.read('documents/drawings.pdf').startswith(b'%PDF')
+        survey=z.read('documents/survey-tz.txt').decode('utf-8-sig')
+        assert 'ВЕДОМОСТЬ ОБМЕРА' in survey
+        assert 'Мансарда' in survey
         if os.environ.get('ZAMER_VERIFY_CAD'):
             import ezdxf
             import ifcopenshell
@@ -321,6 +377,7 @@ def run(page, url):
     page.wait_for_function('DB.projects.length===2')
     page.reload()
     enter_app(page)
+    assert page.evaluate("DB.projects.every(p=>p.engineering[0].markNo===2 && p.engineeringNextMark===4 && p.rooms[0].ops[0].doorPurpose==='entry')")
     assert page.evaluate("DB.projects.every(p=>p.rooms.find(r=>r.name==='Мансарда').surveyTZ.walls.notes==='Стена 2: 180 мм с отделкой')")
     assert page.evaluate("""async()=>{const [a,b]=DB.projects; const f=b.engMedia.photos[0],r=await PHDB.get(f.id),s=await PHDB.get(b.drawingSource.id);
      return r.original.size>0&&s.source.size===b.drawingSource.size&&a.drawingSource.id!==b.drawingSource.id&&a.engMedia.photos[0].id!==f.id&&Eng.anchor(b,b.engineering[0])?.i===0}""")

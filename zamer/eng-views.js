@@ -4,7 +4,7 @@ function engMarkers(p,r,map,size){
   const a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r?.id||!Eng.visible(p,e))return '';
   const [x,y]=map(a.xy);
-  return '<g data-eng-marker="'+esc(e.id)+'"><circle cx="'+x+'" cy="'+y+'" r="'+size+'" fill="'+Eng.tone(e)+'"/>'+tx27(x,y+size*.36,String(n+1),{s:size*1.1,c:'#fff',mid:1})+'</g>';
+  return '<g data-eng-marker="'+esc(e.id)+'"><circle cx="'+x+'" cy="'+y+'" r="'+size+'" fill="'+Eng.tone(e)+'"/>'+tx27(x,y+size*.36,Eng.marker(p,e),{s:size*.7,c:'#fff',mid:1})+'</g>';
  }).join('');
 }
 function engElev(p,r,i,X,Y,k){
@@ -19,7 +19,7 @@ function engElev(p,r,i,X,Y,k){
   while(occupied.some(q=>Math.abs(q[0]-labelX)<20&&Math.abs(q[1]-labelY)<3))labelY+=3;
   occupied.push([labelX,labelY]);
   const guide='<path d="M '+baseX+' '+y+' H '+x+' V '+baseY+'" fill="none" stroke="'+col+'" stroke-width=".15" stroke-dasharray="1 1"/>';
-  const text=(n+1)+' · '+Math.round(e.offset*1000)+' / '+Math.round(e.height*1000)+(e.diameter?' Ø'+Eng.formatMm(e.diameter):'');
+  const text=Eng.marker(p,e)+' · '+Math.round(e.offset*1000)+' / '+Math.round(e.height*1000)+(e.diameter?' Ø'+Eng.formatMm(e.diameter):'');
   return guide+'<rect x="'+(x-w/2)+'" y="'+(y-h/2)+'" width="'+w+'" height="'+h+'" fill="none" stroke="'+Eng.tone(e)+'" stroke-width=".35"/><circle cx="'+x+'" cy="'+y+'" r="1.4" fill="'+Eng.tone(e)+'"/>'+tx27(labelX,labelY,text,{s:1.9,a:'start',c:col});
  }).join('');
 }
@@ -30,7 +30,7 @@ function engTable(p){
   let body=tx27(18,18,'Ведомость инженерных элементов · размеры в мм',{s:5,a:'start'});
   data.slice(i,i+13).forEach((e,j)=>{
    const a=Eng.anchor(p,e),y=31+j*19;
-   body+=tx27(18,y,(i+j+1)+'. '+Eng.label(e)+' · '+(a?.r?.name||e.zone||'без привязки')+' · '+e.status+' · '+e.accuracy,{s:3.6,a:'start'});
+   body+=tx27(18,y,Eng.marker(p,e)+' · '+Eng.label(e)+' · '+(a?.r?.name||e.zone||'без привязки')+' · '+e.status+' · '+e.accuracy,{s:3.6,a:'start'});
    const dims=Object.entries({offset:'От угла',height:'Уровень',diameter:'Ø',width:'Ширина',sizeH:'Высота',depth:'Глубина',projection:'Выступ',x:'X',y:'Y'}).filter(([k])=>e[k]!=null).map(([k,v])=>v+' '+(k==='diameter'?Eng.formatMm(e[k]):Math.round(e[k]*1000)));
    body+=tx27(24,y+6,[a?.i!=null?'Стена '+(a.i+1)+(e.end?' от конца':' от начала'):e.surface,...dims,e.base].join(' · '),{s:2.8,a:'start'});
    body+=tx27(24,y+11,[Eng.groups[e.group][0],e.zone,e.slope!=null?'Уклон '+e.slope+'%':'',e.direction,e.comment].filter(Boolean).join(' · ').slice(0,160),{s:2.4,a:'start'});
@@ -45,7 +45,7 @@ async function engPhotoSheets(p){
   let body=tx27(16,16,'Фотофиксация объекта',{s:5,a:'start'});
   for(const [j,f] of photos.slice(i,i+4).entries()){
    const x=16+(j%2)*197,y=28+Math.floor(j/2)*127;
-   const names=f.title?[f.title]:Eng.items(p).filter(e=>f.elements?.includes(e.id)).map(e=>Eng.label(e));
+   const names=f.title?[f.title]:Eng.items(p).filter(e=>f.elements?.includes(e.id)).map(e=>Eng.marker(p,e)+' · '+Eng.label(e));
    const record=await PHDB.get(f.id);
    if(!record)throw Error('Отсутствует фото '+f.id);
    body+=tx27(x,y,names.join(', ').slice(0,78),{s:3.2,a:'start'});
@@ -61,7 +61,7 @@ function engDxf(p,r,D,M){
   const a=Eng.anchor(p,e);
   if(!a||a.r!==r||!Eng.visible(p,e))continue;
   const layer='ENG_'+e.group.toUpperCase(),xy=M(a.xy);
-  D.L(layer,4);D.circle(layer,xy,Math.max(30,(e.diameter||0)*500));D.text(layer,[xy[0]+65,xy[1]+65],65,Eng.label(e),0);
+  D.L(layer,4);D.circle(layer,xy,Math.max(30,(e.diameter||0)*500));D.text(layer,[xy[0]+65,xy[1]+65],65,Eng.marker(p,e)+' '+Eng.label(e),0);
  }
 }
 function eng3d(T,p,grp){
