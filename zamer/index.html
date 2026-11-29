@@ -450,7 +450,7 @@ function vRoom(){
  ${/^op/.test(UI.target)?opForm(r):''}</div>`;
  h+=`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">Стены (${r.walls.length})</h3><div class="row"><button class="btn ghost" data-a="undo" ${r.walls.length?'':'disabled'}>Отменить</button><button class="btn sec" data-a="close" ${r.walls.length>=2&&!r.closed?'':'disabled'}>Замкнуть</button></div></div>
  ${!r.closed&&r.walls.length>=3?`<div class="warn" style="margin-top:8px">Контур не замкнут: до начала ${fmt(g.gap,3)} м. Нажмите «Замкнуть» — недостающая стена достроится.</div>`:''}
- <div class="walls" style="margin-top:10px">${r.walls.map((w,i)=>`<div class="w"><span class="num">${i+1}</span><input inputmode="decimal" data-f="w.${i}.len" value="${fmt(w.len,3)}" aria-label="Длина стены ${i+1}"><input inputmode="decimal" data-f="w.${i}.t" value="${i?w.t:'—'}" ${i?'':'disabled'} aria-label="Поворот перед стеной ${i+1}"><button class="icon" data-a="delwall" data-i="${i}" aria-label="Удалить стену">×</button></div>`).join('')}</div>
+ <div class="walls" style="margin-top:10px">${r.walls.map((w,i)=>`<div class="w"><span class="num">${i+1}</span><input inputmode="decimal" data-f="w.${i}.len" value="${fmt(w.len,3)}" aria-label="Длина стены ${i+1}"><input inputmode="numeric" data-thk-mm="${i}" value="${WallThickness.read(r,i).mm!=null?Math.round(WallThickness.read(r,i).mm):''}" placeholder="толщ., мм" aria-label="Толщина стены ${i+1}, мм" style="max-width:86px"><input inputmode="decimal" data-f="w.${i}.t" value="${i?w.t:'—'}" ${i?'':'disabled'} aria-label="Поворот перед стеной ${i+1}"><button class="icon" data-a="delwall" data-i="${i}" aria-label="Удалить стену">×</button></div>`).join('')}</div>
  ${r.walls.length?'<p class="small muted" style="margin:4px 0 0">Слева хорда (прямое расстояние между концами), м; справа поворот, °. Для прямой стены хорда равна длине. Прогиб задаётся ниже.</p>':''}
  <details style="margin-top:8px"><summary>Быстро: прямоугольник</summary><div class="row" style="margin-top:6px"><input id="ra" inputmode="decimal" placeholder="Длина, м"><input id="rb" inputmode="decimal" placeholder="Ширина, м"><button class="btn sec" data-a="rect">ОК</button></div></details></div>`;
  h+=`<div class="card"><h3>Размеры</h3><div class="grid2"><label class="f">Высота потолка, м<input inputmode="decimal" data-f="r.h" value="${r.h?fmt(r.h,3):''}"></label><label class="f">Название<input data-f="r.name" value="${esc(r.name)}"></label></div>
@@ -789,7 +789,7 @@ const ELECTRICAL={
  chandelier:{name:'Люстра',code:'Л',wall:false},
  spot:{name:'Спот',code:'С',wall:false},
  walllamp:{name:'Бра / свет у кровати',code:'Б',wall:true,height:1.5},
- light:{name:'Потолочный светильник',code:'П',wall:false}
+ light:{name:'Потолочный светильник',code:'П',wall:false},panel:{name:'Электрощит',code:'Щ',wall:true,height:1.6,size:true,w:.6,h:.8}
 };
 function wallSegment(a,b,sag=0){
  const chord=Math.hypot(b[0]-a[0],b[1]-a[1]);
@@ -842,7 +842,7 @@ function electricalPosition(room,point){
 function pointTag(room,index){const p=(room.points||[])[index];return(ELECTRICAL[p.type]?.code||'?')+(index+1);}
 function pointSVG(room,point,index,T,small=false){
  const pos=electricalPosition(room,point);if(!pos)return'';const [x,y]=T(pos),r=small?3.5:8,tag=pointTag(room,index);
- return'<g data-a="selectpoint" data-i="'+index+'" class="electrical-point" role="button" aria-label="'+esc(ELECTRICAL[point.type].name+' '+tag)+'"><circle cx="'+x+'" cy="'+y+'" r="'+(r+4)+'" fill="transparent"/><circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="white" stroke="'+(point.type==='socket'||point.type==='switch'?'#2465b7':'#9b6008')+'" stroke-width="2"/>'+(small?'':'<text x="'+x+'" y="'+(y+.5)+'" text-anchor="middle" dominant-baseline="central" font-size="7" font-weight="bold" fill="#223">'+esc(tag)+'</text>')+'</g>';
+ const sized=ELECTRICAL[point.type]&&ELECTRICAL[point.type].size; if(sized)return'<g data-a="selectpoint" data-i="'+index+'" class="electrical-point" role="button" aria-label="'+esc(ELECTRICAL[point.type].name+' '+tag)+'"><rect x="'+(x-11)+'" y="'+(y-8)+'" width="22" height="16" fill="#eef2fa" stroke="#2465b7" stroke-width="2"/>'+(small?'':'<text x="'+x+'" y="'+(y+.5)+'" text-anchor="middle" dominant-baseline="central" font-size="7" font-weight="bold" fill="#223">'+esc(tag)+'</text>')+'</g>'; return'<g data-a="selectpoint" data-i="'+index+'" class="electrical-point" role="button" aria-label="'+esc(ELECTRICAL[point.type].name+' '+tag)+'"><circle cx="'+x+'" cy="'+y+'" r="'+(r+4)+'" fill="transparent"/><circle cx="'+x+'" cy="'+y+'" r="'+r+'" fill="white" stroke="'+(point.type==='socket'||point.type==='switch'?'#2465b7':'#9b6008')+'" stroke-width="2"/>'+(small?'':'<text x="'+x+'" y="'+(y+.5)+'" text-anchor="middle" dominant-baseline="central" font-size="7" font-weight="bold" fill="#223">'+esc(tag)+'</text>')+'</g>';
 }
 function pointCanvas(ctx,room,point,index,T,small=false){
  const position=electricalPosition(room,point);if(!position)return;const[x,y]=T(position),r=small?5:7;ctx.save();ctx.fillStyle='white';ctx.strokeStyle=['socket','switch'].includes(point.type)?'#2465b7':'#9b6008';ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();ctx.stroke();ctx.fillStyle='#123';ctx.font='bold '+(small?5:6)+'px '+PF;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(pointTag(room,index),x,y+.3);ctx.restore();
@@ -2287,7 +2287,7 @@ const hasBle28=()=>!!(window.Ble||window.Ble2||navigator.bluetooth);
 const SOCK28=[['socket','1'],['socket2','2'],['socket3','3'],['socket4','4']];
 const CAT28={
  window:{n:'Окна',one:'Окно',i:'🪟'},balcony:{n:'Балконный блок',one:'Балконный блок',i:'🚪'},door:{n:'Двери',one:'Дверь',i:'🚪'},
- radiator:{n:'Радиаторы',one:'Радиатор',i:'♨️'},socket:{n:'Розетки',one:'Розетка',i:'🔌',types:['socket','socket2','socket3','socket4','socket_power','lan','tv','output']},
+ radiator:{n:'Радиаторы',one:'Радиатор',i:'♨️'},socket:{n:'Розетки',one:'Розетка',i:'🔌',types:['socket','socket2','socket3','socket4','socket_power','lan','tv','output','panel']},
  switch:{n:'Выключатели',one:'Выключатель',i:'🔘',types:['switch','switch_pass']},light:{n:'Свет',one:'Светильник',i:'💡',types:['chandelier','light','spot','walllamp']},
  ac:{n:'Кондиционер',one:'Кондиционер',i:'❄️'}};
 const typeCat28=t=>Object.keys(CAT28).find(k=>(CAT28[k].types||[]).includes(t))||'other';
@@ -2437,7 +2437,7 @@ function add28(cat,type){const r=RM();if(!r)return;if(!geo(r).closed){toast('С�
  else if(cat==='ac'){const w=.8;acsOf(r).push({id:uid(),wall,offset:r3((L()-w)/2),w,h:.3,y:r3(Math.max(0,H-.15-.3))});sel={src:'ac',i:r.acs.length-1}}
  else{const t=type||CAT28[cat].types[0],d=ELECTRICAL[t],pt={id:uid(),type:t,label:'',height:d.height??H};
   if(d.wall){pt.wall=wall;pt.offset=r3(Math.min(L(),offFromLeft28(r,wall,.3,0)));pt.height=Math.min(pt.height,H)}else{const c=centroid28(r);pt.x=r3(c[0]);pt.y=r3(c[1])}
-  (r.points=r.points||[]).push(pt);sel={src:'pt',i:r.points.length-1}}
+  if(d.size){pt.w=d.w||.6;pt.h=d.h||.8;pt.offset=r3(offFromLeft28(r,wall,Math.max(0,(L()-pt.w)/2),pt.w))};(r.points=r.points||[]).push(pt);sel={src:'pt',i:r.points.length-1}}
  UI.sel28={rid:r.id,...sel};UI.peAct=firstAct28(r,UI.sel28);save();render();toast('Добавлено: '+name28(r,sel.src,sel.i).toLowerCase()+'. Перетащите на плане или введите размеры')}
 function del28(r,sel){if(sel.src==='blk')r.ops=r.ops.filter(o=>o.grp!==sel.i);else if(sel.src==='op')r.ops.splice(sel.i,1);else if(sel.src==='rad')r.rads.splice(sel.i,1);else if(sel.src==='ac')r.acs.splice(sel.i,1);else r.points.splice(sel.i,1);UI.sel28=null;if(window.DoorLink)DoorLink.pruneLinks(P());save();render();toast('Удалено')}
 
@@ -2448,13 +2448,13 @@ function fields28(r,sel){const o=obj28(r,sel.src,sel.i);if(!o)return[];if(sel.sr
  if(sel.src==='blk')return[...base,['dw','ширина двери'],['dh','высота двери'],['ww','ширина окна'],['wh','высота окна'],['y','подоконник от пола']];
  if(sel.src==='rad')return[...base,['w','длина'],['h','высота'],['y','от пола до низа'],...(num(o.niche)>0?[['nd','глубина ниши']]:[])];
  if(sel.src==='ac')return[...base,['w','ширина блока'],['h','высота блока'],['y','от пола до низа']];
- return[...base,['y','от пола до центра']]}
+ const sd=ELECTRICAL[o.type];return[...base,...(sd.size?[['w','ширина щита'],['h','высота щита']]:[]),['y',sd.size?'от пола до низа':'от пола до центра']]}
 const firstAct28=(r,sel)=>hasBle28()?(fields28(r,sel)[0]||[])[0]||null:null;
 function val28(r,sel,k){const o=obj28(r,sel.src,sel.i);if(!o)return null;const p=pos28(r,sel.src,sel.i);
  if(k==='fl'||k==='fr'){const z=lr28(r,p.wall,p.off,p.w);return k==='fl'?z.fl:z.fr}
  if(k==='d1'||k==='d2'){const ws=sel.w||(sel.w=nearWalls28(r,[p.x,p.y]));const w=ws[k==='d1'?0:1];return w?Math.abs(dWall28(r,w,[p.x,p.y])):null}
  if(sel.src==='blk'){const ms=blkOps28(r,sel.i),d=ms.find(m=>m.type==='door'),w=ms.find(m=>m.type==='window');return{dw:d&&d.w,dh:d&&d.h,ww:w&&w.w,wh:w&&w.h,y:w&&(w.sill??0)}[k]}
- if(sel.src==='op')return k==='y'?num(o.sill??.85):num(o[k]);if(sel.src==='rad'&&k==='nd')return num(o.niche);if(sel.src==='pt')return k==='y'?num(o.height):null;return num(o[k])}
+ if(sel.src==='op')return k==='y'?num(o.sill??.85):num(o[k]);if(sel.src==='rad'&&k==='nd')return num(o.niche);if(sel.src==='pt')return k==='y'?num(o.height):k==='w'?num(o.w):k==='h'?num(o.h):null;return num(o[k])}
 function set28(r,sel,k,v){const o=obj28(r,sel.src,sel.i);if(!o||!(v>=0)||v>1000){toast('Введите число в метрах');return false}const H=num(r.h)||2.7;v=r3(v);
  if(k==='d1'||k==='d2'){const ws=sel.w||(sel.w=nearWalls28(r,[o.x,o.y]));if(ws.length<2){toast('Нет второй стены для привязки');return false}const d1=k==='d1'?v:val28(r,sel,'d1'),d2=k==='d2'?v:val28(r,sel,'d2'),q=solve28(r,ws[0],d1,ws[1],d2);if(!q||!pointInside23(r,q)){toast('Точка выходит за пределы помещения');return false}o.x=r3(q[0]);o.y=r3(q[1]);return true}
  const p=pos28(r,sel.src,sel.i);
@@ -2526,7 +2526,7 @@ function wallsCard28(r){const turnChips=[[90,'↱ Вправо 90°'],[-90,'↰ 
  <label class="row small muted" style="margin-top:8px"><input type="checkbox" data-a="auto" ${UI.auto?'checked':''} style="width:22px;min-height:22px"> Замер с дальномера сразу добавляет стену</label>`}
  <div class="row" style="justify-content:space-between;margin-top:12px"><b>Стены (${r.walls.length})</b><div class="row"><button class="btn ghost" data-a="undo" ${r.walls.length?'':'disabled'}>Отменить</button><button class="btn sec" data-a="close" ${r.walls.length>=2&&!r.closed?'':'disabled'}>Замкнуть</button></div></div>
  ${!r.closed&&r.walls.length>=3?`<div class="warn" style="margin-top:8px">До начала ${fmt(g.gap,3)} м. «Замкнуть» достроит последнюю стену.</div>`:''}
- <div class="walls" style="margin-top:8px">${r.walls.map((w,i)=>`<div class="w"><span class="num">${i+1}</span><input inputmode="decimal" data-f="w.${i}.len" value="${fmt(w.len,3)}" aria-label="Длина стены ${i+1}"><input inputmode="decimal" data-f="w.${i}.t" value="${i?w.t:'—'}" ${i?'':'disabled'} aria-label="Поворот перед стеной ${i+1}"><button class="icon" data-a="delwall" data-i="${i}" aria-label="Удалить стену">×</button></div>`).join('')}</div>
+ <div class="walls" style="margin-top:8px">${r.walls.map((w,i)=>`<div class="w"><span class="num">${i+1}</span><input inputmode="decimal" data-f="w.${i}.len" value="${fmt(w.len,3)}" aria-label="Длина стены ${i+1}"><input inputmode="numeric" data-thk-mm="${i}" value="${WallThickness.read(r,i).mm!=null?Math.round(WallThickness.read(r,i).mm):''}" placeholder="толщ., мм" aria-label="Толщина стены ${i+1}, мм" style="max-width:86px"><input inputmode="decimal" data-f="w.${i}.t" value="${i?w.t:'—'}" ${i?'':'disabled'} aria-label="Поворот перед стеной ${i+1}"><button class="icon" data-a="delwall" data-i="${i}" aria-label="Удалить стену">×</button></div>`).join('')}</div>
  ${r.walls.length?'<p class="small muted" style="margin:4px 0 0">Слева длина, м; справа поворот перед стеной, °.</p>':''}
  <details style="margin-top:8px"><summary>Быстро: прямоугольная комната</summary><div class="row" style="margin-top:6px"><input id="ra" inputmode="decimal" placeholder="Длина, м"><input id="rb" inputmode="decimal" placeholder="Ширина, м"><button class="btn sec" data-a="rect">ОК</button></div></details>
  <details style="margin-top:6px"><summary>Изогнутая стена</summary>${curveTools23(r).replace('<div class="card" id="curveTools"><h3>Изогнутая стена</h3>','<div>')}</details></div>`}
@@ -2536,7 +2536,7 @@ function thicknessCard28(r){const p=P(),rows=WallThickness.describe(p,r),unk=Wal
  return`<details class="card" ${unk?'open':''}><summary><b>Толщина стен, мм</b> · ${unk?unk+' из '+r.walls.length+' неизвестно':'заданы все'}</summary>
  <p class="small muted" style="margin:6px 0 0">Толщина не вычисляется из ширины двери и размеров комнат. Неизвестная остаётся неизвестной: на плане условный зазор не рисуется.</p>
  ${r.walls.length?`<div class="walls" style="margin-top:8px">${rows.map(t=>`<div class="w" style="flex-wrap:wrap;gap:6px"><span class="num">${t.wall}</span>
- <input inputmode="numeric" data-thk-mm="${t.wall-1}" value="${t.mm!=null?Math.round(t.mm):''}" placeholder="мм" aria-label="Толщина стены ${t.wall}, мм" style="max-width:96px">
+ <span class="small" style="min-width:74px;text-align:right">${t.mm!=null?Math.round(t.mm)+" мм":"неизвестно"}</span>
  <select data-thk-src="${t.wall-1}" aria-label="Источник толщины стены ${t.wall}">${sel(t.wall-1,t.src,SRC)}</select>
  <select data-thk-fin="${t.wall-1}" aria-label="Учёт отделки, стена ${t.wall}">${sel(t.wall-1,t.finish,FIN)}</select>
  ${ble&&canMeasure?`<button type="button" class="btn sec sm" data-a="thkact" data-i="${t.wall-1}" aria-label="Замер толщины стены ${t.wall}">📏</button>`:''}
@@ -2549,7 +2549,7 @@ function heightCard28(r){const F=hFields28(r),H=r.hpts||{},act=UI.hAct||F[0][0],
  ${st?`<div class="stat" style="margin-top:10px"><div><b>${mm(num(r.h))}</b><span>средняя, мм</span></div><div><b>${mm(st.mn)}</b><span>минимум</span></div><div><b>${mm(st.mx)}</b><span>максимум</span></div><div><b class="${st.d>.01?'bad28':''}">${mm(st.d)}</b><span>перепад, мм</span></div></div>${st.d>.01?'<p class="warn" style="margin-top:8px">Перепад больше 10 мм — учтите при натяжном потолке и выравнивании.</p>':''}`:`<p class="small muted">Сейчас в расчётах: ${mm(num(r.h)||2.7)} мм.</p>`}
  <p class="small muted" style="margin:6px 0 0">Номера углов — на плане (у1, у2…). Угол N — начало стены N.</p></div>`}
 function catCard28(r,cat){const C=CAT28[cat],its=items28(r).filter(x=>x.cat===cat);let add='';
- if(cat==='socket')add=`<div class="pl-grid">${SOCK28.map(([t,n])=>`<button class="pl-btn" data-a="add28" data-k="socket" data-t="${t}"><span>🔌</span>${n}-постовая</button>`).join('')}<button class="pl-btn" data-a="add28" data-k="socket" data-t="socket_power"><span>⚡</span>Силовая</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="lan"><span>🌐</span>Интернет</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="tv"><span>📺</span>ТВ</button></div>`;
+ if(cat==='socket')add=`<div class="pl-grid">${SOCK28.map(([t,n])=>`<button class="pl-btn" data-a="add28" data-k="socket" data-t="${t}"><span>🔌</span>${n}-постовая</button>`).join('')}<button class="pl-btn" data-a="add28" data-k="socket" data-t="socket_power"><span>⚡</span>Силовая</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="lan"><span>🌐</span>Интернет</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="tv"><span>📺</span>ТВ</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="panel"><span>🧰</span>Электрощит</button></div>`;
  else if(cat==='switch')add=`<div class="pl-grid"><button class="pl-btn" data-a="add28" data-k="switch" data-t="switch"><span>🔘</span>Выключатель</button><button class="pl-btn" data-a="add28" data-k="switch" data-t="switch_pass"><span>🔁</span>Проходной</button></div>`;
  else if(cat==='light')add=`<div class="pl-grid"><button class="pl-btn" data-a="add28" data-k="light" data-t="chandelier"><span>💡</span>Люстра</button><button class="pl-btn" data-a="add28" data-k="light" data-t="light"><span>⭕</span>Светильник</button><button class="pl-btn" data-a="add28" data-k="light" data-t="spot"><span>•</span>Спот</button><button class="pl-btn" data-a="add28" data-k="light" data-t="walllamp"><span>🕯️</span>Бра</button></div>`;
  else add=`<button class="btn wide" data-a="add28" data-k="${cat}">+ ${C.one}</button>`;
