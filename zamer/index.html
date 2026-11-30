@@ -144,6 +144,7 @@ svg.gantt27{width:100%;height:auto;display:block;margin:8px 0}
 .pl-back:has(+.pe-sheet){background:#0000001f}
 /* общий план: адаптивная высота, аккуратные кнопки на узких экранах */
 .apartment{display:block;width:100%;height:auto;aspect-ratio:1/1;max-height:64vh;touch-action:none;overscroll-behavior:contain;shape-rendering:geometricPrecision;text-rendering:optimizeLegibility}
+.apt-view{display:block;width:100%;overflow:hidden;border-radius:10px}
 @media (min-width:560px){.apartment{aspect-ratio:4/3;max-height:none}}
 .apt-bar{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .apt-bar .btn,.apt-bar .chip{width:100%;min-width:0;white-space:normal;line-height:1.2;padding:10px 8px;text-align:center;overflow-wrap:anywhere}
@@ -854,7 +855,7 @@ function apartmentPlan(p){
  const confirmed=rooms.every(x=>placement(p,x).status==='confirmed');
  let h=`<div class="card"><h3>Общий обмерный план</h3>
  <p class="small muted">Комнаты ставятся по связям: дверь к двери или стена к стене, с учётом толщины перегородки. Геометрия каждой комнаты (углы и диагонали) сохраняется. Перетаскивайте комнаты мышью или пальцем, поворачивайте кнопками; при подведении к соседней стене срабатывает магнит.</p>
- ${apartmentSVG(p)}
+ ${'<div class="apt-view">'}${apartmentSVG(p)}</div>
  <div class="apt-bar"><button class="btn" data-a="autoassemble">Автособрать по связям</button><button class="btn ${confirmed?'sec':''}" data-a="confirmPlan">${confirmed?'План подтверждён ✓':'Подтвердить план'}</button><button class="btn sec" data-a="xapt" data-m="save">Общий обмерный план (DXF)</button><button class="btn ghost" data-a="resetLayout">Разложить заново</button></div>
  <div class="apt-zoom"><button class="chip" data-a="aptzoom" data-t="out">− меньше</button><button class="chip" data-a="aptfit">вписать в экран</button><button class="chip" data-a="aptzoom" data-t="in">+ больше</button></div>
  <p class="small">Сумма площадей: <b>${fmt(rooms.reduce((a,x)=>a+geo(x).floor,0))} м²</b> · помещений: ${rooms.length} · связей: ${links.length}</p></div>`;
@@ -3354,11 +3355,22 @@ function aptFitViewBox(p,W,H){
  let bw=pw,bh=ph;if(bw/bh<aspect)bw=bh*aspect;else bh=bw/aspect;
  const cx=(x0+x1)/2,cy=(y0+y1)/2;
  return (cx-bw/2)+' '+(cy-bh/2)+' '+bw+' '+bh}
+/* План — векторный SVG: браузер растеризует его в разрешении экрана (devicePixelRatio),
+   поэтому задаём ещё и явный внутренний размер полотна, чтобы масштаб не «мылил». */
+const aptDpr=()=>Math.max(1,Math.min(3,(window.devicePixelRatio||1)));
+function aptSizeAttrs(svgEl){
+ const svg=document.getElementById('apt');if(!svg)return;
+ const box=(svg.parentElement||svg).getBoundingClientRect();
+ const W=Math.max(140,Math.round(box.width||420)),H=Math.max(140,Math.round(box.height||420));
+ if(svg.getAttribute('width')!==String(W))svg.setAttribute('width',String(W));
+ if(svg.getAttribute('height')!==String(H))svg.setAttribute('height',String(H));
+ svg.setAttribute('data-dpr',String(aptDpr()))}
 function fitApartmentNow(){
  const svg=document.getElementById('apt');if(!svg)return;
  const host=svg.parentElement||svg,box=host.getBoundingClientRect();
  const W=Math.max(140,Math.round(box.width||svg.clientWidth||420)),H=Math.max(140,Math.round(box.height||svg.clientHeight||420));
  UI.aptBox={w:W,h:H};
+ aptSizeAttrs(svg);
  const p=P();if(!p)return;
  const z=Math.max(1,num(UI.aptZoom)||1);
  if(z>1)return;
