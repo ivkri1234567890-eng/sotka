@@ -40,7 +40,26 @@ const DrawingReader=(()=>{
     if(tags.some(([k,v])=>k===42&&Number(v))){unknown.add('LWPOLYLINE с дугой');return}
     const ys=tags.filter(x=>x[0]===20);const pts=tags.filter(x=>x[0]===10).map((x,i)=>[Number(x[1]),-Number(ys[i]?.[1])]);paths.push({layer,pts,closed:!!(n(70)&1)});
    }else if(name==='LINE')paths.push({layer,pts:[pt(10,20),pt(11,21)]});
-   else if(['TEXT','MTEXT','DIMENSION'].includes(name)){const value=get(1)||get(42);if(value&&value!=='<>')labels.push({value,pt:pt(10,20),layer})}
+   else if(name==='CIRCLE'){const cx=n(10),cy=n(20),r=n(40);
+    if(Number.isFinite(cx)&&Number.isFinite(cy)&&r>0){const pts=[];for(let k=0;k<32;k++){const a=k/32*Math.PI*2;pts.push([cx+r*Math.cos(a),-(cy+r*Math.sin(a))])}paths.push({layer,pts,closed:true})}}
+   else if(name==='ARC'){const cx=n(10),cy=n(20),r=n(40);let a0=n(50),a1=n(51);
+    if(Number.isFinite(cx)&&Number.isFinite(cy)&&r>0&&Number.isFinite(a0)&&Number.isFinite(a1)){
+     while(a1<a0)a1+=360;const total=Math.min(360,a1-a0),steps=Math.max(6,Math.ceil(total/10)),pts=[];
+     for(let k=0;k<=steps;k++){const a=(a0+total*k/steps)*Math.PI/180;pts.push([cx+r*Math.cos(a),-(cy+r*Math.sin(a))])}
+     paths.push({layer,pts,closed:false})}}
+   else if(name==='TEXT'||name==='MTEXT'||name==='DIMENSION'){
+    let value=get(1);
+    if(name==='MTEXT'&&value)value=value.replace(/\\[A-Za-z][^;\\]*;/g,'').replace(/\\P/g,' ').replace(/[{}]/g,'').trim();
+    if(name==='DIMENSION'&&(!value||value==='<>'||!value.trim())){
+     const x1=n(13),y1=n(23),x2=n(14),y2=n(24),m=n(42);
+     if([x1,y1,x2,y2].every(Number.isFinite))value=String(Math.round(Math.hypot(x2-x1,y2-y1)));
+     else if(Number.isFinite(m)&&m)value=String(Math.round(m));
+    }
+    /* у выровненного текста точка вставки — 11/21, а не 10/20 */
+    const aligned=(n(72)||0)!==0||(n(73)||0)!==0,ax=n(11),ay=n(21);
+    const pin=aligned&&Number.isFinite(ax)&&Number.isFinite(ay)?pt(11,21):pt(10,20);
+    if(value&&value!=='<>')labels.push({value,pt:pin,layer});
+   }
    else unknown.add(name);
   }
   for(let i=0;i+1<lines.length;i+=2){const k=Number(lines[i]),v=lines[i+1].trim();if(k===9&&v==='$INSUNITS')units=Number(lines[i+3]);if(k===0){flush();current={name:v,tags:[]}}else if(current)current.tags.push([k,v])}flush();finishPoly();
@@ -51,7 +70,8 @@ const DrawingReader=(()=>{
   const w=Math.max(...xs)-x,h=Math.max(...ys)-y,s=(extent-30)/Math.max(w,h,1e-9),map=q=>[15+(q[0]-x)*s,15+(q[1]-y)*s];
   const image=canvas(w*s+30,h*s+30),ctx=image.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,image.width,image.height);ctx.strokeStyle='#283743';
   for(const p of clean){p.pts=p.pts.map(map);ctx.beginPath();p.pts.forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));if(p.closed)ctx.closePath();ctx.stroke()}
-  ctx.font='13px sans-serif';ctx.fillStyle='#365873';for(const l of labels.slice(0,1500))if(l.pt.every(Number.isFinite))ctx.fillText(l.value.slice(0,90),...map(l.pt));
+  const fs=Math.max(9,Math.min(16,extent/95));ctx.font=fs+'px sans-serif';ctx.textBaseline='middle';ctx.lineWidth=3;ctx.strokeStyle='#fff';
+  for(const l of labels.slice(0,2000))if(l.pt.every(Number.isFinite)){const p=map(l.pt),v=l.value.slice(0,90);ctx.strokeText(v,p[0],p[1]);ctx.fillStyle='#1d3b52';ctx.fillText(v,p[0],p[1])}
   const factors={1:.0254,2:.3048,4:.001,5:.01,6:1,7:1000,10:.9144,14:.1};
   return {image,lines:clean.slice(0,6000),shapes:chain(clean),scale:factors[units]?factors[units]/s:null,labels:labels.filter(l=>l.pt.every(Number.isFinite)).map(l=>({value:l.value,pt:map(l.pt)})),texts:labels.map(x=>x.value),note:'Слои: '+[...new Set(clean.map(p=>p.layer))].slice(0,20).join(', ')+'. '+(factors[units]?'Единицы взяты из $INSUNITS.':'Единицы отсутствуют или неизвестны. Нужна калибровка.')+(unknown.size?' Пропущены: '+[...unknown].slice(0,20).join(', '):'')};
  }

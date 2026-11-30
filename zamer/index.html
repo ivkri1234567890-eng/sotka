@@ -531,7 +531,8 @@ async function projectDocuments(project){
   add('drawings.pdf',pdfLandscape27(canvases));
   canvases.length=0;
   for(const [index,room] of project.rooms.entries()){
-    add('rooms/room-'+(index+1)+'.dxf',elevDXF(project,room));
+    add('rooms/room-'+(index+1)+'-plan-sverhu.dxf',roomDXF(project,room));
+    add('rooms/room-'+(index+1)+'-razvertki-sten.dxf',elevDXF(project,room));
     add('rooms/room-'+(index+1)+'.csv',utf8(furnCSV(project,room)));
   }
   if(project.fence)add('fence.csv',utf8(fenceCSV(project)));
@@ -1407,6 +1408,72 @@ const fxOf=r=>{r.fx=r.fx&&typeof r.fx==='object'?r.fx:{};r.fx.walls=r.fx.walls||
 const FX_KEYS=[['l0','Длина у пола'],['l1','Длина на высоте 1 м'],['l2','Длина под потолком'],['h0','Высота в начале стены'],['h1','Высота в конце стены']];
 function setFx(r,key,v){const fx=fxOf(r);if(key==='d1'||key==='d2'){fx[key]=r3(v);return}const[wi,k]=key.split('.');(fx.walls[wi]=fx.walls[wi]||{})[k]=r3(v)}
 function nextFx(key){if(key==='d1')return'd2';if(key==='d2')return'';const[wi,k]=key.split('.'),i=FX_KEYS.findIndex(x=>x[0]===k);return i<FX_KEYS.length-1?wi+'.'+FX_KEYS[i+1][0]:''}
+
+/* ---------- диагонали помещения: триангуляция вместо «все углы по 90°» ---------- */
+const DIAG_TOL=.02;                                   /* 20 мм — допустимое расхождение контура */
+const diagKey=(a,b)=>{const i=Math.min(a,b),j=Math.max(a,b);return i+'-'+j};
+function diagOf(r){r.diag=r.diag&&typeof r.diag==='object'&&!Array.isArray(r.diag)?r.diag:{};return r.diag}
+function diagSet(r,a,b,v){const d=diagOf(r),k=diagKey(a,b);if(v>0)d[k]=r3(v);else delete d[k];return d}
+const diagGet=(r,a,b)=>{const v=diagOf(r)[diagKey(a,b)];return v>0?v:0};
+/* Веер из угла 1: n−3 диагонали делают контур жёстким. У четырёхугольника это 1–3, а 2–4 служит проверкой. */
+function diagPlan(r){const n=(r.walls||[]).length;if(n<4)return{need:[],check:[]};const need=[];for(let k=2;k<=n-2;k++)need.push([1,k+1]);return{need,check:n===4?[[2,4]]:[]}}
+function diagExtra(r){const P=diagPlan(r),used=new Set([...P.need,...P.check].map(x=>diagKey(x[0],x[1])));
+ return Object.keys(diagOf(r)).filter(k=>!used.has(k)).map(k=>k.split('-').map(Number)).filter(x=>x[0]>=1&&x[1]<=(r.walls||[]).length&&x[0]<x[1])}
+/* Контур по длинам стен и диагоналям веера: каждый треугольник решается по теореме косинусов. */
+function solveByDiag(r){
+ const n=(r.walls||[]).length;if(n<4)return null;
+ const L=r.walls.map((w,i)=>wlen(r,i));if(L.some(x=>!(x>0)))return null;
+ const P=diagPlan(r),D=new Map();for(const x of P.need){const v=diagGet(r,x[0],x[1]);if(!(v>0))return null;D.set(x[1],v)}
+ const fails=[],pts=[[0,0],[L[0],0]];
+ const cross=(a,b,c)=>{const u=[b[0]-a[0],b[1]-a[1]],v=[c[0]-b[0],c[1]-b[1]];return u[0]*v[1]-u[1]*v[0]};
+ /* точка: |p−v0|=ra и |p−q|=rb */
+ const hit=(ra,rb,q)=>{const d=Math.hypot(q[0],q[1]);if(d<1e-9)return{why:'вершины совпали'};
+  if(d>ra+rb+1e-6)return{why:'дальше суммы двух сторон, нужно не больше '+Math.round((ra+rb)*1000)+' мм'};
+  if(d<Math.abs(ra-rb)-1e-6)return{why:'ближе разности двух сторон, нужно не меньше '+Math.round(Math.abs(ra-rb)*1000)+' мм'};
+  const a=(ra*ra-rb*rb+d*d)/(2*d),h2=ra*ra-a*a;if(h2<-1e-9)return{why:'треугольник не сходится'};
+  const h=Math.sqrt(Math.max(0,h2)),mx=a*q[0]/d,my=a*q[1]/d;
+  return{c:[[mx-h*q[1]/d,my+h*q[0]/d],[mx+h*q[1]/d,my-h*q[0]/d]]}};
+ for(let k=2;k<=n-1;k++){
+  const last=k===n-1,ra=last?L[n-1]:D.get(k+1),rb=L[k-1],prev=pts[k-1];
+  const hole=hit(ra,rb,prev);
+  if(!hole||!hole.c){fails.push({label:'угол '+(k+1),why:(hole&&hole.why)||'нет решения'});return{pts:null,turns:null,checks:[],fails,L,P}};
+  let pick;
+  if(k===2)pick=hole.c[0][1]>=hole.c[1][1]?hole.c[0]:hole.c[1];   /* обход против часовой стрелки */
+  else{const base=pts[k-2],d0=cross(base,prev,hole.c[0]),d1=cross(base,prev,hole.c[1]);
+   pick=d0>=0&&d1<0?hole.c[0]:d1>=0&&d0<0?hole.c[1]:(Math.abs(d0)<=Math.abs(d1)?hole.c[0]:hole.c[1])}
+  pts.push(pick);
+ }
+ const T=pts.map((a,i)=>{const b=pts[(i+1)%n];return Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI});
+ const turns=T.map((t,i)=>{if(!i)return 0;let d=t-T[i-1];while(d>180)d-=360;while(d<=-180)d+=360;return r3(d)});
+ const checks=[];
+ for(const x of [...P.need,...P.check,...diagExtra(r)]){const m=diagGet(r,x[0],x[1]);if(!(m>0))continue;
+  const s=Math.hypot(pts[x[0]-1][0]-pts[x[1]-1][0],pts[x[0]-1][1]-pts[x[1]-1][1]);
+  checks.push({a:x[0],b:x[1],need:P.need.some(y=>diagKey(y[0],y[1])===diagKey(x[0],x[1])),measured:m,solved:s,diff:s-m,ok:Math.abs(s-m)<=DIAG_TOL})}
+ const area=Math.abs(pts.reduce((s,p,i)=>{const q=pts[(i+1)%n];return s+p[0]*q[1]-q[0]*p[1]},0))/2;
+ const angles=pts.map((p,i)=>{const a=pts[(i-1+n)%n],b=pts[(i+1)%n];
+  const u=[a[0]-p[0],a[1]-p[1]],v=[b[0]-p[0],b[1]-p[1]],den=Math.hypot(u[0],u[1])*Math.hypot(v[0],v[1])||1;
+  return Math.round(Math.acos(Math.max(-1,Math.min(1,(u[0]*v[0]+u[1]*v[1])/den)))*180/Math.PI)});
+ return{pts,turns,checks,fails:[] ,area,angles,L,P,applied:false};
+}
+/* Записываем вычисленные углы в стены. Длины стен и диагонали не меняются никогда. */
+function applyDiagAngles(r){const s=solveByDiag(r);if(!s||!s.pts)return s;
+ r.walls.forEach((w,i)=>{if(i)w.t=s.turns[i]});s.applied=true;return s}
+function diagCard28(r){const n=(r.walls||[]).length;if(n<3)return'';
+ const P=diagPlan(r),f=diagOf(r),s=solveByDiag(r);
+ const rows=[...P.need.map(x=>({a:x[0],b:x[1],need:1})),...P.check.map(x=>({a:x[0],b:x[1],need:0})),...diagExtra(r).map(x=>({a:x[0],b:x[1],need:0}))];
+ let h='<div class="card"><h3>Диагонали — точные углы</h3>';
+ h+='<p class="small muted" style="margin:6px 0">Углы считаются по теореме косинусов из длин стен и диагоналей. Длины стен не меняются: если замеры не сходятся, ниже появится расхождение в миллиметрах.</p>';
+ if(n<4)return h+'<p class="small muted">У трёх стен углы однозначно заданы длинами — диагонали не нужны.</p></div>';
+ h+='<div class="grid2">'+rows.map(x=>{const k=diagKey(x.a,x.b),v=f[k];
+  return `<label class="f">Диагональ ${x.a}–${x.b}${x.need?', м':' — проверка, м'}<input inputmode="decimal" data-f="diag.${k}" value="${v>0?fmt(v,3):''}" placeholder="${x.need?'обязательно':'необязательно'}"></label>`}).join('')+'</div>';
+ const miss=P.need.filter(x=>!(diagGet(r,x[0],x[1])>0));
+ if(s&&s.pts){
+  h+='<div class="row wrap" style="margin-top:8px"><button class="btn sec" data-a="diagsolve">Пересчитать углы по диагоналям</button></div>';
+  h+=s.checks.map(c=>{const d=Math.round(c.diff*1000);return `<p class="${c.ok?'small':'warn'}" style="margin:4px 0">Диагональ ${c.a}–${c.b}: замер ${Math.round(c.measured*1000)} мм, по построению ${Math.round(c.solved*1000)} мм, расхождение ${d>0?'+':''}${d} мм.${c.ok?'':' Проверьте длины стен и диагональ.'}</p>`}).join('');
+  h+=`<p class="small muted" style="margin:4px 0">Углы по построению: ${s.angles.map((a,i)=>(i+1)+' — '+a+'°').join(', ')}. Площадь ${fmt(s.area,2)} м².</p>`;
+ }else if(s&&s.fails&&s.fails.length){h+=`<p class="warn">Диагонали не сходятся с длинами стен: ${esc(s.fails[0].label)} — ${esc(s.fails[0].why)}. Уточните замеры.</p>`}
+ else h+=`<p class="small muted">${miss.length?'Заполните '+'диагонали '+miss.map(x=>x[0]+'–'+x[1]).join(', ')+' — углы пересчитаются автоматически.':'Введите диагонали — углы пересчитаются.'}</p>`;
+ return h+'</div>';}
 function vFurn(p){const rooms=p.rooms.filter(r=>geo(r).closed);if(!UI.fRoom||!rooms.some(r=>r.id===UI.fRoom))UI.fRoom=rooms[0]?.id;const r=rooms.find(x=>x.id===UI.fRoom);if(!r)return'';
  if(UI.fWall==null||UI.fWall>=r.walls.length)UI.fWall=0;const wi=UI.fWall,fx=fxOf(r),f=fx.walls[wi]||{},L=wlen(r,wi),g=geo(r);
  const vals=FX_KEYS.map(([k])=>f[k]).filter(x=>x);const lens=['l0','l1','l2'].map(k=>f[k]).filter(Boolean),hs=['h0','h1'].map(k=>f[k]).filter(Boolean);
@@ -1454,31 +1521,87 @@ function Dxf(){const E=[],layers={},F=v=>(Math.round(v*100)/100).toFixed(2);cons
   text(l,p,h,s,align=1){const t=String(s).replace(/[\r\n]+/g,' ');ent('TEXT',l,align?[[10,F(p[0])],[20,F(p[1])],[30,'0.0'],[40,F(h)],[1,t],[72,1],[11,F(p[0])],[21,F(p[1])],[31,'0.0']]:[[10,F(p[0])],[20,F(p[1])],[30,'0.0'],[40,F(h)],[1,t]])},
   poly(l,verts,closed){E.push('0','POLYLINE','8',l,'66','1','10','0.0','20','0.0','30','0.0','70',closed?'1':'0');for(const v of verts){E.push('0','VERTEX','8',l,'10',F(v[0]),'20',F(v[1]),'30','0.0');if(v[2])E.push('42',v[2].toFixed(6))}E.push('0','SEQEND','8',l)},
   rect(l,x,y,w,h){this.poly(l,[[x,y],[x+w,y],[x+w,y+h],[x,y+h]],true)},
-  bytes(){const H=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1009','9','$DWGCODEPAGE','3','ANSI_1251','9','$INSBASE','10','0.0','20','0.0','30','0.0','0','ENDSEC',
+  /* настоящая размерная линия: выносные, засечки и подпись */
+  dim(l,a,b,off,label){const dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy);if(L<1e-6)return;
+   const ux=dx/L,uy=dy/L,nx=-uy,ny=ux,A=[a[0]+nx*off,a[1]+ny*off],B=[b[0]+nx*off,b[1]+ny*off],t=Math.min(110,L*.05);
+   this.line(l,A,B);
+   this.line(l,[A[0]-ux*t-nx*t,A[1]-uy*t-ny*t],[A[0]+ux*t+nx*t,A[1]+uy*t+ny*t]);
+   this.line(l,[B[0]-ux*t-nx*t,B[1]-uy*t-ny*t],[B[0]+ux*t+nx*t,B[1]+uy*t+ny*t]);
+   this.line(l,a,[A[0]+nx*60,A[1]+ny*60]);this.line(l,b,[B[0]+nx*60,B[1]+ny*60]);
+   this.text(l,[(A[0]+B[0])/2+nx*90,(A[1]+B[1])/2+ny*90],100,String(label),0)},
+  bytes(){const H=['0','SECTION','2','HEADER','9','$ACADVER','1','AC1009','9','$DWGCODEPAGE','3','ANSI_1251','9','$INSUNITS','70','4','9','$MEASUREMENT','70','1','9','$LUNITS','70','2','9','$LUPREC','70','0','9','$INSBASE','10','0.0','20','0.0','30','0.0','0','ENDSEC',
    '0','SECTION','2','TABLES','0','TABLE','2','LTYPE','70','1','0','LTYPE','2','CONTINUOUS','70','0','3','Solid line','72','65','73','0','40','0.0','0','ENDTAB',
    '0','TABLE','2','LAYER','70',String(Object.keys(layers).length+1),'0','LAYER','2','0','70','0','62','7','6','CONTINUOUS',...Object.entries(layers).flatMap(([n,c])=>['0','LAYER','2',n,'70','0','62',String(c),'6','CONTINUOUS']),'0','ENDTAB',
    '0','TABLE','2','STYLE','70','1','0','STYLE','2','STANDARD','70','0','40','0.0','41','1.0','50','0.0','71','0','42','2.5','3','arial.ttf','4','','0','ENDTAB','0','ENDSEC',
    '0','SECTION','2','ENTITIES',...E,'0','ENDSEC','0','EOF'];return enc1251(H.join('\r\n')+'\r\n')}}}
 const bulgeOf=(A,M,B)=>{const cx=B[0]-A[0],cy=B[1]-A[1],c=Math.hypot(cx,cy);if(c<1e-9)return 0;const mx=M[0]-(A[0]+B[0])/2,my=M[1]-(A[1]+B[1])/2,h=Math.hypot(mx,my);if(h<1e-6)return 0;const cr=cx*my-cy*mx,hh=Math.min(h,c/2);return(cr<0?1:-1)*2*hh/c};
-function planDXF(p){const D=Dxf();[['СТЕНЫ',7],['ДВЕРИ',30],['ОКНА',5],['ЭЛЕКТРИКА',1],['ПОМЕЩЕНИЯ',3],['РАЗМЕРЫ',8]].forEach(([n,c])=>D.L(n,c));
+const DXF_LAYERS=[['СТЕНЫ',7],['ДВЕРИ',30],['ОКНА',5],['ЭЛЕКТРИКА',1],['ПОМЕЩЕНИЯ',3],['РАЗМЕРЫ',8],['ТЕКСТ',2]];
+function planDXF(p){const D=Dxf();DXF_LAYERS.forEach(x=>D.L(x[0],x[1]));
  let shiftX=0;const groups=roomsByFloor(p);for(const grp of groups){const all=grp.rooms.map(r=>{const G=roomGlobal(p,r);return{r,G,pts:geo(r).contour.map(G)}}),xs=all.flatMap(a=>a.pts.map(q=>q[0])),ys=all.flatMap(a=>a.pts.map(q=>q[1])),minX=Math.min(...xs),minY=Math.min(...ys),maxX=Math.max(...xs);
-  const M=q=>[(q[0]-minX)*1000+shiftX,-(q[1]-minY)*1000];if(Number.isFinite(minX))engDxf({...p,displayFloor:grp.f?.id},null,D,M);if(grp.f)D.text('ПОМЕЩЕНИЯ',M([minX,minY-.8]),250,grp.f.name,0);
+  const M=q=>[(q[0]-minX)*1000+shiftX,-(q[1]-minY)*1000];if(Number.isFinite(minX))engDxf({...p,displayFloor:grp.f?.id},null,D,M);if(grp.f)D.text('ТЕКСТ',M([minX,minY-.8]),250,grp.f.name,0);
   for(const{r,G}of all){const g=geo(r),segs=g.segments,vs=segs.map(s=>{const A=M(G(s.at(0))),B=M(G(s.at(1))),Mi=M(G(s.at(.5)));return[A[0],A[1],s.curve?bulgeOf(A,Mi,B):0]});D.poly('СТЕНЫ',vs,true);engDxf(p,r,D,q=>M(G(q)));
-   segs.forEach((s,i)=>{const m=G(s.at(.5)),n=inwardN(r,s,.5),q=M([m[0]+n[0]*.22,m[1]+n[1]*.22]);D.text('РАЗМЕРЫ',q,100,Math.round(s.length*1000)+(s.curve?' дуга':''))});
-   const c=roomCentroid(g.contour.slice(0,-1).map(G));D.text('ПОМЕЩЕНИЯ',M(c),180,r.name);D.text('ПОМЕЩЕНИЯ',M([c[0],c[1]+.3]),130,fmt(g.floor)+' м2, h='+Math.round(num(r.h)*1000));
+   /* наружная грань по толщине стены и настоящие размерные линии */
+   segs.forEach((s,i)=>{const A=M(G(s.at(0))),B=M(G(s.at(1))),L=Math.hypot(B[0]-A[0],B[1]-A[1]);if(L<2)return;
+    const th=WallThickness.read(r,i);
+    if(th&&th.mm>0){const t=Math.min(600,th.mm),n=inwardN(r,s,.5),z=G([0,0]),u=G(n),nx=u[0]-z[0],ny=u[1]-z[1],ux=(B[0]-A[0])/L,uy=(B[1]-A[1])/L;
+     D.line('СТЕНЫ',[A[0]-nx*t-ux*t*.8,A[1]-ny*t-uy*t*.8],[B[0]-nx*t+ux*t*.8,B[1]-ny*t+uy*t*.8])}
+    D.dim('РАЗМЕРЫ',A,B,420,Math.round(s.length*1000)+(s.curve?' дуга':''))});
+   /* диагонали помещения на плане */
+   const dn=(r.walls||[]).length;
+   for(const kv of Object.entries(diagOf(r))){const ab=kv[0].split('-').map(Number),a=ab[0],b=ab[1];
+    if(!(a>=1&&b<=dn))continue;const P0=g.pts[a-1],P1=g.pts[b-1];if(!P0||!P1)continue;
+    const A=M(G(P0)),B=M(G(P1));D.line('РАЗМЕРЫ',A,B);
+    D.text('РАЗМЕРЫ',[(A[0]+B[0])/2+70,(A[1]+B[1])/2+70],90,'диаг '+a+'–'+b+' = '+Math.round(kv[1]*1000),0)}
+   const c=roomCentroid(g.contour.slice(0,-1).map(G));D.text('ТЕКСТ',M(c),200,r.name);D.text('ТЕКСТ',M([c[0],c[1]+.3]),140,fmt(g.floor)+' м², h='+Math.round(num(r.h)*1000));
    for(const o of r.ops||[]){const a=opAt(r,o);if(!a)continue;const P0=G(a.s.at(a.t0)),P1=G(a.s.at(a.t1)),n=inwardN(r,a.s,(a.t0+a.t1)/2),nG=(()=>{const z=G([0,0]),u=G(n);return[u[0]-z[0],u[1]-z[1]]})();
     if(o.type==='door'){const A=M(P0),B=M(P1),Lf=Math.hypot(B[0]-A[0],B[1]-A[1]),leaf=M([P0[0]+nG[0]*a.w,P0[1]+nG[1]*a.w]);D.line('ДВЕРИ',A,B);D.line('ДВЕРИ',A,leaf);let a0=Math.atan2(B[1]-A[1],B[0]-A[0])*180/Math.PI,a1=Math.atan2(leaf[1]-A[1],leaf[0]-A[0])*180/Math.PI;if(((a1-a0+360)%360)>180)[a0,a1]=[a1,a0];D.arc('ДВЕРИ',A,Lf,(a0+360)%360,(a1+360)%360);D.text('ДВЕРИ',M([(P0[0]+P1[0])/2-nG[0]*.25,(P0[1]+P1[1])/2-nG[1]*.25]),90,'Д '+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000))}
     else{for(const k of[-.03,.03])D.line('ОКНА',M([P0[0]+nG[0]*k,P0[1]+nG[1]*k]),M([P1[0]+nG[0]*k,P1[1]+nG[1]*k]));D.text('ОКНА',M([(P0[0]+P1[0])/2-nG[0]*.25,(P0[1]+P1[1])/2-nG[1]*.25]),90,'О '+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000)+(o.sill!=null?' пд '+Math.round(num(o.sill)*1000):''))}}
    (r.points||[]).forEach((pt,i)=>{const L0=pointLocal(r,pt);if(!L0)return;const q=M(G(L0));D.circle('ЭЛЕКТРИКА',q,60);D.text('ЭЛЕКТРИКА',[q[0]+90,q[1]+60],80,pointTag(r,i)+(ELECTRICAL[pt.type]?.wall?' h'+Math.round(num(pt.height)*1000):''),0)})}
   shiftX+=(maxX-minX)*1000+4000}
  return D.bytes()}
-function elevDXF(p,r){const D=Dxf();[['СТЕНЫ',7],['ДВЕРИ',30],['ОКНА',5],['ЭЛЕКТРИКА',1],['РАЗМЕРЫ',8]].forEach(([n,c])=>D.L(n,c));const H=num(r.h)*1000;let x=0;const fx=fxOf(r);
- r.walls.forEach((w,wi)=>{const L=wlen(r,wi)*1000;D.rect('СТЕНЫ',x,0,L,H);D.text('РАЗМЕРЫ',[x+L/2,-200],120,'Стена '+(wi+1)+': '+Math.round(L)+(w.curve?' (по дуге)':''));D.text('РАЗМЕРЫ',[x-150,H/2],100,Math.round(H));
+/* План одного помещения: вид сверху, реальная форма с углами и толщиной стен, мм, отдельные слои. */
+function roomDXF(p,r){
+ const D=Dxf();DXF_LAYERS.forEach(x=>D.L(x[0],x[1]));
+ const g=geo(r),segs=g.segments||[],pts=g.pts.slice(0,(r.walls||[]).length);
+ if(!pts.length)return D.bytes();
+ const minX=Math.min.apply(null,pts.map(q=>q[0])),minY=Math.min.apply(null,pts.map(q=>q[1]));
+ const M=q=>[(q[0]-minX)*1000,-(q[1]-minY)*1000];
+ const vs=segs.map(s=>{const A=M(s.at(0)),B=M(s.at(1)),Mi=M(s.at(.5));return[A[0],A[1],s.curve?bulgeOf(A,Mi,B):0]});
+ if(vs.length>1)D.poly('СТЕНЫ',vs,true);
+ segs.forEach((s,i)=>{const A=M(s.at(0)),B=M(s.at(1)),L=Math.hypot(B[0]-A[0],B[1]-A[1]);if(L<2)return;
+  const th=WallThickness.read(r,i);
+  if(th&&th.mm>0){const t=Math.min(600,th.mm),n=inwardN(r,s,.5),nx=n[0],ny=n[1],ux=(B[0]-A[0])/L,uy=(B[1]-A[1])/L;
+   D.line('СТЕНЫ',[A[0]-nx*t-ux*t*.8,A[1]-ny*t-uy*t*.8],[B[0]-nx*t+ux*t*.8,B[1]-ny*t+uy*t*.8])}
+  D.dim('РАЗМЕРЫ',A,B,420,Math.round(s.length*1000)+(s.curve?' дуга':''))});
+ const dn=(r.walls||[]).length;
+ for(const kv of Object.entries(diagOf(r))){const ab=kv[0].split('-').map(Number),a=ab[0],b=ab[1];
+  if(!(a>=1&&b<=dn))continue;const P0=g.pts[a-1],P1=g.pts[b-1];if(!P0||!P1)continue;
+  const A=M(P0),B=M(P1);D.line('РАЗМЕРЫ',A,B);
+  D.text('РАЗМЕРЫ',[(A[0]+B[0])/2+70,(A[1]+B[1])/2+70],90,'диаг '+a+'–'+b+' = '+Math.round(kv[1]*1000),0)}
+ for(const o of r.ops||[]){const a=opAt(r,o);if(!a)continue;
+  const P0=a.s.at(a.t0),P1=a.s.at(a.t1),n=inwardN(r,a.s,(a.t0+a.t1)/2);
+  if(o.type==='door'){const A=M(P0),B=M(P1),Lf=Math.hypot(B[0]-A[0],B[1]-A[1]),leaf=M([P0[0]+n[0]*a.w,P0[1]+n[1]*a.w]);
+   D.line('ДВЕРИ',A,B);D.line('ДВЕРИ',A,leaf);
+   let a0=Math.atan2(B[1]-A[1],B[0]-A[0])*180/Math.PI,a1=Math.atan2(leaf[1]-A[1],leaf[0]-A[0])*180/Math.PI;
+   if(((a1-a0+360)%360)>180){const tmp=a0;a0=a1;a1=tmp}
+   D.arc('ДВЕРИ',A,Lf,(a0+360)%360,(a1+360)%360);
+   D.text('ДВЕРИ',M([(P0[0]+P1[0])/2-n[0]*.25,(P0[1]+P1[1])/2-n[1]*.25]),90,'Д '+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000))}
+  else{for(const k of[-.03,.03])D.line('ОКНА',M([P0[0]+n[0]*k,P0[1]+n[1]*k]),M([P1[0]+n[0]*k,P1[1]+n[1]*k]));
+   D.text('ОКНА',M([(P0[0]+P1[0])/2-n[0]*.25,(P0[1]+P1[1])/2-n[1]*.25]),90,'О '+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000)+(o.sill!=null?' пд '+Math.round(num(o.sill)*1000):''))}}
+ (r.points||[]).forEach((pt,i)=>{const L0=pointLocal(r,pt);if(!L0)return;const q=M(L0);
+  D.circle('ЭЛЕКТРИКА',q,60);D.text('ЭЛЕКТРИКА',[q[0]+90,q[1]+60],80,pointTag(r,i)+(ELECTRICAL[pt.type]?.wall?' h'+Math.round(num(pt.height)*1000):''),0)});
+ const c=roomCentroid(g.contour.slice(0,-1));
+ D.text('ТЕКСТ',M(c),200,r.name);
+ D.text('ТЕКСТ',M([c[0],c[1]+.3]),140,fmt(g.floor)+' м², h='+Math.round(num(r.h)*1000));
+ D.text('ТЕКСТ',M([minX,minY-.6]),150,'План помещения (вид сверху), мм',0);
+ return D.bytes()}
+function elevDXF(p,r){const D=Dxf();DXF_LAYERS.forEach(x=>D.L(x[0],x[1]));const H=num(r.h)*1000;let x=0;const fx=fxOf(r);
+ r.walls.forEach((w,wi)=>{const L=wlen(r,wi)*1000;D.rect('СТЕНЫ',x,0,L,H);D.dim('РАЗМЕРЫ',[x,0],[x+L,0],-320,Math.round(L)+(w.curve?' дуга':''));D.dim('РАЗМЕРЫ',[x,0],[x,H],-320,Math.round(H));D.text('ТЕКСТ',[x+L/2,H+150],140,'Стена '+(wi+1)+(w.curve?' (по дуге)':''),0);
   for(const o of(r.ops||[]).filter(o=>o.wall===wi+1)){const a=opAt(r,o);if(!a)continue;const sill=o.type==='door'?0:o.sill!=null?num(o.sill):.85;D.rect(o.type==='door'?'ДВЕРИ':'ОКНА',x+a.off*1000,sill*1000,a.w*1000,num(o.h)*1000);D.text(o.type==='door'?'ДВЕРИ':'ОКНА',[x+a.off*1000+a.w*500,sill*1000+num(o.h)*500],90,(o.type==='door'?'Д ':'О ')+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000)+' от угла '+Math.round(a.off*1000)+(o.type!=='door'?(o.sill!=null?' пд '+Math.round(sill*1000):' пд не изм.'):''))}
   (r.points||[]).forEach((pt,i)=>{const d=ELECTRICAL[pt.type];if(!d||!d.wall||num(pt.wall)!==wi+1)return;const q=[x+num(pt.offset)*1000,num(pt.height)*1000];D.circle('ЭЛЕКТРИКА',q,40);D.text('ЭЛЕКТРИКА',[q[0]+60,q[1]+50],70,pointTag(r,i)+' '+Math.round(num(pt.offset)*1000)+'/'+Math.round(num(pt.height)*1000),0)});
   for(const e of Eng.items(p)){const a=Eng.anchor(p,e);if(!a||a.r!==r||a.i!==wi||e.height==null||!Eng.visible(p,e))continue;const layer='ENG_'+e.group.toUpperCase(),q=[x+a.offset*1000,e.height*1000];D.L(layer,4);D.circle(layer,q,Math.max(20,(e.diameter||0)*500));D.text(layer,[q[0]+50,q[1]+40],60,Eng.marker(p,e)+' '+Eng.label(e)+' '+Math.round(e.offset*1000)+' / '+Math.round(e.height*1000),0)}
   const f=fx.walls[wi]||{};const lab=FX_KEYS.filter(([k])=>f[k]).map(([k,n])=>n+' '+Math.round(f[k]*1000)).join('; ');if(lab)D.text('РАЗМЕРЫ',[x,-400],90,lab,0);x+=L+1500});
- D.text('РАЗМЕРЫ',[0,H+400],200,r.name+' — развёртки стен, мм; вид изнутри, слева направо по ходу обмера',0);return D.bytes()}
+ D.text('ТЕКСТ',[0,H+400],200,r.name+' — развёртки стен, мм; вид изнутри, слева направо по ходу обмера',0);return D.bytes()}
 function furnCSV(p,r){const fx=fxOf(r),rows=[['Объект',p.name],['Помещение',r.name],['Высота по замеру, мм',Math.round(num(r.h)*1000)],[],['Стена','Длина, мм','Дуга','Длина у пола','на 1 м','под потолком','Высота в начале','в конце']];
  r.walls.forEach((w,i)=>{const f=fx.walls[i]||{};rows.push([i+1,Math.round(wlen(r,i)*1000),w.curve?'прогиб '+Math.round(Math.abs(w.curve)*1000):'',...['l0','l1','l2','h0','h1'].map(k=>f[k]?Math.round(f[k]*1000):'')])});
  rows.push([],['Проём','Стена','От угла, мм','Ширина','Высота','Подоконник']);(r.ops||[]).forEach(o=>{const a=opAt(r,o);rows.push([o.type==='door'?(o.grp?'Балк. блок: дверь':'Дверь'):(o.grp?'Балк. блок: окно':'Окно'),o.wall,a?Math.round(a.off*1000):'',Math.round(num(o.w)*1000),Math.round(num(o.h)*1000),o.type==='door'?0:o.sill!=null?Math.round(num(o.sill)*1000):'не измерен'])});
@@ -1578,7 +1701,7 @@ handleUpgradeAction23=function(action,button,room){const p=P(),m=button.dataset.
   edel:()=>{const r=p.rooms.find(x=>x.id===UI.eRoom);if(r&&UI.eEdit!=null){r.points.splice(UI.eEdit,1);UI.eEdit=null;save();render();toast('Точка удалена')}},
   epick:()=>{const r=p.rooms.find(x=>x.id===UI.eRoom),i=num(button.dataset.i),pt=r&&r.points[i];if(!pt)return;UI.eEdit=i;UI.eType=pt.type;const d=ELECTRICAL[pt.type];if(d.wall){UI.eWall=num(pt.wall)-1;UI.eFrom='start';UI.eChord=false;UI.eAlong=num(pt.offset);UI.eH=num(pt.height)}render()},
   froom:()=>{UI.fRoom=button.dataset.id;UI.fWall=0;render()},fwall:()=>{UI.fWall=num(button.dataset.i);render()},ftgt:()=>{UI.fT=button.dataset.t;render();toast('Сделайте замер дальномером')},
-  xfurn:()=>{const r=p.rooms.find(x=>x.id===UI.fRoom);if(r)outFile(p.name+' — '+r.name+' — развёртки.dxf','application/dxf',elevDXF(p,r),m)},
+  xfurn:()=>{const r=p.rooms.find(x=>x.id===UI.fRoom);if(r)outFile(p.name+' — '+r.name+' — развёртки стен.dxf','application/dxf',elevDXF(p,r),m)},
   xfurncsv:()=>{const r=p.rooms.find(x=>x.id===UI.fRoom);if(r)outFile(p.name+' — '+r.name+' — размеры.csv','text/csv',utf8(furnCSV(p,r)),'share')},
   xforeman:()=>outFile(p.name+' — ведомость прораба.csv','text/csv',utf8(foremanCSV(p)),m),
   xstudio:()=>outFile(p.name+' — для Студии дизайна.json','application/json',studioJSON(p),m),
@@ -1597,9 +1720,38 @@ handleUpgradeChange23=function(event){const f=event.target.dataset.f||'',p=P();
   const n=Number(v.replace(',','.'));if(!Number.isFinite(n)||n<=0||n>100){toast('Введите размер в метрах');render();return true}setFx(r,key,n);save();render();return true}
  return oldChange25(event)};
 
+/* Карточка с двумя разными чертежами: план сверху и развёртки. */
+function roomPlanCard(p){const r=RM()||(UI.fRoom&&p.rooms.find(x=>x.id===UI.fRoom));if(!r)return'';
+ return `<div class="card"><h3>Чертежи помещения</h3><p class="small muted">Это два разных чертежа. План помещения — вид сверху: реальная форма с углами и диагоналями, толщина стен, двери с открыванием, окна, название и площадь. Развёртки стен — вид изнутри, как раньше. Единицы — миллиметры, отдельные слои, кириллица в кодировке CP1251.</p><div class="row wrap"><button class="btn" data-a="xroomplan" data-m="save">План помещения (вид сверху) — DXF</button><button class="btn sec" data-a="xroomplan" data-m="share">План — отправить</button><button class="btn sec" data-a="xfurn" data-m="save">Развёртки стен — DXF</button><button class="btn ghost" data-a="xfurncsv">Таблица размеров (CSV)</button></div></div>`}
+const oldVFurnDiag=vFurn;vFurn=function(p){return oldVFurnDiag(p)+roomPlanCard(p)};
+
+/* ---------- диагонали: ввод и пересчёт углов ---------- */
+const oldActionDiag=handleUpgradeAction23;
+handleUpgradeAction23=function(action,button,room){
+ if(action==='xroomplan'){const p=P();if(!p)return true;const r=room||RM()||p.rooms.find(x=>x.id===UI.fRoom);if(!r)return true;
+  outFile(p.name+' — '+r.name+' — план (вид сверху).dxf','application/dxf',roomDXF(p,r),button.dataset.m||'save');return true}
+ if(action==='diagsolve'){const r=room||RM();if(!r)return true;const s=applyDiagAngles(r);
+  if(s&&s.applied){const bad=s.checks.filter(c=>!c.ok);save();render();toast(bad.length?'Углы пересчитаны, но диагонали расходятся':'Углы пересчитаны по диагоналям')}
+  else{save();render();toast('Диагонали не сходятся с длинами стен')}
+  return true}
+ return oldActionDiag(action,button,room)};
+const oldChangeDiag=handleUpgradeChange23;
+handleUpgradeChange23=function(event){const f=event.target.dataset.f||'',p=P();
+ if(f.startsWith('diag.')&&p){const r=RM()||p.rooms.find(x=>x.id===UI.fRoom);if(!r)return true;
+  const k=f.slice(5),[a,b]=k.split('-').map(Number),raw=event.target.value.trim();
+  if(!raw){diagSet(r,a,b,0);save();render();return true}
+  const n=Number(raw.replace(',','.'));if(!Number.isFinite(n)||n<=0||n>100){toast('Введите размер в метрах');render();return true}
+  diagSet(r,a,b,n);
+  const s=applyDiagAngles(r);
+  if(s&&s.applied){const bad=s.checks.filter(c=>!c.ok);save();render();toast(bad.length?'Углы пересчитаны, но диагонали расходятся':'Углы пересчитаны по диагоналям')}
+  else{save();render();toast('Диагонали не сходятся с длинами стен')}
+  return true}
+ return oldChangeDiag(event)};
+
 /* ---------- backup validation for new fields ---------- */
 const oldValidate25=validateBackup;
 validateBackup=function(data){oldValidate25(data);for(const p of data.projects)for(const r of p.rooms){for(const o of r.ops||[]){if(o.sill!=null&&(!Number.isFinite(o.sill)||o.sill<0||o.sill>100))throw Error('Повреждена высота подоконника');if(o.grp!=null&&typeof o.grp!=='string')throw Error('Повреждён балконный блок')}
+ if(r.diag!=null){if(typeof r.diag!=='object'||Array.isArray(r.diag))throw Error('Повреждены диагонали помещения');for(const kv of Object.entries(r.diag)){if(!/^\d+-\d+$/.test(kv[0])||!Number.isFinite(kv[1])||kv[1]<=0||kv[1]>100)throw Error('Повреждены диагонали помещения')}}
  if(r.fx!=null){if(typeof r.fx!=='object')throw Error('Повреждены замеры для мебели');for(const k of['d1','d2'])if(r.fx[k]!=null&&!Number.isFinite(r.fx[k]))throw Error('Повреждены диагонали');for(const w of Object.values(r.fx.walls||{}))for(const v of Object.values(w||{}))if(!Number.isFinite(v))throw Error('Повреждены замеры стен')}}};
 
 const oldPointTag25=pointTag;pointTag=function(room,index){const pt=(room.points||[])[index],c=ELECTRICAL[pt&&pt.type]?.code||'?';return c.length>1?c+'-'+(index+1):oldPointTag25(room,index)};
@@ -2513,7 +2665,7 @@ function vWizard28(){const p=P(),r=RM();if(!r)return vProject();const g=geo(r),s
  h+=bleCard();
  const hint=HINT28[step];if(hint&&!sel)h+=`<p class="small muted hint28">${hint}</p>`;
  if(sel)h+=panel28(r,sel,false);
- else if(step==='walls')h+=wallsCard28(r)+thicknessCard28(r);
+ else if(step==='walls')h+=wallsCard28(r)+diagCard28(r)+thicknessCard28(r);
  else if(step==='height')h+=heightCard28(r);
  else if(step==='photo')h+=photosCard27(r);
  else if(step==='engineering')h+=Eng.roomStep(p,r,UI.peWall);
@@ -2685,7 +2837,7 @@ function gate28(){let ok=(function(){try{return sessionStorage.getItem('sotka-ga
  const go28=async()=>{const v=document.getElementById('g28').value.trim();if(!v)return;const h=await sha28(GATE28.salt+v);if(h===GATE28.hash){try{localStorage.setItem('zs:gate',h)}catch(e){}render()}else{document.getElementById('g28e').textContent='Неверный код';document.getElementById('g28').value=''}};
  document.getElementById('g28b').onclick=go28;document.getElementById('g28').onkeydown=e=>{if(e.key==='Enter')go28()};setTimeout(()=>document.getElementById('g28')?.focus(),50)}
 
-window.__test={items28,pos28,set28,val28,add28,lr28,hApply28,hFields28,peSVG28,itemsSVG28,solve28,nearWalls28,fields28,obj28,offFromLeft28,hingeAB28,hingeSide28,blkDoorSide28,VIEWS28,acsOf,UI,R,allSheets27,plan5d27,wallItems27,toStart27,corners27,leftIsStart27,plOpen27,plSave27,radsOf,DB,wallSegment,physicalWallLength,electricalPosition,addElectrical23,pointInside23,removeWall23,planPts,planPrims,planSVG,planCanvas,apartmentCanvas,validateBackup,placement,apartmentModel,layoutIssues,vApartment,linesTable,geo,roomLines,projTotals,buildPdfPages,makePdf,parseFrame,parseText24,planDXF,elevDXF,planIFC,studioJSON,foremanCSV,furnCSV,bulgeOf,get onMeasure(){return onMeasure},fenceCalc,fenceCSV,geo:r=>geo(r),learn24,decode24,rfFrame,KINDS,floorView,pdfPlans24};
+window.__test={solveByDiag,applyDiagAngles,diagSet,diagGet,diagPlan,diagKey,diagCard28,roomDXF,items28,pos28,set28,val28,add28,lr28,hApply28,hFields28,peSVG28,itemsSVG28,solve28,nearWalls28,fields28,obj28,offFromLeft28,hingeAB28,hingeSide28,blkDoorSide28,VIEWS28,acsOf,UI,R,allSheets27,plan5d27,wallItems27,toStart27,corners27,leftIsStart27,plOpen27,plSave27,radsOf,DB,wallSegment,physicalWallLength,electricalPosition,addElectrical23,pointInside23,removeWall23,planPts,planPrims,planSVG,planCanvas,apartmentCanvas,validateBackup,placement,apartmentModel,layoutIssues,vApartment,linesTable,geo,roomLines,projTotals,buildPdfPages,makePdf,parseFrame,parseText24,planDXF,elevDXF,planIFC,studioJSON,foremanCSV,furnCSV,bulgeOf,get onMeasure(){return onMeasure},fenceCalc,fenceCSV,geo:r=>geo(r),learn24,decode24,rfFrame,KINDS,floorView,pdfPlans24};
 
 /* Обмер по техническому заданию: сведения сохраняются отдельно от геометрии. */
 const SURVEY_FIELDS=[
