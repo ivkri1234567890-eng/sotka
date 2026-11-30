@@ -386,6 +386,9 @@ function onMeasure(v){
  else if(UI.target==='height'){room.h=v;UI.target='wall';save();render();toast('Высота потолка: '+fmt(v,3)+' м')}
  else if(UI.target==='opw'||UI.target==='opready'){UI.opw=v;UI.oph=null;UI.target='oph';render();toast('Ширина проёма '+fmt(v,3)+'. Теперь высоту')}
  else if(UI.target==='oph'){UI.oph=v;UI.target='opready';render();toast('Высота проёма '+fmt(v,3)+' — нажмите «Добавить проём»')}
+ else if(String(UI.target||'').startsWith('diag.')){const k=String(UI.target).slice(5),ab=k.split('-').map(Number);
+  const res=applyDiagInput(room,ab[0],ab[1],String(v));UI.target='wall';save();render();
+  toast(res.ok?('Диагональ '+ab[0]+'–'+ab[1]+': '+fmt(v,3)+' м — углы уточнены'):(res.msg||'Диагональ не подходит'))}
 }
 function addWall(room,len){if(len<=0)return;room.walls.push({len:Math.round(len*1000)/1000,t:room.walls.length?UI.turn:0});const g=geo(room);room.closed=g.closed;save();render()}
 function closeRoom(room){const g=geo(room);if(room.walls.length<2){toast('Нужно минимум две стены');return}
@@ -1419,28 +1422,74 @@ const diagGet=(r,a,b)=>{const v=diagOf(r)[diagKey(a,b)];return v>0?v:0};
 function diagPlan(r){const n=(r.walls||[]).length;if(n<4)return{need:[],check:[]};const need=[];for(let k=2;k<=n-2;k++)need.push([1,k+1]);return{need,check:n===4?[[2,4]]:[]}}
 function diagExtra(r){const P=diagPlan(r),used=new Set([...P.need,...P.check].map(x=>diagKey(x[0],x[1])));
  return Object.keys(diagOf(r)).filter(k=>!used.has(k)).map(k=>k.split('-').map(Number)).filter(x=>x[0]>=1&&x[1]<=(r.walls||[]).length&&x[0]<x[1])}
+/* Опорный контур при прямых углах: только длины стен, каждый поворот +90°.
+   Это «сколько должно быть, если угол прямой», и он не зависит от уже введённых диагоналей. */
+const fmt2=v=>(+v||0).toLocaleString('ru-RU',{minimumFractionDigits:2,maximumFractionDigits:2});
+function refPts(r){const out=[[0,0]];let h=0;
+ (r.walls||[]).forEach((w,i)=>{if(i)h+=90;const L=num(w.len),p=out[out.length-1];
+  out.push([p[0]+L*Math.cos(h*Math.PI/180),p[1]+L*Math.sin(h*Math.PI/180)])});
+ return out}
+function refDiag(r,a,b){const p=refPts(r),A=p[a-1],B=p[b-1];return A&&B?Math.hypot(A[0]-B[0],A[1]-B[1]):null}
+
+/* Пересекаются ли отрезки (касание и наложение тоже считаем пересечением). */
+function segX(a,b,c,d){
+ const s=(p,q,r)=>{const v=(q[0]-p[0])*(r[1]-q[1])-(q[1]-p[1])*(r[0]-q[0]);return v>1e-12?1:v<-1e-12?-1:0};
+ const on=(p,q,r)=>q[0]>=Math.min(p[0],r[0])-1e-9&&q[0]<=Math.max(p[0],r[0])+1e-9&&q[1]>=Math.min(p[1],r[1])-1e-9&&q[1]<=Math.max(p[1],r[1])+1e-9;
+ const o1=s(a,b,c),o2=s(a,b,d),o3=s(c,d,a),o4=s(c,d,b);
+ if(o1!==o2&&o3!==o4)return true;
+ if(!o1&&on(a,c,b))return true;if(!o2&&on(a,d,b))return true;
+ if(!o3&&on(c,a,d))return true;if(!o4&&on(c,b,d))return true;
+ return false}
+/* Незамкнутая ломаная не должна пересекать сама себя; соседние звенья не в счёт. */
+function pathOk(t){for(let i=0;i+1<t.length;i++)for(let j=i+2;j+1<t.length;j++)if(segX(t[i],t[i+1],t[j],t[j+1]))return false;return true}
+/* То же плюс замыкающее звено «последняя вершина → первая». */
+function closedOk(t){const m=t.length;if(!pathOk(t))return false;
+ for(let j=1;j+1<m-1;j++)if(segX(t[m-1],t[0],t[j],t[j+1]))return false;return true}
+
+/* Допустимый диапазон диагонали: треугольник не должен вырождаться. */
+function diagRange(r,a,b){
+ const n=(r.walls||[]).length,L=(r.walls||[]).map((w,i)=>wlen(r,i));
+ if(a!==1||b<3||b>n-1)return null;
+ if(b===3){                                  /* треугольник по стенам 1 и 2 */
+  let lo=Math.abs(L[0]-L[1]),hi=L[0]+L[1];
+  if(n===4){lo=Math.max(lo,Math.abs(L[2]-L[3]));hi=Math.min(hi,L[2]+L[3])}
+  if(!(hi>lo))return null;
+  return{lo,hi,txt:'Для стен '+fmt(L[0],2)+' и '+fmt(L[1],2)+' м диагональ 1–3 должна быть от '+fmt2(lo)+' до '+fmt2(hi)+' м'}
+ }
+ const prev=diagGet(r,1,b-1)||refDiag(r,1,b-1);
+ if(!(prev>0))return null;
+ const lo=Math.abs(prev-L[b-2]),hi=prev+L[b-2];if(!(hi>lo))return null;
+ return{lo,hi,txt:'Диагональ 1–'+b+' должна быть от '+fmt2(lo)+' до '+fmt2(hi)+' м'}
+}
+
 /* Контур по длинам стен и диагоналям веера: каждый треугольник решается по теореме косинусов. */
 function solveByDiag(r){
  const n=(r.walls||[]).length;if(n<4)return null;
  const L=r.walls.map((w,i)=>wlen(r,i));if(L.some(x=>!(x>0)))return null;
  const P=diagPlan(r),D=new Map();for(const x of P.need){const v=diagGet(r,x[0],x[1]);if(!(v>0))return null;D.set(x[1],v)}
  const fails=[],pts=[[0,0],[L[0],0]];
- const cross=(a,b,c)=>{const u=[b[0]-a[0],b[1]-a[1]],v=[c[0]-b[0],c[1]-b[1]];return u[0]*v[1]-u[1]*v[0]};
  /* точка: |p−v0|=ra и |p−q|=rb */
- const hit=(ra,rb,q)=>{const d=Math.hypot(q[0],q[1]);if(d<1e-9)return{why:'вершины совпали'};
-  if(d>ra+rb+1e-6)return{why:'дальше суммы двух сторон, нужно не больше '+Math.round((ra+rb)*1000)+' мм'};
-  if(d<Math.abs(ra-rb)-1e-6)return{why:'ближе разности двух сторон, нужно не меньше '+Math.round(Math.abs(ra-rb)*1000)+' мм'};
-  const a=(ra*ra-rb*rb+d*d)/(2*d),h2=ra*ra-a*a;if(h2<-1e-9)return{why:'треугольник не сходится'};
+ const hit=(ra,rb,q)=>{const d=Math.hypot(q[0],q[1]),lo=Math.abs(d-rb),hi=d+rb;
+  if(d<1e-9)return{why:'вершины совпали',lo,hi};
+  if(ra>hi+1e-6)return{why:'велика',lo,hi};
+  if(ra<lo-1e-6)return{why:'мала',lo,hi};
+  const a=(ra*ra-rb*rb+d*d)/(2*d),h2=ra*ra-a*a;if(h2<-1e-9)return{why:'не сходится',lo,hi};
   const h=Math.sqrt(Math.max(0,h2)),mx=a*q[0]/d,my=a*q[1]/d;
   return{c:[[mx-h*q[1]/d,my+h*q[0]/d],[mx+h*q[1]/d,my-h*q[0]/d]]}};
+ const ang=p=>{const a=Math.atan2(p[1],p[0]);return a<0?a+2*Math.PI:a};
  for(let k=2;k<=n-1;k++){
   const last=k===n-1,ra=last?L[n-1]:D.get(k+1),rb=L[k-1],prev=pts[k-1];
   const hole=hit(ra,rb,prev);
-  if(!hole||!hole.c){fails.push({label:'угол '+(k+1),why:(hole&&hole.why)||'нет решения'});return{pts:null,turns:null,checks:[],fails,L,P}};
-  let pick;
-  if(k===2)pick=hole.c[0][1]>=hole.c[1][1]?hole.c[0]:hole.c[1];   /* обход против часовой стрелки */
-  else{const base=pts[k-2],d0=cross(base,prev,hole.c[0]),d1=cross(base,prev,hole.c[1]);
-   pick=d0>=0&&d1<0?hole.c[0]:d1>=0&&d0<0?hole.c[1]:(Math.abs(d0)<=Math.abs(d1)?hole.c[0]:hole.c[1])}
+  if(!hole||!hole.c){fails.push({label:'угол '+(k+1),why:(hole&&hole.why)||'нет решения',lo:hole&&hole.lo,hi:hole&&hole.hi,key:last?diagKey(1,n):diagKey(1,k+1)});
+   return{pts:null,turns:null,checks:[],fails,L,P}};
+  /* Вершины идут в одном направлении вокруг угла 1: тогда У2 и У4 (и любые соседние
+     в веере) лежат по разные стороны от диагонали — «бабочки» и пересечения стен нет. */
+  const base=ang(prev),inc=p=>{let d=ang(p)-base;while(d<-1e-12)d+=2*Math.PI;return d};
+  const cand=hole.c.slice().sort((x,y)=>inc(x)-inc(y));
+  let pick=null;
+  for(const c of cand){const trial=pts.concat([c]);if(last?closedOk(trial):pathOk(trial)){pick=c;break}}
+  if(!pick){fails.push({label:'угол '+(k+1),why:'контур пересекается',key:last?diagKey(1,n):diagKey(1,k+1)});
+   return{pts:null,turns:null,checks:[],fails,L,P}};
   pts.push(pick);
  }
  const T=pts.map((a,i)=>{const b=pts[(i+1)%n];return Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI});
@@ -1458,21 +1507,59 @@ function solveByDiag(r){
 /* Записываем вычисленные углы в стены. Длины стен и диагонали не меняются никогда. */
 function applyDiagAngles(r){const s=solveByDiag(r);if(!s||!s.pts)return s;
  r.walls.forEach((w,i)=>{if(i)w.t=s.turns[i]});s.applied=true;return s}
+/* Ввод диагонали: валидное число сразу перестраивает контур, невалидное — только спокойная подсказка. */
+function applyDiagInput(r,a,b,raw){
+ const key=diagKey(a,b),drafts=UI.diagDraft=UI.diagDraft||{};
+ const s=String(raw==null?'':raw).trim();
+ const stop=(msg,keep)=>{if(keep&&s)drafts[r.id+'|'+key]=s;else delete drafts[r.id+'|'+key];
+  UI.diagNote=msg?{rid:r.id,msg}:null;return{ok:false,msg}};
+ if(!s){delete drafts[r.id+'|'+key];UI.diagNote=null;diagSet(r,a,b,0);const sol=applyDiagAngles(r);return{ok:true,sol}}
+ const v=Number(s.replace(',','.'));
+ if(!Number.isFinite(v)||v<=0||v>100)return stop('Введите размер в метрах, например 5,95',true);
+ const rg=diagRange(r,a,b);
+ if(rg&&(v<rg.lo-1e-9||v>rg.hi+1e-9))return stop(rg.txt,true);
+ const prev=diagGet(r,a,b);
+ diagSet(r,a,b,v);
+ const sol=applyDiagAngles(r);
+ if(!sol){                                   /* не хватает других диагоналей веера — значение сохраняем */
+  delete drafts[r.id+'|'+key];
+  const miss=diagPlan(r).need.filter(x=>!(diagGet(r,x[0],x[1])>0));
+  UI.diagNote=miss.length?{rid:r.id,msg:'Осталось ввести диагональ '+miss.map(x=>x[0]+'–'+x[1]).join(', ')+' — тогда углы пересчитаются'}:null;
+  return{ok:true,incomplete:true};
+ }
+ if(!sol.pts){
+  diagSet(r,a,b,prev);                       /* предыдущий валидный контур остаётся как был */
+  if(prev>0)applyDiagAngles(r);else solveByDiag(r);
+  const f=sol&&sol.fails&&sol.fails[0];
+  const msg=f&&f.lo!=null?('Для этих стен диагональ '+a+'–'+b+' должна быть от '+fmt2(f.lo)+' до '+fmt2(f.hi)+' м')
+   :(f?('Замеры не сходятся: '+f.why+'. Контур оставлен прежним'):'Диагональ не сходится с длинами стен. Контур оставлен прежним');
+  return stop(msg,true);
+ }
+ delete drafts[r.id+'|'+key];UI.diagNote=null;
+ return{ok:true,sol};
+}
 function diagCard28(r){const n=(r.walls||[]).length;if(n<3)return'';
- const P=diagPlan(r),f=diagOf(r),s=solveByDiag(r);
+ const P=diagPlan(r),f=diagOf(r),s=solveByDiag(r),drafts=UI.diagDraft||{};
  const rows=[...P.need.map(x=>({a:x[0],b:x[1],need:1})),...P.check.map(x=>({a:x[0],b:x[1],need:0})),...diagExtra(r).map(x=>({a:x[0],b:x[1],need:0}))];
- let h='<div class="card"><h3>Диагонали — точные углы</h3>';
- h+='<p class="small muted" style="margin:6px 0">Углы считаются по теореме косинусов из длин стен и диагоналей. Длины стен не меняются: если замеры не сходятся, ниже появится расхождение в миллиметрах.</p>';
+ rows.forEach(x=>{x.ref=refDiag(r,x.a,x.b)});
+ let h='<div class="card"><h3>Диагонали — уточнение углов</h3>';
  if(n<4)return h+'<p class="small muted">У трёх стен углы однозначно заданы длинами — диагонали не нужны.</p></div>';
- h+='<div class="grid2">'+rows.map(x=>{const k=diagKey(x.a,x.b),v=f[k];
-  return `<label class="f">Диагональ ${x.a}–${x.b}${x.need?', м':' — проверка, м'}<input inputmode="decimal" data-f="diag.${k}" value="${v>0?fmt(v,3):''}" placeholder="${x.need?'обязательно':'необязательно'}"></label>`}).join('')+'</div>';
- const miss=P.need.filter(x=>!(diagGet(r,x[0],x[1])>0));
+ h+='<p class="small muted" style="margin:6px 0">Комната уже построена с прямыми углами. Введите диагональ <b>1–3</b> (с дальномера или вручную) — углы и чертёж пересчитаются сразу, без отдельной кнопки. Диагональ <b>2–4</b> необязательна: по ней считается расхождение в миллиметрах.</p>';
+ const haveRef=rows.filter(x=>x.ref>0);
+ if(haveRef.length)h+='<p class="small" style="margin:6px 0">При прямых углах должно быть: '+haveRef.map(x=>x.a+'–'+x.b+' = '+fmt(x.ref,2)+' м').join(', ')+'.</p>';
+ h+='<div class="grid2">'+rows.map(x=>{const k=diagKey(x.a,x.b),v=f[k],d=drafts[r.id+'|'+k];
+  const val=d!=null?d:(v>0?fmt(v,3):'');
+  return `<label class="f">Диагональ ${x.a}–${x.b}${x.need?'':' (проверка)'}, м<div class="row" style="margin-top:4px"><input class="grow" inputmode="decimal" data-f="diag.${k}" value="${val}" placeholder="${x.ref>0?fmt(x.ref,2):''}"><button type="button" class="chip" data-a="diagtgt" data-t="${k}">← дальномер</button></div></label>`}).join('')+'</div>';
+ const note=UI.diagNote&&UI.diagNote.rid===r.id?UI.diagNote.msg:'';
+ if(note)h+=`<p class="small" style="margin:6px 0">${esc(note)}</p>`;
  if(s&&s.pts){
-  h+='<div class="row wrap" style="margin-top:8px"><button class="btn sec" data-a="diagsolve">Пересчитать углы по диагоналям</button></div>';
-  h+=s.checks.map(c=>{const d=Math.round(c.diff*1000);return `<p class="${c.ok?'small':'warn'}" style="margin:4px 0">Диагональ ${c.a}–${c.b}: замер ${Math.round(c.measured*1000)} мм, по построению ${Math.round(c.solved*1000)} мм, расхождение ${d>0?'+':''}${d} мм.${c.ok?'':' Проверьте длины стен и диагональ.'}</p>`}).join('');
+  h+=s.checks.map(c=>{const d=Math.round(c.diff*1000);
+   return `<p class="${c.ok?'small':'warn'}" style="margin:4px 0">Диагональ ${c.a}–${c.b}: замер ${Math.round(c.measured*1000)} мм, по построению ${Math.round(c.solved*1000)} мм, расхождение ${d>0?'+':''}${d} мм.${c.ok?'':' Проверьте длины стен и диагональ.'}</p>`}).join('');
   h+=`<p class="small muted" style="margin:4px 0">Углы по построению: ${s.angles.map((a,i)=>(i+1)+' — '+a+'°').join(', ')}. Площадь ${fmt(s.area,2)} м².</p>`;
- }else if(s&&s.fails&&s.fails.length){h+=`<p class="warn">Диагонали не сходятся с длинами стен: ${esc(s.fails[0].label)} — ${esc(s.fails[0].why)}. Уточните замеры.</p>`}
- else h+=`<p class="small muted">${miss.length?'Заполните '+'диагонали '+miss.map(x=>x[0]+'–'+x[1]).join(', ')+' — углы пересчитаются автоматически.':'Введите диагонали — углы пересчитаются.'}</p>`;
+ }else if(s&&s.fails&&s.fails.length){const f0=s.fails[0];
+  h+=`<p class="small" style="margin:4px 0">${esc(f0.lo!=null?('Диагональ должна быть от '+fmt2(f0.lo)+' до '+fmt2(f0.hi)+' м. Контур оставлен прежним'):('Замеры не сходятся: '+f0.why+'. Контур оставлен прежним'))}</p>`;
+ }else{const miss=P.need.filter(x=>!(diagGet(r,x[0],x[1])>0));
+  h+='<p class="small muted" style="margin:4px 0">'+(miss.length?'Можно оставить пустым — комната останется с прямыми углами. Для уточнения введите диагональ '+miss.map(x=>x[0]+'–'+x[1]).join(', ')+'.':'Комната построена по диагоналям.')+'</p>';}
  return h+'</div>';}
 function vFurn(p){const rooms=p.rooms.filter(r=>geo(r).closed);if(!UI.fRoom||!rooms.some(r=>r.id===UI.fRoom))UI.fRoom=rooms[0]?.id;const r=rooms.find(x=>x.id===UI.fRoom);if(!r)return'';
  if(UI.fWall==null||UI.fWall>=r.walls.length)UI.fWall=0;const wi=UI.fWall,fx=fxOf(r),f=fx.walls[wi]||{},L=wlen(r,wi),g=geo(r);
@@ -1734,19 +1821,28 @@ handleUpgradeAction23=function(action,button,room){
   if(s&&s.applied){const bad=s.checks.filter(c=>!c.ok);save();render();toast(bad.length?'Углы пересчитаны, но диагонали расходятся':'Углы пересчитаны по диагоналям')}
   else{save();render();toast('Диагонали не сходятся с длинами стен')}
   return true}
+ if(action==='diagtgt'){UI.target='diag.'+button.dataset.t;render();toast('Наведите дальномер по диагонали и нажмите «Замер»');return true}
  return oldActionDiag(action,button,room)};
 const oldChangeDiag=handleUpgradeChange23;
 handleUpgradeChange23=function(event){const f=event.target.dataset.f||'',p=P();
  if(f.startsWith('diag.')&&p){const r=RM()||p.rooms.find(x=>x.id===UI.fRoom);if(!r)return true;
-  const k=f.slice(5),[a,b]=k.split('-').map(Number),raw=event.target.value.trim();
-  if(!raw){diagSet(r,a,b,0);save();render();return true}
-  const n=Number(raw.replace(',','.'));if(!Number.isFinite(n)||n<=0||n>100){toast('Введите размер в метрах');render();return true}
-  diagSet(r,a,b,n);
-  const s=applyDiagAngles(r);
-  if(s&&s.applied){const bad=s.checks.filter(c=>!c.ok);save();render();toast(bad.length?'Углы пересчитаны, но диагонали расходятся':'Углы пересчитаны по диагоналям')}
-  else{save();render();toast('Диагонали не сходятся с длинами стен')}
+  const k=f.slice(5),ab=k.split('-').map(Number),res=applyDiagInput(r,ab[0],ab[1],event.target.value);
+  if(res.ok)UI.target='wall';
+  save();render();
+  if(res.ok)toast('Диагональ '+ab[0]+'–'+ab[1]+' учтена — углы и чертёж обновлены');
+  else if(res.msg)toast(res.msg);
   return true}
+ /* длина стены изменилась — пересчитываем углы по уже введённым диагоналям */
+ if(/^w\.\d+\.len$/.test(f)&&p){const r=RM()||p.rooms.find(x=>x.id===UI.fRoom),out=oldChangeDiag(event);
+  if(r){const d=diagOf(r),P=diagPlan(r);
+   if(P.need.length&&P.need.every(x=>diagGet(r,x[0],x[1])>0)){const s=applyDiagAngles(r);if(s&&s.applied){UI.diagNote=null;save();render()}
+    else if(s&&s.fails&&s.fails[0]){const f0=s.fails[0];UI.diagNote={rid:r.id,msg:f0.lo!=null?('Диагональ должна быть от '+fmt2(f0.lo)+' до '+fmt2(f0.hi)+' м при новой длине стены'):'Диагональ не сходится с новой длиной стены'}}}
+  }
+  return out}
  return oldChangeDiag(event)};
+/* Цель «диагональ» не должна сбрасываться на «стену» при перерисовке шага замера. */
+const oldVWizard28Diag=vWizard28;
+vWizard28=function(){const keep=String(UI.target||'').startsWith('diag.')?UI.target:null;const h=oldVWizard28Diag.apply(this,arguments);if(keep)UI.target=keep;return h};
 
 /* ---------- backup validation for new fields ---------- */
 const oldValidate25=validateBackup;
