@@ -660,17 +660,278 @@ app.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='wlen'){e.p
 
 /* Shared apartment geometry; physical coordinates in metres, screen and PDF share it. */
 function roomShape(r,rot=0){const a=rot*Math.PI/180,c=Math.cos(a),s=Math.sin(a),pts=geo(r).pts.slice(0,r.walls.length).map(([x,y])=>[x*c-y*s,x*s+y*c]);const minx=Math.min(...pts.map(p=>p[0])),miny=Math.min(...pts.map(p=>p[1]));return pts.map(([x,y])=>[x-minx,y-miny])}
-function placement(p,r){p.layout=p.layout||{};if(!p.layout[r.id]){const rooms=p.rooms.filter(r=>geo(r).closed),i=rooms.indexOf(r),shapes=rooms.map(r=>roomShape(r)),dx=Math.max(1,...shapes.flat().map(p=>p[0]))+1,dy=Math.max(1,...shapes.flat().map(p=>p[1]))+1;p.layout[r.id]={x:(i%2)*dx,y:Math.floor(i/2)*dy,rot:0}}return p.layout[r.id]}
+function placement(p,r){p.layout=p.layout||{};if(!p.layout[r.id]){const rooms=p.rooms.filter(r=>geo(r).closed),i=rooms.indexOf(r),shapes=rooms.map(r=>roomShape(r)),dx=Math.max(1,...shapes.flat().map(p=>p[0]))+1,dy=Math.max(1,...shapes.flat().map(p=>p[1]))+1;p.layout[r.id]={x:(i%2)*dx,y:Math.floor(i/2)*dy,rot:0,status:'draft'}}const l=p.layout[r.id];if(l.status!=='confirmed')l.status='draft';return l}
 function apartmentModel(p){const rooms=p.rooms.filter(r=>geo(r).closed).map(r=>{const l=placement(p,r),pts=roomShape(r,l.rot).map(([x,y])=>[x+l.x,y+l.y]);return{r,l,pts}});const pts=rooms.flatMap(x=>x.pts).concat(Eng.outside(p));return{rooms,box:pts.length?[Math.min(...pts.map(p=>p[0]))-1,Math.min(...pts.map(p=>p[1]))-1,Math.max(...pts.map(p=>p[0]))+1,Math.max(...pts.map(p=>p[1]))+1]:[0,0,10,10]}}
 function layoutIssues(p){const m=apartmentModel(p),warnings=[];for(let i=0;i<m.rooms.length;i++)for(let j=i+1;j<m.rooms.length;j++){const bounds=ps=>[Math.min(...ps.map(p=>p[0])),Math.min(...ps.map(p=>p[1])),Math.max(...ps.map(p=>p[0])),Math.max(...ps.map(p=>p[1]))],a=bounds(m.rooms[i].pts),b=bounds(m.rooms[j].pts);if(Math.min(a[2],b[2])-Math.max(a[0],b[0])>.02&&Math.min(a[3],b[3])-Math.max(a[1],b[1])>.02)warnings.push(m.rooms[i].r.name+' / '+m.rooms[j].r.name)}const open=p.rooms.filter(r=>!geo(r).closed).length;return(open?open+' незамкнутых помещений не включено в общий план. ':'')+(warnings.length?'Габариты перекрываются: '+warnings.join('; ')+'. Проверьте расположение.':'')}
 function apartmentPrims(p,W,H){const m=apartmentModel(p),b=m.box,scale=Math.min((W-30)/(b[2]-b[0]),(H-30)/(b[3]-b[1])),ox=(W-(b[2]-b[0])*scale)/2-b[0]*scale,oy=(H-(b[3]-b[1])*scale)/2-b[1]*scale;return{...m,scale,ox,oy,rooms:m.rooms.map(x=>({...x,screen:x.pts.map(([x,y])=>[x*scale+ox,y*scale+oy])}))}}
-function apartmentSVG(p){const m=apartmentPrims(p,420,420);const ps=a=>a.join(',');return `<svg class="apartment" id="apt" viewBox="0 0 420 420" data-scale="${m.scale}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Общий план квартиры, комнаты можно перетаскивать">${m.rooms.map(x=>{const pp=x.screen,n=pp.length,c=[pp.reduce((a,p)=>a+p[0],0)/n,pp.reduce((a,p)=>a+p[1],0)/n];return `<g data-room="${x.r.id}"><polygon points="${pp.map(ps).join(' ')}" fill="${x.r.wc||'#f5e8d4'}" stroke="${UI.layoutRoom===x.r.id?'#e0620d':'#36332d'}" stroke-width="${UI.layoutRoom===x.r.id?4:2}"/>${pp.map((a,i)=>{const b=pp[(i+1)%n];return `<text x="${(a[0]+b[0])/2}" y="${(a[1]+b[1])/2-6}" font-size="12" text-anchor="middle" fill="#333" paint-order="stroke" stroke="white" stroke-width="3">${fmt(x.r.walls[i].len,2)} м</text>`}).join('')}${(x.r.ops||[]).map(o=>openingSVG(openingPrims(o,[...pp,pp[0]],m.scale,geo(x.r).sign))).join('')}<text x="${c[0]}" y="${c[1]}" text-anchor="middle" font-size="15" font-weight="bold" paint-order="stroke" stroke="white" stroke-width="3" fill="#222">${esc(x.r.name)}</text><text x="${c[0]}" y="${c[1]+20}" text-anchor="middle" font-size="13" fill="#333">${fmt(geo(x.r).floor)} м²</text></g>`}).join('')}</svg>`}
+function apartmentSVG(p){const m=apartmentPrims(p,420,420);const ps=a=>a.join(',');
+ const z=Math.max(1,Math.min(4,num(UI.aptZoom)||1));let vb='0 0 420 420';
+ if(z>1){const sel=m.rooms.find(x=>x.r.id===UI.layoutRoom)||m.rooms[0];
+  const pts=sel?sel.screen:[[210,210]],cx=pts.reduce((a,q)=>a+q[0],0)/pts.length,cy=pts.reduce((a,q)=>a+q[1],0)/pts.length,r=210/z;
+  vb=(cx-r)+' '+(cy-r)+' '+(2*r)+' '+(2*r)}
+ return `<svg class="apartment" id="apt" viewBox="${vb}" data-scale="${m.scale}" data-ox="${m.ox}" data-oy="${m.oy}" data-zoom="${z}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Общий план квартиры, комнаты можно перетаскивать">${m.rooms.map(x=>{const pp=x.screen,n=pp.length,c=[pp.reduce((a,p)=>a+p[0],0)/n,pp.reduce((a,p)=>a+p[1],0)/n];return `<g data-room="${x.r.id}"><polygon points="${pp.map(ps).join(' ')}" fill="${x.r.wc||'#f5e8d4'}" stroke="${UI.layoutRoom===x.r.id?'#e0620d':'#36332d'}" stroke-width="${UI.layoutRoom===x.r.id?4:2}"/>${pp.map((a,i)=>{const b=pp[(i+1)%n];return `<text x="${(a[0]+b[0])/2}" y="${(a[1]+b[1])/2-6}" font-size="12" text-anchor="middle" fill="#333" paint-order="stroke" stroke="white" stroke-width="3">${fmt(x.r.walls[i].len,2)} м</text>`}).join('')}${(x.r.ops||[]).map(o=>openingSVG(openingPrims(o,[...pp,pp[0]],m.scale,geo(x.r).sign))).join('')}<text x="${c[0]}" y="${c[1]}" text-anchor="middle" font-size="15" font-weight="bold" paint-order="stroke" stroke="white" stroke-width="3" fill="#222">${esc(x.r.name)}</text><text x="${c[0]}" y="${c[1]+20}" text-anchor="middle" font-size="13" fill="#333">${fmt(geo(x.r).floor)} м²</text></g>`}).join('')}</svg>`}
 function vApartment(p){const rooms=p.rooms.filter(r=>geo(r).closed);if(!rooms.length)return '<div class="card"><h3>План квартиры</h3><p>Сначала обмерьте помещения и замкните их контуры.</p></div>';if(!rooms.some(r=>r.id===UI.layoutRoom))UI.layoutRoom=rooms[0].id;const r=rooms.find(r=>r.id===UI.layoutRoom),l=placement(p,r),issues=layoutIssues(p);return `<div class="card"><h3>Общий план квартиры</h3><p class="small muted">Перетащите комнаты в нужное место. Поворот — на 90°. Координаты X/Y задают левый верхний угол комнаты в метрах. Размеры сохраняются.</p>${apartmentSVG(p)}<p class="small muted">Синий — окно; пунктир — дверь. Положение проёмов задаётся отступом от начала стены; старые проёмы без отступа показаны по центру. Толщину стен учитывайте расстоянием между комнатами.</p><div class="chips">${rooms.map(x=>`<button class="chip" data-a="selectRoom" data-id="${x.id}" aria-pressed="${x===r}">${esc(x.name)}</button>`).join('')}</div><div class="grid2" style="margin-top:10px"><label class="f">X, м<input inputmode="decimal" data-f="layout.x" value="${l.x}"></label><label class="f">Y, м<input inputmode="decimal" data-f="layout.y" value="${l.y}"></label></div><button class="btn sec" data-a="rotateRoom">Повернуть ${l.rot}° → ${(l.rot+90)%360}°</button><p class="small">Сумма площадей: <b>${fmt(rooms.reduce((a,r)=>a+geo(r).floor,0))} м²</b></p>${issues?`<p class="warn">${esc(issues)}</p>`:''}<button class="btn ghost" data-a="resetLayout">Разложить заново</button><p class="small muted">План сохраняется вместе с объектом и входит в PDF. Расположение комнат задаётся вручную: дальномер передаёт расстояния, а не координаты квартиры.</p></div>`}
 function apartmentCanvas(ctx,p,x,y,W,H){const m=apartmentPrims(p,W,H);ctx.save();ctx.translate(x,y);ctx.fillStyle='#fff';ctx.fillRect(0,0,W,H);for(const q of m.rooms){const pp=q.screen,n=pp.length;ctx.beginPath();pp.forEach((a,i)=>i?ctx.lineTo(...a):ctx.moveTo(...a));ctx.closePath();ctx.fillStyle=q.r.wc||'#f5e8d4';ctx.fill();ctx.strokeStyle='#333';ctx.lineWidth=1.5;ctx.stroke();ctx.font='8px '+PF;ctx.textAlign='center';for(let i=0;i<n;i++){const a=pp[i],b=pp[(i+1)%n];ctx.fillStyle='#333';ctx.fillText(fmt(q.r.walls[i].len,2)+' м',(a[0]+b[0])/2,(a[1]+b[1])/2-5)}for(const o of q.r.ops||[])openingCanvas(ctx,openingPrims(o,[...pp,pp[0]],m.scale,geo(q.r).sign));const c=[pp.reduce((a,p)=>a+p[0],0)/n,pp.reduce((a,p)=>a+p[1],0)/n];ctx.fillStyle='#111';ctx.font='bold 10px '+PF;ctx.fillText(q.r.name,c[0],c[1]);ctx.font='9px '+PF;ctx.fillText(fmt(geo(q.r).floor)+' м²',c[0],c[1]+13)}ctx.restore()}
+/* =================== сборка общего плана: связи, автосборка, магнит, проверки =================== */
+function linksOf(p){p.links=Array.isArray(p.links)?p.links.filter(l=>l&&typeof l==='object'&&l.a&&l.b&&l.a.room&&l.b.room):[];return p.links}
+const LINK_TYPES={door:'через дверь',wall:'по стене'};
+const ROTS=[-90,-45,-15,15,45,90];
+function rotFn(rot){const a=rot*Math.PI/180,c=Math.cos(a),s=Math.sin(a);return q=>[q[0]*c-q[1]*s,q[0]*s+q[1]*c]}
+function doorRef(r,i){const o=(r.ops||[])[i];if(!o||o.type!=='door')return null;const a=opAt(r,o);if(!a)return null;
+ return{i,o,a,mid:a.s.at((a.t0+a.t1)/2),tg:a.s.tangent((a.t0+a.t1)/2),n:inwardN(r,a.s,(a.t0+a.t1)/2),w:a.w,label:'Дверь '+(i+1)}}
+function wallRef(r,i){const s=geo(r).segments[i];if(!s)return null;
+ return{i,mid:s.at(.5),tg:s.tangent(.5),n:inwardN(r,s,.5),w:s.length,label:'Стена '+(i+1)}}
+const itemRef=(r,kind,i)=>kind==='door'?doorRef(r,i):wallRef(r,i);
+const norm360=a=>((a%360)+360)%360;
+function worldItem(p,r,kind,i){const l=placement(p,r),d=itemRef(r,kind,i);if(!d)return null;
+ const T=roomTransform23(r,l.rot),R=rotFn(l.rot),m=T(d.mid);
+ return{mid:[m[0]+l.x,m[1]+l.y],n:R(d.n),tg:R(d.tg),w:d.w,l,ref:d}}
+const roomWorldPts=(p,r)=>{const l=placement(p,r),T=roomTransform23(r,l.rot);
+ return geo(r).pts.slice(0,r.walls.length).map(T).map(q=>[q[0]+l.x,q[1]+l.y])};
+/* Ставим комнату B так, чтобы её проём/стена совпали с проёмом/стеной комнаты A. */
+function placeByLink(p,from,to,link){
+ const ra=p.rooms.find(r=>r.id===from.room),rb=p.rooms.find(r=>r.id===to.room);
+ if(!ra||!rb||ra===rb)return false;
+ const A=worldItem(p,ra,from.kind||'door',from.i);if(!A)return false;
+ const B=itemRef(rb,to.kind||'door',to.i);if(!B)return false;
+ const gap=Math.max(0,Math.min(1000,num(link.gap)))/1000;
+ const deg=norm360((Math.atan2(-A.n[1],-A.n[0])-Math.atan2(B.n[1],B.n[0]))*180/Math.PI);
+ const T=roomTransform23(rb,deg),bm=T(B.mid);
+ const target=[A.mid[0]-A.n[0]*gap,A.mid[1]-A.n[1]*gap];
+ const l=placement(p,rb);
+ l.rot=r3(deg);l.x=r3(target[0]-bm[0]);l.y=r3(target[1]-bm[1]);l.status='draft';l.auto=1;delete l.unlinked;
+ return true}
+/* Автосборка: базовая комната — самая связанная, остальные по цепочке связей. Без связей — рядом. */
+function autoAssemble(p){
+ const rooms=p.rooms.filter(r=>geo(r).closed);if(!rooms.length)return{placed:0,unlinked:[],notes:[]};
+ const links=linksOf(p).filter(l=>l.a.room!==l.b.room);
+ p.layout=p.layout||{};
+ const deg={};for(const l of links){deg[l.a.room]=(deg[l.a.room]||0)+1;deg[l.b.room]=(deg[l.b.room]||0)+1}
+ const base=rooms.slice().sort((x,y)=>(deg[y.id]||0)-(deg[x.id]||0)||rooms.indexOf(x)-rooms.indexOf(y))[0];
+ const lb=placement(p,base);
+ const placed=new Set([base.id]),q=[base.id];
+ while(q.length){const cur=q.shift();
+  for(const l of links){
+   const a=l.a,b=l.b;let from=null,to=null;
+   if(a.room===cur&&!placed.has(b.room)){from=a;to=b}
+   else if(b.room===cur&&!placed.has(a.room)){from=b;to=a}
+   if(!from)continue;
+   if(placeByLink(p,from,to,l)){placed.add(to.room);q.push(to.room)}}}
+ const unlinked=rooms.filter(r=>!placed.has(r.id));
+ if(placed.size){const all=[...placed].map(id=>roomWorldPts(p,p.rooms.find(r=>r.id===id))).flat();
+  let mx=Math.max(...all.map(x=>x[0])),my=Math.min(...all.map(x=>x[1]));
+  for(const r of unlinked){const l=placement(p,r);l.rot=0;const sh=roomShape(r,0),w=Math.max(...sh.map(x=>x[0])),h=Math.max(...sh.map(x=>x[1]));
+   l.x=r3(mx+1.5);l.y=r3(my);l.status='draft';l.unlinked=1;my+=h+1}}
+ else{for(const r of unlinked){const l=placement(p,r);l.unlinked=1}}
+ return{placed:placed.size,base:base.name,unlinked:unlinked.map(r=>r.name),links:links.length}}
+/* Пересечение контуров помещений. */
+function polyOverlap(A,B){
+ if(!A||!B||A.length<3||B.length<3)return false;
+ const inside=(pt,poly)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+  const xi=poly[i][0],yi=poly[i][1],xj=poly[j][0],yj=poly[j][1];
+  if(((yi>pt[1])!==(yj>pt[1]))&&(pt[0]<(xj-xi)*(pt[1]-yi)/(yj-yi)+xi))c=!c}return c};
+ for(const q of A)if(inside(q,B))return true;
+ for(const q of B)if(inside(q,A))return true;
+ for(let i=0;i<A.length;i++)for(let j=0;j<B.length;j++)
+  if(segX(A[i],A[(i+1)%A.length],B[j],B[(j+1)%B.length]))return true;
+ return false}
+/* Проверка собранного плана: наложения, несовпадения дверей, расхождение общей стены, комнаты без связи. */
+function layoutReport(p){
+ const out=[],rooms=p.rooms.filter(r=>geo(r).closed);
+ for(let i=0;i<rooms.length;i++)for(let j=i+1;j<rooms.length;j++){
+  if(polyOverlap(roomWorldPts(p,rooms[i]),roomWorldPts(p,rooms[j])))
+   out.push({kind:'overlap',msg:'Помещения перекрываются: '+rooms[i].name+' и '+rooms[j].name+'. Разведите их или поправьте связи.'})}
+ for(const l of linksOf(p)){
+  const ra=p.rooms.find(r=>r.id===l.a.room),rb=p.rooms.find(r=>r.id===l.b.room);
+  if(!ra||!rb){out.push({kind:'link',msg:'Связь ссылается на удалённое помещение.'});continue}
+  const A=worldItem(p,ra,l.a.kind||'door',l.a.i),B=worldItem(p,rb,l.b.kind||'door',l.b.i);
+  if(!A||!B){out.push({kind:'link',msg:'Связь «'+ra.name+' — '+rb.name+'» потеряла проём или стену.'});continue}
+  const nameA=A.ref.label+' ('+ra.name+')',nameB=B.ref.label+' ('+rb.name+')';
+  const dw=Math.round(Math.abs(A.w-B.w)*1000);
+  if(dw>5)out.push({kind:'width',msg:nameA+' и '+nameB+': '+(l.type==='door'?'ширина отличается на '+dw+' мм':'длина общей стены отличается на '+dw+' мм')+'.'});
+  const dx=B.mid[0]-A.mid[0],dy=B.mid[1]-A.mid[1];
+  const tan=Math.abs(dx*A.tg[0]+dy*A.tg[1]),nor=Math.abs(dx*A.n[0]+dy*A.n[1]);
+  const gap=(Math.max(0,Math.min(1000,num(l.gap)))/1000);
+  const err=Math.round(Math.max(tan,Math.abs(nor-gap))*1000);
+  if(err>5)out.push({kind:'pos',msg:nameA+' и '+nameB+': положение расходится на '+err+' мм (сдвиг вдоль стены или отступ).'});
+  let ad=Math.atan2(A.tg[1],A.tg[0])-Math.atan2(B.tg[1],B.tg[0]);
+  ad=((ad%Math.PI)+Math.PI)%Math.PI;ad=Math.min(ad,Math.PI-ad)*180/Math.PI;
+  if(l.type==='door'&&ad>2)out.push({kind:'angle',msg:nameA+' и '+nameB+': угол между осями '+Math.round(ad)+'°.'})}
+ const linked=new Set();
+ for(const l of linksOf(p)){linked.add(l.a.room);linked.add(l.b.room)}
+ for(const r of rooms)if(!linked.has(r.id))
+  out.push({kind:'unlinked',msg:'Помещение «'+r.name+'» не связано с остальными. Добавьте связь через дверь или стену.'});
+ for(const r of rooms)if(placement(p,r).unlinked&&linked.has(r.id))delete placement(p,r).unlinked;
+ const open=p.rooms.length-rooms.length;
+ if(open)out.unshift({kind:'open',msg:open+' незамкнутых помещений не вошло в общий план.'});
+ return out}
+function layoutIssues(p){return layoutReport(p).map(x=>x.msg).join(' ')}
+/* Магнит: притягиваем комнату к двери или стене соседнего помещения. */
+function snapFor(p,r,x,y,thr){
+ const l=placement(p,r),rot=l.rot,T=roomTransform23(r,rot),R=rotFn(rot);
+ const world=q=>{const m=T(q);return[m[0]+x,m[1]+y]};
+ let best=null;
+ const consider=(kind,ref,other,mark)=>{
+  const tgt=world(ref.mid),n=other.n;
+  let nx,ny;
+  if(kind==='door'){/* точка: середина проёма к середине проёма */
+   const gap=(num(mark.gap)||0)/1000;
+   nx=other.mid[0]-n[0]*gap-tgt[0];ny=other.mid[1]-n[1]*gap-tgt[1];}
+  else{/* стена: прижимаем перпендикулярно, вдоль линии двигаем свободно */
+   const mtg=R(ref.tg);
+   if(Math.abs(mtg[0]*other.tg[1]-mtg[1]*other.tg[0])>0.25)return;   /* стены должны быть почти параллельны */
+   const dx=tgt[0]-other.mid[0],dy=tgt[1]-other.mid[1];
+   const along=dx*other.tg[0]+dy*other.tg[1];
+   const gap=(num(mark.gap)||0)/1000;
+   const want=[other.mid[0]+other.tg[0]*along-n[0]*gap,other.mid[1]+other.tg[1]*along-n[1]*gap];
+   nx=want[0]-tgt[0];ny=want[1]-tgt[1];}
+  const dist=Math.hypot(nx,ny);
+  if(dist>thr)return;
+  if(best){if(kind==='door'&&best.kind==='wall'){}else if(kind==='wall'&&best.kind==='door')return;else if(best.dist<=dist)return}
+  best={x:r3(x+nx),y:r3(y+ny),dist,kind,gap:(num(mark.gap)||0)/1000,other,r};
+  best.hi=kind==='door'?{type:'point',at:[other.mid[0],other.mid[1]]}
+   :{type:'line',a:[other.mid[0]+other.tg[0]*other.w/2,other.mid[1]+other.tg[1]*other.w/2],b:[other.mid[0]-other.tg[0]*other.w/2,other.mid[1]-other.tg[1]*other.w/2]}};
+ /* двери по связям — приоритет, затем любые ближайшие */
+ for(const lk of linksOf(p)){
+  if(lk.a.room===r.id){const o=worldItem(p,p.rooms.find(q=>q.id===lk.b.room),lk.b.kind||'door',lk.b.i),m=itemRef(r,lk.a.kind||'door',lk.a.i);if(o&&m)consider(lk.a.kind||'door',m,o,lk)}
+  if(lk.b.room===r.id){const o=worldItem(p,p.rooms.find(q=>q.id===lk.a.room),lk.a.kind||'door',lk.a.i),m=itemRef(r,lk.b.kind||'door',lk.b.i);if(o&&m)consider(lk.b.kind||'door',m,o,lk)}}
+ for(const o of p.rooms){if(o===r||!geo(o).closed)continue;
+  (o.ops||[]).forEach((op,i)=>{if(op.type!=='door')return;const w=worldItem(p,o,'door',i);if(!w)return;
+   (r.ops||[]).forEach((mp,mi)=>{if(mp.type!=='door')return;const m=itemRef(r,'door',mi);if(m)consider('door',m,w,{gap:100})})});
+  geo(o).segments.forEach((sg,si)=>{const w=worldItem(p,o,'wall',si);if(!w)return;
+   geo(r).segments.forEach((sg2,si2)=>{const m=itemRef(r,'wall',si2);if(m)consider('wall',m,w,{gap:100})})})}
+ return best}
+function linkLabel(p,e){const r=p.rooms.find(x=>x.id===e.room);if(!r)return '—';
+ const k=e.kind||'door';return r.name+' · '+(k==='door'?'дверь '+(e.i+1):'стена '+(e.i+1))}
+function linkSummary(p,l){
+ const ra=p.rooms.find(r=>r.id===l.a.room),rb=p.rooms.find(r=>r.id===l.b.room);
+ const A=ra&&worldItem(p,ra,l.a.kind||'door',l.a.i),B=rb&&worldItem(p,rb,l.b.kind||'door',l.b.i);
+ if(!A||!B)return'связь неполная';
+ const dx=B.mid[0]-A.mid[0],dy=B.mid[1]-A.mid[1];
+ const tan=Math.abs(dx*A.tg[0]+dy*A.tg[1]),nor=Math.abs(dx*A.n[0]+dy*A.n[1]);
+ const gap=(Math.max(0,Math.min(1000,num(l.gap)))/1000);
+ const res=Math.round(Math.max(tan,Math.abs(nor-gap))*1000);
+ const dw=Math.round(Math.abs(A.w-B.w)*1000);
+ return(l.type==='door'?'двери':'стены')+': '+(res<=5?'стыкуются':('расхождение '+res+' мм'))+(dw>5?', ширина ±'+dw+' мм':'')}
+/* Экран общего обмерного плана */
+function apartmentPlan(p){
+ const rooms=p.rooms.filter(r=>geo(r).closed);
+ if(!rooms.length)return '<div class="card"><h3>Общий обмерный план</h3><p>Сначала обмерьте помещения и замкните их контуры.</p></div>';
+ if(!rooms.some(r=>r.id===UI.layoutRoom))UI.layoutRoom=rooms[0].id;
+ const r=rooms.find(x=>x.id===UI.layoutRoom)||rooms[0],l=placement(p,r),links=linksOf(p),rep=layoutReport(p);
+ UI.linkType=UI.linkType||'door';if(UI.linkGap==null)UI.linkGap=100;
+ const kind=UI.linkType,A=UI.lkA&&UI.lkA.room===r.id?UI.lkA:a0(),B=UI.lkB;
+ function a0(){return{room:r.id,kind:'door',i:(r.ops||[]).findIndex(o=>o.type==='door')}}
+ const itemsFor=room=>{const rr=p.rooms.find(q=>q.id===room);if(!rr)return[];
+  return kind==='door'?(rr.ops||[]).map((o,i)=>({o,i})).filter(x=>x.o.type==='door')
+   :(rr.walls||[]).map((w,i)=>({w,i}))};
+ const itemLabel=(room,it)=>{const rr=p.rooms.find(q=>q.id===room);
+  return kind==='door'?('Дверь '+(it.i+1)+' · '+Math.round(num(it.o.w)*1000)+' мм'):('Стена '+(it.i+1)+' · '+fmt(wlen(rr,it.i),2)+' м')};
+ const itemName=it=>kind==='door'?('Дверь '+(it.i+1)):('Стена '+(it.i+1));
+ const pick=(room,it)=>{if(kind==='door')UI.lkA={room,kind:'door',i:it.i};else UI.lkA={room,kind:'wall',i:it.i}};
+ const selA=UI.lkA,selB=UI.lkB;
+ const doorCount=rr=>(rr.ops||[]).filter(o=>o.type==='door').length;
+ const cross=[];
+ for(let i=0;i<rooms.length;i++)for(let j=i+1;j<rooms.length;j++)if(polyOverlap(roomWorldPts(p,rooms[i]),roomWorldPts(p,rooms[j])))cross.push(rooms[i].id+'|'+rooms[j].id);
+ const confirmed=rooms.every(x=>placement(p,x).status==='confirmed');
+ let h=`<div class="card"><h3>Общий обмерный план</h3>
+ <p class="small muted">Комнаты ставятся по связям: дверь к двери или стена к стене, с учётом толщины перегородки. Геометрия каждой комнаты (углы и диагонали) сохраняется. Перетаскивайте комнаты мышью или пальцем, поворачивайте кнопками; при подведении к соседней стене срабатывает магнит.</p>
+ ${apartmentSVG(p)}
+ <div class="row wrap" style="margin-top:8px"><button class="btn" data-a="autoassemble">Автособрать по связям</button><button class="btn ${confirmed?'sec':''}" data-a="confirmPlan">${confirmed?'План подтверждён ✓':'Подтвердить план'}</button><button class="btn sec" data-a="xapt" data-m="save">Общий обмерный план (DXF)</button><button class="btn ghost" data-a="resetLayout">Разложить заново</button></div>
+ <div class="chips" style="margin-top:6px"><button class="chip" data-a="aptzoom" data-t="out">− уменьшить</button><button class="chip" data-a="aptzoom" data-t="reset">весь план (${fmt(num(UI.aptZoom)||1,1)}×)</button><button class="chip" data-a="aptzoom" data-t="in">+ увеличить</button></div>
+ <p class="small">Сумма площадей: <b>${fmt(rooms.reduce((a,x)=>a+geo(x).floor,0))} м²</b> · помещений: ${rooms.length} · связей: ${links.length}</p></div>`;
+ h+=`<div class="card"><h3>Помещение на плане</h3><div class="chips">${rooms.map(x=>`<button class="chip" data-a="selectRoom" data-id="${x.id}" aria-pressed="${x.id===r.id}">${esc(x.name)}${placement(p,x).status==='confirmed'?' ✓':''}${placement(p,x).unlinked?' ⚠':''}</button>`).join('')}</div>
+ <div class="grid2" style="margin-top:10px"><label class="f">X, м<input inputmode="decimal" data-f="layout.x" value="${fmt(l.x,3)}"></label><label class="f">Y, м<input inputmode="decimal" data-f="layout.y" value="${fmt(l.y,3)}"></label></div>
+ <div class="small muted" style="margin-top:8px">Поворот: ${fmt(l.rot,1)}°. ${l.status==='confirmed'?'Подтверждено.':'Черновик.'}${l.auto?' Расставлено автоматически.':''}${l.unlinked?' Нет связи с другими помещениями.':''}</div>
+ <div class="chips" style="margin-top:6px">${ROTS.map(a=>`<button class="chip" data-a="rotstep" data-t="${a}">${a>0?'+':''}${a}°</button>`).join('')}</div>
+ <label class="f" style="margin-top:8px">Точный угол, °<input inputmode="decimal" data-f="layout.rot" value="${fmt(l.rot,2)}"></label>
+ <button class="btn sec" style="margin-top:8px" data-a="sameWall" ${doorCount(r)?'':'disabled'}>Приставить к соседней стене</button></div>`;
+ h+=`<div class="card"><h3>Связи помещений</h3><p class="small muted">Выберите тип связи, затем проём (или стену) в первом помещении и во втором.</p>
+ <div class="chips">${Object.entries(LINK_TYPES).map(([k,n])=>`<button class="chip" data-a="lktype" data-t="${k}" aria-pressed="${kind===k}">${n}</button>`).join('')}</div>
+ <div class="small muted" style="margin-top:8px">Первое помещение</div><div class="chips">${rooms.map(x=>`<button class="chip" data-a="lkroomA" data-id="${x.id}" aria-pressed="${A&&A.room===x.id}">${esc(x.name)}</button>`).join('')}</div>
+ <div class="chips" style="margin-top:4px">${A?itemsFor(A.room).map(it=>`<button class="chip" data-a="lkitemA" data-i="${it.i}" aria-pressed="${A.i===it.i}">${itemLabel(A.room,it)}</button>`).join('')||'<span class="small muted">В этом помещении нет подходящих элементов</span>':''}</div>
+ <div class="small muted" style="margin-top:8px">Второе помещение</div><div class="chips">${rooms.map(x=>`<button class="chip" data-a="lkroomB" data-id="${x.id}" aria-pressed="${B&&B.room===x.id}">${esc(x.name)}</button>`).join('')}</div>
+ <div class="chips" style="margin-top:4px">${B&&B.room?itemsFor(B.room).map(it=>`<button class="chip" data-a="lkitemB" data-i="${it.i}" aria-pressed="${B.i===it.i}">${itemLabel(B.room,it)}</button>`).join('')||'<span class="small muted">В этом помещении нет подходящих элементов</span>':''}</div>
+ <label class="f" style="margin-top:8px">Толщина перегородки, мм<input inputmode="numeric" data-f="linkgap" value="${UI.linkGap}"></label>
+ <button class="btn" style="margin-top:8px" data-a="lkadd" ${A&&B&&A.room!==B.room?'':'disabled'}>Связать помещения</button>
+ ${links.length?`<table style="margin-top:10px">${links.map(x=>`<tr><td>${esc(linkLabel(p,x.a))}<br><span class="small muted">↔ ${esc(linkLabel(p,x.b))} · ${x.gap||0} мм</span></td><td class="small">${esc(linkSummary(p,x))}</td><td class="n"><button class="icon" data-a="lkdel" data-id="${esc(x.id)}" aria-label="Удалить связь">×</button></td></tr>`).join('')}</table>`:'<p class="small muted" style="margin-top:8px">Связей пока нет. Без связи комнаты стоят рядом как несвязанные.</p>'}</div>`;
+ h+=`<div class="card"><h3>Проверка плана</h3>${rep.length?rep.map(x=>`<p class="small ${x.kind==='unlinked'||x.kind==='open'?'muted':'warn'}" style="margin:4px 0">${esc(x.msg)}</p>`).join(''):'<p class="small muted">Замечаний нет: помещения не пересекаются, связанные двери и стены совпадают.</p>'}</div>`;
+ return h}
+/* Действия экрана сборки */
+const oldActionPlan=handleUpgradeAction23;
+handleUpgradeAction23=function(action,button,room){
+ const p=P();
+ if(p&&['autoassemble','confirmPlan','rotstep','lktype','lkroomA','lkitemA','lkroomB','lkitemB','lkadd','lkdel','xapt','sameWall','aptzoom'].includes(action)){
+  if(action==='autoassemble'){const res=autoAssemble(p);save();render();
+   toast('Собрано помещений: '+res.placed+(res.unlinked.length?' · без связи: '+res.unlinked.join(', '):''));return true}
+  if(action==='confirmPlan'){for(const r of p.rooms.filter(x=>geo(x).closed))placement(p,r).status='confirmed';save();render();toast('План подтверждён');return true}
+  if(action==='rotstep'){const r=p.rooms.find(x=>x.id===UI.layoutRoom);if(!r)return true;const l=placement(p,r);
+   l.rot=norm360(r3(l.rot+num(button.dataset.t)));l.status='draft';l.auto=0;save();render();return true}
+  if(action==='lktype'){UI.linkType=button.dataset.t;UI.lkA=null;UI.lkB=null;render();return true}
+  if(action==='lkroomA'){const rr=p.rooms.find(x=>x.id===button.dataset.id);if(!rr)return true;
+   UI.linkType=UI.linkType||'door';
+   const first=UI.linkType==='door'?(rr.ops||[]).map((o,i)=>({o,i})).find(x=>x.o.type==='door'):(rr.walls||[])[0]&&{i:0};
+   if(!first){toast(UI.linkType==='door'?'В помещении нет дверей':'В помещении нет стен');return true}
+   UI.lkA={room:rr.id,kind:UI.linkType,i:first.i};render();return true}
+  if(action==='lkitemA'){UI.lkA={...UI.lkA,i:num(button.dataset.i)};render();return true}
+  if(action==='lkroomB'){const rr=p.rooms.find(x=>x.id===button.dataset.id);if(!rr)return true;
+   const kind=UI.linkType||'door';
+   const first=kind==='door'?(rr.ops||[]).map((o,i)=>({o,i})).find(x=>x.o.type==='door'):(rr.walls||[])[0]&&{i:0};
+   if(!first){toast(kind==='door'?'В помещении нет дверей':'В помещении нет стен');return true}
+   UI.lkB={room:rr.id,kind,i:first.i};render();return true}
+  if(action==='lkitemB'){UI.lkB={...UI.lkB,i:num(button.dataset.i)};render();return true}
+  if(action==='lkadd'){const A=UI.lkA,B=UI.lkB;
+   if(!A||!B||A.room===B.room){toast('Выберите проём или стену в двух разных помещениях');return true}
+   const id='L'+Date.now().toString(36)+Math.floor(Math.random()*1000).toString(36);
+   p.links=linksOf(p).concat([{id,type:A.kind,a:A,b:B,gap:Math.max(0,Math.min(1000,num(UI.linkGap))),status:'draft'}]);
+   const res=autoAssemble(p);save();render();
+   toast('Связь добавлена. Собрано помещений: '+res.placed);return true}
+  if(action==='lkdel'){const id=button.dataset.id;p.links=linksOf(p).filter(x=>x.id!==id);save();render();toast('Связь удалена');return true}
+  if(action==='xapt'){outFile(p.name+' — общий обмерный план (собранный).dxf','application/dxf',planDXF(p),button.dataset.m||'save');return true}
+  if(action==='aptzoom'){const t=button.dataset.t;
+   UI.aptZoom=t==='reset'?1:t==='in'?Math.min(4,(num(UI.aptZoom)||1)+0.5):Math.max(1,(num(UI.aptZoom)||1)-0.5);
+   render();return true}
+  if(action==='sameWall'){const r=p.rooms.find(x=>x.id===UI.layoutRoom);if(!r)return true;
+   const s=snapFor(p,r,placement(p,r).x,placement(p,r).y,1.5);
+   if(!s){toast('Рядом нет стены или двери — подвиньте комнату ближе');return true}
+   const l=placement(p,r);l.x=s.x;l.y=s.y;l.status='draft';save();render();toast('Комната приставлена к соседней');return true}
+ }
+ return oldActionPlan(action,button,room)};
+const oldChangePlan=handleUpgradeChange23;
+handleUpgradeChange23=function(event){const f=event.target.dataset.f||'',p=P();
+ if(f==='linkgap'&&p){UI.linkGap=Math.max(0,Math.min(1000,num(event.target.value)));render();return true}
+ if(f.startsWith('layout.')&&p){const r=p.rooms.find(x=>x.id===UI.layoutRoom),v=event.target.value.trim(),n=Number(v.replace(',','.'));
+  if(!r||!v||!Number.isFinite(n)||Math.abs(n)>10000){toast('Введите значение от −10000 до 10000');render();return true}
+  const l=placement(p,r);l[f.slice(7)]=r3(n);l.status='draft';l.auto=0;save();render();return true}
+ return oldChangePlan(event)};
+/* Экран общего плана заменяет прежний «План квартиры». */
+vApartment=function(p){return apartmentPlan(p)};
 let aptDrag=null;
-app.addEventListener('pointerdown',e=>{const g=e.target.closest('[data-room]'),svg=document.getElementById('apt');if(!g||!svg)return;const p=P(),r=p.rooms.find(r=>r.id===g.dataset.room),l=placement(p,r);UI.layoutRoom=r.id;const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());aptDrag={id:e.pointerId,g,svg,r,l,x:pt.x,y:pt.y,ox:l.x,oy:l.y,scale:+svg.dataset.scale,moved:false};svg.setPointerCapture(e.pointerId);e.preventDefault()});
-app.addEventListener('pointermove',e=>{if(!aptDrag||aptDrag.id!==e.pointerId)return;const d=aptDrag,pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(d.svg.getScreenCTM().inverse()),dx=pt.x-d.x,dy=pt.y-d.y;d.moved=Math.hypot(dx,dy)>2;d.l.x=Math.round((d.ox+dx/d.scale)*20)/20;d.l.y=Math.round((d.oy+dy/d.scale)*20)/20;d.g.setAttribute('transform',`translate(${(d.l.x-d.ox)*d.scale} ${(d.l.y-d.oy)*d.scale})`)});
-function finishApt(e){if(!aptDrag||aptDrag.id!==e.pointerId)return;aptDrag=null;save();render()}
+app.addEventListener('pointerdown',e=>{const g=e.target.closest('[data-room]'),svg=document.getElementById('apt');if(!g||!svg)return;const p=P(),r=p.rooms.find(r=>r.id===g.dataset.room),l=placement(p,r);UI.layoutRoom=r.id;const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse());aptDrag={id:e.pointerId,g,svg,r,l,x:pt.x,y:pt.y,ox:l.x,oy:l.y,scale:+svg.dataset.scale||1,moved:false};svg.setPointerCapture(e.pointerId);e.preventDefault()});
+app.addEventListener('pointermove',e=>{if(!aptDrag||aptDrag.id!==e.pointerId)return;const d=aptDrag,p=P();
+ const pt=new DOMPoint(e.clientX,e.clientY).matrixTransform(d.svg.getScreenCTM().inverse()),dx=pt.x-d.x,dy=pt.y-d.y;
+ d.moved=Math.hypot(dx,dy)>2;if(!d.moved)return;
+ let nx=d.ox+dx/d.scale,ny=d.oy+dy/d.scale,s=null;
+ try{s=snapFor(p,d.r,nx,ny,14/d.scale)}catch(err){s=null}
+ if(s){nx=s.x;ny=s.y}
+ d.l.x=Math.round(nx*20)/20;d.l.y=Math.round(ny*20)/20;
+ d.g.setAttribute('transform',`translate(${(d.l.x-d.ox)*d.scale} ${(d.l.y-d.oy)*d.scale})`);
+ /* подсветка линии/точки совпадения */
+ let hi=document.getElementById('aptSnap');
+ if(!hi){hi=document.createElementNS('http://www.w3.org/2000/svg','g');hi.id='aptSnap';d.svg.appendChild(hi)}
+ if(s&&s.hi){const mm=apartmentPrims(p,420,420),sc=mm.scale,ox=mm.ox,oy=mm.oy;
+  const toS=q=>[q[0]*sc+ox,q[1]*sc+oy];
+  hi.innerHTML='';
+  const mk=(tag,at)=>{const el=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const k in at)el.setAttribute(k,at[k]);hi.appendChild(el);return el};
+  if(s.hi.type==='line'){const a=toS(s.hi.a),b=toS(s.hi.b);
+   mk('line',{x1:a[0],y1:a[1],x2:b[0],y2:b[1],stroke:'#1f8a5b','stroke-width':4,'stroke-linecap':'round',opacity:.85})}
+  else{const a=toS(s.hi.at);mk('circle',{cx:a[0],cy:a[1],r:8,fill:'none',stroke:'#1f8a5b','stroke-width':4})}}
+ else if(hi)hi.innerHTML=''});
+function finishApt(e){if(!aptDrag||aptDrag.id!==e.pointerId)return;
+ const d=aptDrag;aptDrag=null;
+ const hi=document.getElementById('aptSnap');if(hi)hi.remove();
+ d.l.status='draft';d.l.auto=0;
+ save();render()}
 app.addEventListener('pointerup',finishApt);app.addEventListener('pointercancel',finishApt);
 function validateBackup(d){
  const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x),nonneg=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0&&x<=1e9,plain=x=>x&&typeof x==='object'&&!Array.isArray(x);
@@ -698,7 +959,12 @@ function validateBackup(d){
    if(r.custom!==undefined){if(!Array.isArray(r.custom))throw Error('Повреждена смета');for(const c of r.custom){if(!plain(c)||typeof c.n!=='string'||!nonneg(c.q)||!nonneg(c.p)||c.g&&!['w','m'].includes(c.g)||c.u&&typeof c.u!=='string')throw Error('Повреждена строка сметы');rates(c.rates)}}
    if(r.rates!==undefined){if(!plain(r.rates))throw Error('Повреждены цены');for(const[k,v]of Object.entries(r.rates)){if(!Object.prototype.hasOwnProperty.call(CAT,k))throw Error('Неизвестная цена');rates(v)}}
   }
-  if(p.layout!==undefined){if(!plain(p.layout))throw Error('Повреждён общий план');for(const[k,v]of Object.entries(p.layout)){if(!id(k)||!plain(v)||!Number.isFinite(v.x)||!Number.isFinite(v.y)||Math.abs(v.x)>10000||Math.abs(v.y)>10000||![0,90,180,270].includes(v.rot))throw Error('Повреждён общий план')}}
+  if(p.layout!==undefined){if(!plain(p.layout))throw Error('Повреждён общий план');for(const[k,v]of Object.entries(p.layout)){if(!id(k)||!plain(v)||!Number.isFinite(v.x)||!Number.isFinite(v.y)||Math.abs(v.x)>10000||Math.abs(v.y)>10000||!Number.isFinite(v.rot)||Math.abs(v.rot)>36000)throw Error('Повреждён общий план');if(v.status!=null&&v.status!=='draft'&&v.status!=='confirmed')throw Error('Повреждён статус общего плана')}}
+  if(p.links!==undefined){if(!Array.isArray(p.links)||p.links.length>2000)throw Error('Повреждены связи помещений');
+   for(const l of p.links){if(!plain(l)||typeof l.id!=='string'||!plain(l.a)||!plain(l.b))throw Error('Повреждены связи помещений');
+    if(l.type!=='door'&&l.type!=='wall')throw Error('Повреждён тип связи');
+    for(const e of[l.a,l.b])if(!id(e.room)||!Number.isInteger(e.i)||e.i<0||e.i>1000||(e.kind!=null&&e.kind!=='door'&&e.kind!=='wall'))throw Error('Повреждены связи помещений');
+    if(l.gap!=null&&(!Number.isFinite(l.gap)||l.gap<0||l.gap>1000))throw Error('Повреждена толщина перегородки')}}
  }
 }
 
@@ -1624,7 +1890,7 @@ function Dxf(){const E=[],layers={},F=v=>(Math.round(v*100)/100).toFixed(2);cons
 const bulgeOf=(A,M,B)=>{const cx=B[0]-A[0],cy=B[1]-A[1],c=Math.hypot(cx,cy);if(c<1e-9)return 0;const mx=M[0]-(A[0]+B[0])/2,my=M[1]-(A[1]+B[1])/2,h=Math.hypot(mx,my);if(h<1e-6)return 0;const cr=cx*my-cy*mx,hh=Math.min(h,c/2);return(cr<0?1:-1)*2*hh/c};
 const DXF_LAYERS=[['СТЕНЫ',7],['ДВЕРИ',30],['ОКНА',5],['ЭЛЕКТРИКА',1],['ПОМЕЩЕНИЯ',3],['РАЗМЕРЫ',8],['ТЕКСТ',2]];
 function planDXF(p){const D=Dxf();DXF_LAYERS.forEach(x=>D.L(x[0],x[1]));
- let shiftX=0;const groups=roomsByFloor(p);for(const grp of groups){const all=grp.rooms.map(r=>{const G=roomGlobal(p,r);return{r,G,pts:geo(r).contour.map(G)}}),xs=all.flatMap(a=>a.pts.map(q=>q[0])),ys=all.flatMap(a=>a.pts.map(q=>q[1])),minX=Math.min(...xs),minY=Math.min(...ys),maxX=Math.max(...xs);
+ let shiftX=0;const groups=roomsByFloor(p);for(const grp of groups){const all=grp.rooms.map(r=>{const G=roomGlobal(p,r);return{r,G,pts:geo(r).contour.map(G)}}),xs=all.flatMap(a=>a.pts.map(q=>q[0])),ys=all.flatMap(a=>a.pts.map(q=>q[1])),minX=Math.min(...xs),minY=Math.min(...ys),maxX=Math.max(...xs),maxY=Math.max(...ys);
   const M=q=>[(q[0]-minX)*1000+shiftX,-(q[1]-minY)*1000];if(Number.isFinite(minX))engDxf({...p,displayFloor:grp.f?.id},null,D,M);if(grp.f)D.text('ТЕКСТ',M([minX,minY-.8]),250,grp.f.name,0);
   for(const{r,G}of all){const g=geo(r),segs=g.segments,vs=segs.map(s=>{const A=M(G(s.at(0))),B=M(G(s.at(1))),Mi=M(G(s.at(.5)));return[A[0],A[1],s.curve?bulgeOf(A,Mi,B):0]});D.poly('СТЕНЫ',vs,true);engDxf(p,r,D,q=>M(G(q)));
    /* наружная грань по толщине стены и настоящие размерные линии */
@@ -1644,6 +1910,10 @@ function planDXF(p){const D=Dxf();DXF_LAYERS.forEach(x=>D.L(x[0],x[1]));
     if(o.type==='door'){const A=M(P0),B=M(P1),Lf=Math.hypot(B[0]-A[0],B[1]-A[1]),leaf=M([P0[0]+nG[0]*a.w,P0[1]+nG[1]*a.w]);D.line('ДВЕРИ',A,B);D.line('ДВЕРИ',A,leaf);let a0=Math.atan2(B[1]-A[1],B[0]-A[0])*180/Math.PI,a1=Math.atan2(leaf[1]-A[1],leaf[0]-A[0])*180/Math.PI;if(((a1-a0+360)%360)>180)[a0,a1]=[a1,a0];D.arc('ДВЕРИ',A,Lf,(a0+360)%360,(a1+360)%360);D.text('ДВЕРИ',M([(P0[0]+P1[0])/2-nG[0]*.25,(P0[1]+P1[1])/2-nG[1]*.25]),90,'Д '+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000))}
     else{for(const k of[-.03,.03])D.line('ОКНА',M([P0[0]+nG[0]*k,P0[1]+nG[1]*k]),M([P1[0]+nG[0]*k,P1[1]+nG[1]*k]));D.text('ОКНА',M([(P0[0]+P1[0])/2-nG[0]*.25,(P0[1]+P1[1])/2-nG[1]*.25]),90,'О '+Math.round(a.w*1000)+'x'+Math.round(num(o.h)*1000)+(o.sill!=null?' пд '+Math.round(num(o.sill)*1000):''))}}
    (r.points||[]).forEach((pt,i)=>{const L0=pointLocal(r,pt);if(!L0)return;const q=M(G(L0));D.circle('ЭЛЕКТРИКА',q,60);D.text('ЭЛЕКТРИКА',[q[0]+90,q[1]+60],80,pointTag(r,i)+(ELECTRICAL[pt.type]?.wall?' h'+Math.round(num(pt.height)*1000):''),0)})}
+  /* общие габариты собранного плана */
+  if(Number.isFinite(minX)&&Number.isFinite(maxY)&&maxX>minX&&maxY>minY){
+   D.dim('РАЗМЕРЫ',M([minX,minY]),M([maxX,minY]),900,String(Math.round((maxX-minX)*1000)));
+   D.dim('РАЗМЕРЫ',M([minX,minY]),M([minX,maxY]),-900,String(Math.round((maxY-minY)*1000)));}
   shiftX+=(maxX-minX)*1000+4000}
  return D.bytes()}
 /* План одного помещения: вид сверху, реальная форма с углами и толщиной стен, мм, отдельные слои. */
@@ -2933,7 +3203,18 @@ function gate28(){let ok=(function(){try{return sessionStorage.getItem('sotka-ga
  const go28=async()=>{const v=document.getElementById('g28').value.trim();if(!v)return;const h=await sha28(GATE28.salt+v);if(h===GATE28.hash){try{localStorage.setItem('zs:gate',h)}catch(e){}render()}else{document.getElementById('g28e').textContent='Неверный код';document.getElementById('g28').value=''}};
  document.getElementById('g28b').onclick=go28;document.getElementById('g28').onkeydown=e=>{if(e.key==='Enter')go28()};setTimeout(()=>document.getElementById('g28')?.focus(),50)}
 
-window.__test={solveByDiag,applyDiagAngles,diagSet,diagGet,diagPlan,diagKey,diagCard28,roomDXF,applyDiagInput,refDiag,diagRange,items28,pos28,set28,val28,add28,lr28,hApply28,hFields28,peSVG28,itemsSVG28,solve28,nearWalls28,fields28,obj28,offFromLeft28,hingeAB28,hingeSide28,blkDoorSide28,VIEWS28,acsOf,UI,R,allSheets27,plan5d27,wallItems27,toStart27,corners27,leftIsStart27,plOpen27,plSave27,radsOf,DB,wallSegment,physicalWallLength,electricalPosition,addElectrical23,pointInside23,removeWall23,planPts,planPrims,planSVG,planCanvas,apartmentCanvas,validateBackup,placement,apartmentModel,layoutIssues,vApartment,linesTable,geo,roomLines,projTotals,buildPdfPages,makePdf,parseFrame,parseText24,planDXF,elevDXF,planIFC,studioJSON,foremanCSV,furnCSV,bulgeOf,get onMeasure(){return onMeasure},fenceCalc,fenceCSV,geo:r=>geo(r),learn24,decode24,rfFrame,KINDS,floorView,pdfPlans24};
+/* --- финальная обвязка сборки общего плана: зум поверх итогового apartmentSVG --- */
+const oldApartmentSVGPlan=apartmentSVG;
+apartmentSVG=function(p){const s=oldApartmentSVGPlan(p);
+ const z=Math.max(1,Math.min(4,num(UI.aptZoom)||1));
+ if(z<=1)return s.indexOf('data-zoom')>=0?s:s.replace('<svg ','<svg data-zoom="1" ');
+ try{const m=apartmentPrims(p,420,420),sel=m.rooms.find(x=>x.r.id===UI.layoutRoom)||m.rooms[0];
+  if(!sel)return s;
+  const pts=sel.screen,cx=pts.reduce((a,q)=>a+q[0],0)/pts.length,cy=pts.reduce((a,q)=>a+q[1],0)/pts.length,r=210/z;
+  return s.replace(/viewBox="[^"]*"/,'viewBox="'+(cx-r)+' '+(cy-r)+' '+(2*r)+' '+(2*r)+'"')
+          .replace('<svg ','<svg data-zoom="'+z+'" ')}
+ catch(e){return s}};
+window.__test={solveByDiag,applyDiagAngles,diagSet,diagGet,diagPlan,diagKey,diagCard28,roomDXF,applyDiagInput,refDiag,diagRange,items28,pos28,set28,val28,add28,lr28,hApply28,hFields28,peSVG28,itemsSVG28,solve28,nearWalls28,fields28,obj28,offFromLeft28,hingeAB28,hingeSide28,blkDoorSide28,VIEWS28,acsOf,UI,R,allSheets27,plan5d27,wallItems27,toStart27,corners27,leftIsStart27,plOpen27,plSave27,radsOf,DB,wallSegment,physicalWallLength,electricalPosition,addElectrical23,pointInside23,removeWall23,planPts,planPrims,planSVG,planCanvas,apartmentCanvas,validateBackup,placement,apartmentModel,layoutIssues,vApartment,linesTable,geo,roomLines,projTotals,buildPdfPages,makePdf,parseFrame,parseText24,planDXF,elevDXF,planIFC,studioJSON,foremanCSV,furnCSV,bulgeOf,get onMeasure(){return onMeasure},fenceCalc,fenceCSV,geo:r=>geo(r),learn24,decode24,rfFrame,KINDS,floorView,pdfPlans24,autoAssemble,linksOf,layoutReport,snapFor,polyOverlap,roomWorldPts,worldItem,doorRef,apartmentPlan,apartmentSVG};
 
 /* Обмер по техническому заданию: сведения сохраняются отдельно от геометрии. */
 const SURVEY_FIELDS=[
