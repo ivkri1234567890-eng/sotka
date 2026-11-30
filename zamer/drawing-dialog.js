@@ -27,6 +27,30 @@ function openDrawingDialog(){
  let file,reader,pg,sheet,pageNum=1,job=0,busy=false,writing=false,dirty=false,mode='trace',pin=null,vertex=-1,points=[],ops=[],method='',editing=null;
  const perPage=new Map(),rooms=[];
  const safeScale=()=>{try{return DrawingProject.calibration(pg.controls,pg.scale)}catch{return null}};
+ /* Масштаб и перемещение подложки: автоподбор при открытии, колесо — зум, перетаскивание — сдвиг. */
+ let vs=1,vFit=true,panMoved=false;
+ const viewBox=()=>el('preview').parentElement;
+ function applyView(){const c=el('preview');if(!sheet)return;c.style.maxWidth='none';c.style.width=Math.max(1,Math.round(sheet.image.width*vs))+'px';c.style.height=Math.max(1,Math.round(sheet.image.height*vs))+'px'}
+ function fitView(){const c=el('preview');if(!sheet)return;const box=viewBox(),w=sheet.image.width,h=sheet.image.height;if(!w||!h)return;
+  const bw=Math.max(160,box.clientWidth-4),bh=Math.max(160,box.clientHeight-4);let s=Math.min(bw/w,bh/h);if(!Number.isFinite(s)||s<=0)s=1;
+  /* если «вписать целиком» делает чертёж нечитаемо мелким — показываем по ширине окна */
+  const wf=bw/w;if(s<wf*.55)s=wf;s=Math.min(s,4);vs=s;vFit=true;applyView();box.scrollLeft=0;box.scrollTop=0}
+ function zoomBy(f,cx,cy){const c=el('preview');if(!sheet)return;const box=viewBox(),r=c.getBoundingClientRect();
+  const px=cx==null?Math.max(20,r.width/2):cx-r.left,py=cy==null?Math.max(20,r.height/2):cy-r.top;
+  const next=Math.max(.05,Math.min(16,vs*f));if(Math.abs(next-vs)<1e-6)return;
+  const ix=(box.scrollLeft+px)/vs,iy=(box.scrollTop+py)/vs;vs=next;vFit=false;applyView();
+  box.scrollLeft=ix*vs-px;box.scrollTop=iy*vs-py}
+ (()=>{const c=el('preview'),box=viewBox();
+  c.addEventListener('wheel',e=>{if(!sheet)return;e.preventDefault();panMoved=true;zoomBy(e.deltaY<0?1.15:1/1.15,e.clientX,e.clientY)},{passive:false});
+  let drag=null;
+  c.addEventListener('pointerdown',e=>{if(e.button!==0||!sheet)return;drag={x:e.clientX,y:e.clientY,l:box.scrollLeft,t:box.scrollTop,moved:false};
+   try{c.setPointerCapture(e.pointerId)}catch{}});
+  c.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+   if(!drag.moved&&Math.hypot(dx,dy)<6)return;drag.moved=true;box.scrollLeft=drag.l-dx;box.scrollTop=drag.t-dy});
+  const stop=()=>{if(drag&&drag.moved)panMoved=true;drag=null};
+  c.addEventListener('pointerup',stop);c.addEventListener('pointercancel',stop);
+  c.addEventListener('dblclick',()=>{if(sheet)fitView()});
+ })();
  function setBusy(value){busy=value;el('work').inert=value;button('create').disabled=value||!rooms.length}
  function fresh(){points=[];ops=[];editing=null;dirty=false;pin=null;vertex=-1;mode='trace';method='Ручная обводка';el('room').value='';el('height').value='';hint('Выберите контур из списка или укажите вершины по порядку.')}
  function paint(){
@@ -56,7 +80,7 @@ function openDrawingDialog(){
    if(n!==pageNum){el('floor').value='';el('level').value=''}pageNum=n;el('page').value=String(n);pg=perPage.get(n)||{controls:[],scale:next.scale||null,angles:[]};perPage.set(n,pg);sheet={...next,lines:(next.lines||[]).map(l=>({...l,pts:l.pts.slice()})),labels:(pg.ocrLabels||next.labels||[]).map(l=>({...l,pt:l.pt.slice()})),shapes:next.shapes.map(p=>({...p,pts:p.pts.map(q=>q.slice())}))};for(const a of pg.angles)rotate(a,false);
    el('candidate').replaceChildren(new Option('Выберите или обведите вручную',''),...sheet.shapes.map((p,i)=>new Option((i+1)+'. '+p.layer+' · '+p.pts.length+' вершин',i)));
    el('texts').textContent=(sheet.texts||[]).slice(0,120).join(' · ')||'Извлечённых текстовых подписей нет.';el('note').textContent=sheet.note;
-   suggestions();fresh();paint();say('Страница '+n+' готова к проверке.');el('work').hidden=false;
+   suggestions();fresh();paint();say('Страница '+n+' готова к проверке.');el('work').hidden=false;fitView();
   }catch(e){if(job===token){say('Ошибка чтения: '+e.message);el('page').value=String(pageNum)}}
   finally{if(job===token)setBusy(false)}
  }
@@ -80,7 +104,7 @@ function openDrawingDialog(){
   if(keep){pg.angles.push(deg);points=points.map(map);pin=pin?map(pin):null;pg.controls.forEach(c=>{c.a=map(c.a);c.b=map(c.b)});for(const r of rooms.filter(r=>r.page===pageNum)){r.points=r.points.map(map);r.controls=structuredClone(pg.controls)}}
  }
  el('preview').onclick=e=>{
-  if(busy)return;const c=e.currentTarget,b=c.getBoundingClientRect(),q=[(e.clientX-b.left)*c.width/b.width,(e.clientY-b.top)*c.height/b.height];
+  if(busy||panMoved){panMoved=false;return}const c=e.currentTarget,b=c.getBoundingClientRect(),q=[(e.clientX-b.left)*c.width/b.width,(e.clientY-b.top)*c.height/b.height];
   if(mode==='cal'){
    if(!pin){pin=q;hint('Укажите второй конец контрольного отрезка.')}else{if(DrawingReader.dist(pin,q)<2){hint('Точки слишком близки. Укажите второй конец.');return}
     pg.controls.push({a:pin,b:q,mm:num('length')});pin=null;mode='trace';hint('Контрольный размер добавлен. Проверьте масштаб ниже.')}
@@ -99,8 +123,8 @@ function openDrawingDialog(){
     }finally{setBusy(false);el('file').disabled=false;ocr=null}
    }
    if(act==='useGuess'){const g=guesses[el('guess').value];if(!g)throw Error('Выберите подпись');if(rooms.some(r=>r.page===pageNum))throw Error('Масштаб подтверждённых помещений уже зафиксирован');pg.controls.push({a:g.a.slice(),b:g.b.slice(),mm:g.mm});el('guess').value=''}
-   if(act==='zoom'){el('preview').classList.toggle('zoom');return}
-   if(act==='rotate'){const a=num('angle');if(!Number.isFinite(a)||!a||Math.abs(a)>360)throw Error('Укажите угол поворота от −360 до 360°');rotate(a,true);suggestions()}
+   if(act==='zoom'){if(!sheet)return;if(vFit)zoomBy(2,null,null);else fitView();hint(vFit?'Весь чертёж по размеру окна. Колесо — плавный зум, перетаскивание — сдвиг.':'Увеличено в '+vs.toFixed(1)+'×. Колесо — зум, перетаскивание — сдвиг, двойной щелчок — вписать.');return}
+   if(act==='rotate'){const a=num('angle');if(!Number.isFinite(a)||!a||Math.abs(a)>360)throw Error('Укажите угол поворота от −360 до 360°');rotate(a,true);fitView();suggestions()}
    if(act==='calibrate'||act==='uncal'){
     if(rooms.some(r=>r.page===pageNum))throw Error('Перед изменением масштаба удалите подтверждённые комнаты этой страницы. Они перечислены ниже.');
     if(act==='calibrate'){if(!(num('length')>0))throw Error('Введите известную длину в миллиметрах');mode='cal';pin=null;hint('Укажите первый конец известного отрезка на плане.')}else{pg.controls.pop();mode='trace';pin=null}
