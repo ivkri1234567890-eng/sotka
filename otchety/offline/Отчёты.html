@@ -2135,6 +2135,8 @@ function b64(s) { if (typeof atob === 'function') { const b = atob(s), u = new U
 function topLevel(body) {
   const out = []; let pos = 0;
   while (pos < body.length) {
+    const space = /^\s+/.exec(body.slice(pos));
+    if (space) pos += space[0].length;
     const m = /^<w:(tbl|p|sectPr|bookmarkStart|bookmarkEnd)\b/.exec(body.slice(pos));
     if (!m) break;
     const tag = m[1], selfClose = new RegExp('^<w:' + tag + '\\b[^>]*/>').exec(body.slice(pos));
@@ -2168,7 +2170,9 @@ function replaceCells(tr, values) {
 function registerLine(e) {
   const out = ['Опись № ' + e.no + (e.transferDate ? ' от ' + e.transferDate : '') + (e.invoice ? ' к УПД № ' + e.invoice + (e.date ? ' от ' + e.date : '') : '')];
   if (e.vins && e.vins.length) out.push(e.vins.length > 3 ? e.vins.length + ' автомобилей' : 'VIN: ' + e.vins.join(', '));
-  const docs = [e.poa ? 'доверенность № ' + e.poa : '', e.act ? 'акт № ' + e.act : ''].filter(Boolean);
+  const docs = Array.isArray(e.documents)
+    ? e.documents.map(d => d.name + (d.value ? ': ' + d.value : ''))
+    : [e.poa ? 'доверенность № ' + e.poa : '', e.act ? 'акт № ' + e.act : ''].filter(Boolean);
   if (docs.length) out.push(docs.join(', '));
   return out.join('\n');
 }
@@ -2235,7 +2239,7 @@ async function parseOpis(bytes, name) {
   const paras = parts.filter(p => p.tag === 'p').map(p => xtext(p.xml));
   const head = paras.join('\n');
   if (!/опись/i.test(head)) throw Error('не похоже на опись');
-  const e = { file: name, no: null, transferDate: parseTransferDate(head), buyer: '', recipient: '', invoice: '', date: '', vins: [], poa: '', act: '', gave: '', took: '' };
+  const e = { file: name, no: null, transferDate: parseTransferDate(head), buyer: '', recipient: '', invoice: '', date: '', vins: [], poa: '', act: '', gave: '', took: '', documents: [] };
   const nm = /№\s*(\d{1,6})\b/.exec(head) || /Opis_0*(\d+)/i.exec(name);
   if (nm) e.no = +nm[1];
   const sig = /Передал[аи]?:\s*_*\s*\/\s*([^/]+?)\s*\/[\s\S]*?Принял[аи]?:\s*_*\s*\/\s*([^/]+?)\s*\//i.exec(head);
@@ -2243,34 +2247,64 @@ async function parseOpis(bytes, name) {
   for (const t of parts.filter(p => p.tag === 'tbl')) {
     // Старые описи без заголовка имеют три колонки. В заполненной таблице
     // положение колонок имени и номера документа берём из заголовка, включая объединённые ячейки.
-    let nameColumn = 0, numberColumn = 1;
+    let nameColumn = 0, numberColumn = 1, sheetsColumn = 2, sheetsSpan = 1, ordinalColumn = -1;
+    let previous = new Map();
     for (const tr of rowsOf(t.xml)) {
       const cells = cellsOf(tr);
       const c = cells.map(xtext);
-      if (c.length < 2) continue;
-      const columns = [];
-      let column = 0;
+      const columns = [], spans = [], continued = [], current = new Map();
+      let column = Number((/<w:gridBefore\b[^>]*w:val="(\d+)"/.exec(tr) || [])[1]) || 0;
       for (const cell of cells) {
+        const i = columns.length;
         columns.push(column);
-        column += Number((/<w:gridSpan\b[^>]*w:val="(\d+)"/.exec(cell) || [])[1]) || 1;
+        const span = Number((/<w:gridSpan\b[^>]*w:val="(\d+)"/.exec(cell) || [])[1]) || 1;
+        spans.push(span);
+        const merge = /<w:vMerge\b([^>]*)\/?\s*>/.exec(cell);
+        continued.push(!!merge && !/w:val="restart"/.test(merge[1]));
+        if (continued[i] && !c[i]) c[i] = previous.get(column) || '';
+        if (merge) current.set(column, c[i]);
+        column += span;
       }
+      previous = current;
       const nameHeader = c.findIndex(v => /^(?:наименование|название|вид)(?:\s+документа|\s+документов)?$/.test(headKey(v)));
-      const numberHeader = c.findIndex(v => /^(?:№|номер)\s+документа$/.test(headKey(v)));
+      const numberHeader = c.findIndex(v => /^(?:(?:№|номер)\s+документа|реквизиты(?:\s+документа)?)$/.test(headKey(v)));
+      const sheetsHeader = c.findIndex(v => /^(?:кол-?во|количество)\s+листов$/.test(headKey(v)));
       if (nameHeader >= 0 || numberHeader >= 0) {
         if (nameHeader >= 0) nameColumn = columns[nameHeader];
         if (numberHeader >= 0) numberColumn = columns[numberHeader];
+        sheetsColumn = sheetsHeader < 0 ? -1 : columns[sheetsHeader];
+        sheetsSpan = sheetsHeader < 0 ? 0 : spans[sheetsHeader];
+        const ordinalHeader = c.findIndex(v => /^(?:№|номер)\s*п\s*\/\s*п$/.test(headKey(v)));
+        ordinalColumn = ordinalHeader < 0 ? -1 : columns[ordinalHeader];
         continue;
       }
-      const label = headKey(c[columns.indexOf(nameColumn)]), val = c[columns.indexOf(numberColumn)] || '';
+      const nameIndex = columns.indexOf(nameColumn);
+      const docName = clean(c[nameIndex]), label = headKey(docName);
+      const val = c[columns.indexOf(numberColumn)] || '';
       const summary = /^(?:(?:общий|общие|промежуточный|промежуточные)\s+)?(?:итог(?:о|и)?|всего|подытог|сумма)(?:$|[\s:.,—-])/.test(label);
       const heading = /^(?:наименование|название|вид)\s*(?:документа|документов)?$/.test(label);
       if (!label || summary || heading) continue;
-      if (/^покупател/.test(label)) { e.buyer = clean(val); }
-      else if (/^получател/.test(label)) { e.recipient = clean(val); }
-      else if (/упд|сч[её]т/.test(label)) { const m = /№?\s*([^\s]+\/\d{6,8}|[^\s]+)\s*(?:от\s*(\d{2}\.\d{2}\.\d{4}))?/.exec(val.replace(/^№\s*/, '')); if (m) { e.invoice = clean(m[1]); e.date = m[2] || (parseInvoice(e.invoice) ? ddmmyyyy(parseInvoice(e.invoice)) : ''); } }
-      else if (/vin|автомобил/.test(label)) { e.vins = val.split(/[\s,;]+/).map(clean).filter(v => v.length >= 8); }
-      else if (/^доверенност/.test(label)) { e.poa = clean(val).replace(/^№\s*/, ''); }
+      if (/^(?:общее количество листов|количество листов всего)/.test(label)) continue;
+      if (/^покупател/.test(label)) { e.buyer = clean(val); continue; }
+      if (/^получател/.test(label)) { e.recipient = clean(val); continue; }
+      // Только строки самого УПД/VIN: «Приложение к УПД», «Акт сверки счетов»
+      // и «Копия паспорта автомобиля» остаются самостоятельными документами.
+      if (/^(?:номер\s+)?(?:упд(?:$|[\s(:/№-])|счет(?:а)?[\s-]*фактур)/.test(label)) {
+        const m = /№?\s*([^\s]+\/\d{6,8}|[^\s]+)\s*(?:от\s*(\d{2}\.\d{2}\.\d{4}))?/.exec(val.replace(/^№\s*/, ''));
+        if (m) { e.invoice = clean(m[1]); e.date = m[2] || (parseInvoice(e.invoice) ? ddmmyyyy(parseInvoice(e.invoice)) : ''); }
+        continue;
+      }
+      if (/^(?:vin(?:$|[\s(:/№-])|автомобил[ьи](?:$|[\s(:/№-]))/.test(label)) { e.vins = val.split(/[\s,;]+/).map(clean).filter(v => v.length >= 8); continue; }
+      if (/^доверенност/.test(label)) { e.poa = clean(val).replace(/^№\s*/, ''); }
       else if (/^акт/.test(label)) { e.act = clean(val).replace(/^№\s*/, ''); }
+      // Сохраняем все реквизиты, в том числе вручную разделённые ячейки,
+      // но не порядковый номер и не колонку листов. Имя+реквизиты могут быть
+      // объединены в одну ячейку: её текст уже полностью сохранён в docName.
+      const isSheetsCell = i => sheetsColumn >= 0 && columns[i] < sheetsColumn + sheetsSpan && sheetsColumn < columns[i] + spans[i];
+      const valueCells = c.filter((v, i) => i !== nameIndex && columns[i] !== ordinalColumn && !isSheetsCell(i));
+      const value = valueCells.map(clean).filter(Boolean).join('; ');
+      const allContinued = cells.every((cell, i) => continued[i] || !clean(xtext(cell)) || (i !== nameIndex && isSheetsCell(i)));
+      if (!allContinued) e.documents.push({ name: docName, value });
     }
   }
   return e;
