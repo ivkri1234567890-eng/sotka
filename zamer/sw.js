@@ -1,6 +1,6 @@
 const scope = self.registration.scope;
 const cachePrefix = 'zamer-media-export:' + scope + ':';
-const cacheName = cachePrefix + '3.4-assembly-20261130.1';
+const cacheName = cachePrefix + '3.5-plan-fit-portal-20261130.1';
 const shell = [
   './', 'index.html', 'three.min.js', 'jszip.min.js', 'media-zip.js',
   'engineering.js', 'door-link.js', 'wall-thickness.js', 'eng-views.js', 'drawing-reader.js', 'drawing-project.js', 'drawing-dialog.js', 'pro-pdf.js', 'pro-sheets.js', 'pro-docs.js', 'assets/Roboto-Regular.ttf', 'pdf-local.js', 'pdf-worker.js',
