@@ -1661,17 +1661,66 @@ async function readMeeting(data,month,year) {
  return output;
 }
 
+/* Цвета темы книги: в ячейках они заданы ссылкой на тему, а не кодом. */
+function themeColors(doc){
+ const out=[];
+ const cs=doc?child(child(children(doc)[0],'themeElements'),'clrScheme'):null;
+ if(cs)for(const k of ['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink']){
+  const e=child(cs,k), c=e?children(e)[0]:null, v=c&&c.attributes?(c.attributes.lastClr||c.attributes.val):'';
+  out.push(v?'#'+String(v).slice(-6).toUpperCase():'');
+ }
+ /* Excel нумерует тему как lt1, dk1, lt2, dk2, accent1… */
+ return [out[1],out[0],out[3],out[2],out[4],out[5],out[6],out[7],out[8],out[9],out[10],out[11]];
+}
+/* Оформление встроенной таблицы берём из самого шаблона: заливки, шрифты, рамки,
+   форматы чисел, ширины столбцов, высоты строк и объединения. Тогда вид презентации
+   совпадает с исходной при любом шаблоне, а не только с октябрьским. */
+function tableLook(stylesDoc,sheetDoc,themeDoc){
+ const root=children(stylesDoc)[0],theme=themeColors(themeDoc);
+ const colorOf=node=>{const a=node?node.attributes:null;if(!a)return'';
+  if(a.rgb)return '#'+String(a.rgb).slice(-6).toUpperCase();
+  if(a.theme!=null)return theme[+a.theme]||'';
+  return''};
+ const fonts=children(child(root,'fonts'),'font').map(f=>({size:Number(((child(f,'sz')||{}).attributes||{}).val)||11,
+  bold:!!child(f,'b'),color:colorOf(child(f,'color')),name:((child(f,'name')||{}).attributes||{}).val||'Arial'}));
+ const fills=children(child(root,'fills'),'fill').map(f=>{const p=child(f,'patternFill');
+  if(!p||((p.attributes||{}).patternType)!=='solid')return'';
+  return colorOf(child(p,'fgColor'))});
+ const borders=children(child(root,'borders'),'border').map(b=>{
+  const s=child(b,'left')||child(b,'right')||child(b,'top')||child(b,'bottom');
+  return{style:((s||{}).attributes||{}).style||'',color:colorOf(child(s,'color'))}});
+ const numFmts={};
+ for(const nf of children(child(root,'numFmts'),'numFmt'))numFmts[nf.attributes.numFmtId]=nf.attributes.formatCode;
+ const xfs=children(child(root,'cellXfs'),'xf').map(x=>({font:Number(x.attributes.fontId)||0,
+  fill:x.attributes.fillId!=null?Number(x.attributes.fillId):-1,border:Number(x.attributes.borderId)||0,
+  fmt:String(x.attributes.numFmtId||0),align:Object.assign({},(child(x,'alignment')||{}).attributes)}));
+ const ws=children(sheetDoc)[0],cols={},rows={},style={};
+ for(const c of children(child(ws,'cols'),'col')){const a=c.attributes;
+  for(let i=Number(a.min);i<=Number(a.max);i++)cols[i]=Number(a.width)||8.43}
+ for(const r of children(child(ws,'sheetData'),'row')){
+  rows[Number(r.attributes.r)]={ht:Number(r.attributes.ht)||0};
+  for(const c of children(r,'c'))style[c.attributes.r]=Number(c.attributes.s)||0;
+ }
+ const merges=children(child(ws,'mergeCells'),'mergeCell').map(m=>m.attributes.ref);
+ return{fonts,fills,borders,numFmts,xfs,cols,rows,style,merges};
+}
 const embedding = i=>'ppt/embeddings/Microsoft_Excel_Worksheet'+(i||'')+'.xlsx';
 async function updateMeeting(data,source,month,year,preview) {
  const pack=await Zip.loadAsync(data);
  const [plan,fact]=source??[];
- const grids=[];
+ const grids=[],looks=[];
  for(let i=0;i<3;i++){
   const path=embedding(i), original=pack.file(path);
   if(!original)throw Error('Выберите согласованный двухслайдовый шаблон к оперативному совещанию.');
   const book=await workbook(await original.async('uint8array'));
   const sheet=await book.sheet(book.sheets[0]);
   if(sheet.rows.length!==[9,26,6][i])throw Error('Структура встроенных таблиц отличается от шаблона.');
+  {
+   const styleFile=book.zip.file('xl/styles.xml'), themeFile=book.zip.file('xl/theme/theme1.xml');
+   const sheetXml=await book.zip.file(sheet.path).async('string');
+   looks.push(tableLook(XML.xml2js(styleFile?await styleFile.async('string'):'<styleSheet/>'),XML.xml2js(sheetXml),
+    themeFile?XML.xml2js(await themeFile.async('string')):null));
+  }
   const width=i===2?13:6;
   const values=sheet.rows.map(r=>Array.from({length:width},(_,j)=>r.get(j+1)));
   function put(r,c,v){
@@ -1755,7 +1804,7 @@ async function updateMeeting(data,source,month,year,preview) {
  if(!source)return {totals,bytes:data};
  for(const [i,grid] of grids.entries()){
   const basename='image'+(9+i);
-  pack.file('ppt/media/'+basename+'.png',await preview(grid,i),{createFolders:false});
+  pack.file('ppt/media/'+basename+'.png',await preview(grid,i,looks[i]),{createFolders:false});
   const parts=Object.keys(pack.files).filter(n=>n.endsWith('.rels'));
   for(const part of parts){
    const xml=await pack.file(part).async('string');
@@ -1840,36 +1889,91 @@ el('meetingSave').onclick=()=>{
  if(!meetingOutput)return;
  saveFile(meetingName,meetingOutput.bytes,'application/vnd.openxmlformats-officedocument.presentationml.presentation');
 };
-async function renderMeetingTable(grid,index){
- const shares=index===2?[2.9,...Array(12).fill(1)]:[2.4,1.5,1,0.85,0.9,1];
+
+/* Число по формату ячейки из шаблона: 0, 0%, +0/-0, General. */
+function builtinFmt(id){
+ return({0:'General',1:'0',2:'0.00',9:'0%',10:'0.00%',49:'@'})[String(id)]||'0';
+}
+function fmtCell(value,fmtId,look){
+ const raw=String(value??'');
+ if(raw==='')return'';
+ if(!/^-?\d+(?:[.,]\d+)?$/.test(raw))return raw;      /* «—», названия, прочерки */
+ const n=Number(raw.replace(',','.'));
+ if(!Number.isFinite(n))return raw;
+ const code=(look&&look.numFmts&&look.numFmts[fmtId])||builtinFmt(fmtId);
+ if(code==='General'||code==='@')return raw;
+ const parts=String(code).split(';'),first=parts[0]||'0';
+ if(/%/.test(first))return (n<0?'-':'')+Math.round(Math.abs(n)*100)+'%';
+ if(parts.length>2&&parts[2].trim()===''&&n===0)return'';
+ const dec=((first.split('.')[1]||'').match(/0/g)||[]).length;
+ const plus=/^\\?\+/.test(first);
+ return (n<0?'-':(plus&&n>0?'+':''))+Math.abs(n).toFixed(dec);
+}
+async function renderMeetingTable(grid,index,look){
  const canvas=document.createElement('canvas');
  canvas.width=index===2?1800:1200;
  canvas.height=Math.round(canvas.width*[3192462/5356225,5622925/6537325,2285938/9845121][index]);
+ const ctx=canvas.getContext('2d');
  // Доля кадра, занятая таблицей в трёх EMF согласованного шаблона.
  // Прозрачные поля справа и снизу оставляют место соседним объектам слайда.
- const tableWidth=canvas.width*[.875,.90,.932][index];
- const tableHeight=canvas.height*[.945,1,.695][index];
- const ctx=canvas.getContext('2d'), rowHeight=tableHeight/grid.length;
- const widths=shares.map(w=>w/sum(shares)*tableWidth);
- for(const [r,row] of grid.entries()){
-  const header=r<(index===2?2:1), total=/итого|всего/i.test(row[0]+' '+row[1]);
-  let x=0;
-  for(const [c,value] of row.entries()){
-   const y=r*rowHeight,w=widths[c];
-   ctx.fillStyle=header?'#203750':total?'#dce7f2':r%2?'#ffffff':'#f1f5fa';
-   ctx.fillRect(x,y,w,rowHeight);
-   ctx.strokeStyle='#bac9da';ctx.strokeRect(x,y,w,rowHeight);
-   const numeric=(index===2?c>=1:c>=2)&&!header;
-   const percent=(index===2?[3,7,11].includes(c):c===4)&&numeric;
-   const n=number(value);
-   const label=numeric&&Number.isFinite(n)?(n===0?'':percent?Math.round(n*100)+'%':String(n)):value;
-   ctx.fillStyle=header?'#ffffff':numeric&&n<0?'#a32228':'#172941';
-   ctx.font=((header||total)&&!(numeric&&n<0)?'bold ':'')+Math.min(30,rowHeight*.44)+'px Arial';
-   ctx.textAlign=c===0?'left':'center';ctx.textBaseline='middle';
-   const lines=String(label).split('\n');
-   lines.forEach((line,i)=>ctx.fillText(line,c===0?x+8:x+w/2,y+rowHeight/2+(i-(lines.length-1)/2)*rowHeight*.34,w-12));
-   x+=w;
-  }
+ const boxW=canvas.width*[.875,.90,.932][index],boxH=canvas.height*[.945,1,.695][index];
+ const rows=grid.length,cols=grid[0].length;
+ const F=(look&&look.fonts)||[],FI=(look&&look.fills)||[],BD=(look&&look.borders)||[],XF=(look&&look.xfs)||[];
+ const xf=(r,c)=>{const ref=letters(c+1)+(r+1),s=look&&look.style?look.style[ref]:0;return XF[s]!=null?XF[s]:{font:0,fill:-1,border:0,fmt:'0',align:{}}};
+ const natW=[],natH=[];
+ for(let c=0;c<cols;c++)natW.push((((look&&look.cols&&look.cols[c+1])||8.43))*7+5);
+ for(let r=0;r<rows;r++)natH.push(((look&&look.rows&&look.rows[r+1]&&look.rows[r+1].ht))||15);
+ const total=a=>a.reduce((x,y)=>x+y,0);
+ const kx=boxW/total(natW),ky=boxH/total(natH);
+ const X=[0],Y=[0];
+ for(let c=0;c<cols;c++)X.push(X[c]+natW[c]*kx);
+ for(let r=0;r<rows;r++)Y.push(Y[r]+natH[r]*ky);
+ const cover={},merges=[];
+ for(const ref of (look&&look.merges)||[]){
+  const m=/^([A-Z]+)(\d+):([A-Z]+)(\d+)$/.exec(ref);if(!m)continue;
+  const r1=+m[2],c1=col(m[1]),r2=+m[4],c2=col(m[3]);
+  merges.push({r1,c1,r2,c2});
+  for(let r=r1;r<=r2;r++)for(let c=c1;c<=c2;c++)if(r!==r1||c!==c1)cover[r+','+c]=1;
+ }
+ /* заливки ячеек */
+ for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+  if(cover[r+','+c])continue;
+  const fl=FI[xf(r,c).fill]||'#FFFFFF';
+  ctx.fillStyle=fl;ctx.fillRect(X[c],Y[r],X[c+1]-X[c],Y[r+1]-Y[r]);
+ }
+ /* сетка; у объединённых ячеек внутренние линии не рисуем */
+ const lw=Math.max(1,Math.round(canvas.height/420));
+ const line=(x1,y1,x2,y2,col)=>{ctx.beginPath();ctx.moveTo(x1,y1);ctx.lineTo(x2,y2);ctx.strokeStyle=col;ctx.lineWidth=lw;ctx.stroke()};
+ for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+  if(cover[r+','+c])continue;
+  const bd=BD[xf(r,c).border];
+  if(!bd||!bd.style)continue;
+  const col=bd.color||'#71828A';
+  line(X[c],Y[r],X[c+1],Y[r],col);line(X[c],Y[r+1],X[c+1],Y[r+1],col);
+  line(X[c],Y[r],X[c],Y[r+1],col);line(X[c+1],Y[r],X[c+1],Y[r+1],col);
+ }
+ for(const m of merges){
+  const bd=BD[xf(m.r1-1,m.c1-1).border];if(!bd||!bd.style)continue;
+  const col=bd.color||'#71828A';
+  line(X[m.c1-1],Y[m.r1-1],X[m.c2],Y[m.r1-1],col);line(X[m.c1-1],Y[m.r2],X[m.c2],Y[m.r2],col);
+  line(X[m.c1-1],Y[m.r1-1],X[m.c1-1],Y[m.r2],col);line(X[m.c2],Y[m.r1-1],X[m.c2],Y[m.r2],col);
+ }
+ /* текст по шрифтам и форматам шаблона */
+ for(let r=0;r<rows;r++)for(let c=0;c<cols;c++){
+  if(cover[r+','+c])continue;
+  const val=grid[r][c];if(val==null||val==='')continue;
+  const s=xf(r,c),f=F[s.font]||{size:11,bold:false,color:'#14232B',name:'Arial'};
+  const txt=fmtCell(val,s.fmt,look);if(!txt)continue;
+  const m=merges.find(q=>q.r1===r+1&&q.c1===c+1);
+  const r2=m?m.r2:r+1,c2=m?m.c2:c+1;
+  const h=Y[r2]-Y[r],box=X[c2]-X[c];
+  const size=Math.max(5,Math.min(f.size*96/72*ky,h*.62,box*.9));
+  ctx.font=(f.bold?'bold ':'')+size.toFixed(1)+'px '+(f.name||'Arial')+', Arial, sans-serif';
+  ctx.fillStyle=f.color||'#14232B';
+  const left=s.align.horizontal==='left';
+  ctx.textAlign=left?'left':'center';ctx.textBaseline='middle';
+  const lines=String(txt).split(/\r?\n/),tx=left?X[c]+size*.4:(X[c]+X[c2])/2;
+  lines.forEach((t,i)=>ctx.fillText(t,tx,Y[r]+h/2+(i-(lines.length-1)/2)*size*1.15,Math.max(4,box-size*.5)));
  }
  return new Uint8Array(await (await new Promise(resolve=>canvas.toBlob(resolve,'image/png'))).arrayBuffer());
 }

@@ -114,17 +114,66 @@ async function readMeeting(data,month,year) {
  return output;
 }
 
+/* Цвета темы книги: в ячейках они заданы ссылкой на тему, а не кодом. */
+function themeColors(doc){
+ const out=[];
+ const cs=doc?child(child(children(doc)[0],'themeElements'),'clrScheme'):null;
+ if(cs)for(const k of ['dk1','lt1','dk2','lt2','accent1','accent2','accent3','accent4','accent5','accent6','hlink','folHlink']){
+  const e=child(cs,k), c=e?children(e)[0]:null, v=c&&c.attributes?(c.attributes.lastClr||c.attributes.val):'';
+  out.push(v?'#'+String(v).slice(-6).toUpperCase():'');
+ }
+ /* Excel нумерует тему как lt1, dk1, lt2, dk2, accent1… */
+ return [out[1],out[0],out[3],out[2],out[4],out[5],out[6],out[7],out[8],out[9],out[10],out[11]];
+}
+/* Оформление встроенной таблицы берём из самого шаблона: заливки, шрифты, рамки,
+   форматы чисел, ширины столбцов, высоты строк и объединения. Тогда вид презентации
+   совпадает с исходной при любом шаблоне, а не только с октябрьским. */
+function tableLook(stylesDoc,sheetDoc,themeDoc){
+ const root=children(stylesDoc)[0],theme=themeColors(themeDoc);
+ const colorOf=node=>{const a=node?node.attributes:null;if(!a)return'';
+  if(a.rgb)return '#'+String(a.rgb).slice(-6).toUpperCase();
+  if(a.theme!=null)return theme[+a.theme]||'';
+  return''};
+ const fonts=children(child(root,'fonts'),'font').map(f=>({size:Number(((child(f,'sz')||{}).attributes||{}).val)||11,
+  bold:!!child(f,'b'),color:colorOf(child(f,'color')),name:((child(f,'name')||{}).attributes||{}).val||'Arial'}));
+ const fills=children(child(root,'fills'),'fill').map(f=>{const p=child(f,'patternFill');
+  if(!p||((p.attributes||{}).patternType)!=='solid')return'';
+  return colorOf(child(p,'fgColor'))});
+ const borders=children(child(root,'borders'),'border').map(b=>{
+  const s=child(b,'left')||child(b,'right')||child(b,'top')||child(b,'bottom');
+  return{style:((s||{}).attributes||{}).style||'',color:colorOf(child(s,'color'))}});
+ const numFmts={};
+ for(const nf of children(child(root,'numFmts'),'numFmt'))numFmts[nf.attributes.numFmtId]=nf.attributes.formatCode;
+ const xfs=children(child(root,'cellXfs'),'xf').map(x=>({font:Number(x.attributes.fontId)||0,
+  fill:x.attributes.fillId!=null?Number(x.attributes.fillId):-1,border:Number(x.attributes.borderId)||0,
+  fmt:String(x.attributes.numFmtId||0),align:Object.assign({},(child(x,'alignment')||{}).attributes)}));
+ const ws=children(sheetDoc)[0],cols={},rows={},style={};
+ for(const c of children(child(ws,'cols'),'col')){const a=c.attributes;
+  for(let i=Number(a.min);i<=Number(a.max);i++)cols[i]=Number(a.width)||8.43}
+ for(const r of children(child(ws,'sheetData'),'row')){
+  rows[Number(r.attributes.r)]={ht:Number(r.attributes.ht)||0};
+  for(const c of children(r,'c'))style[c.attributes.r]=Number(c.attributes.s)||0;
+ }
+ const merges=children(child(ws,'mergeCells'),'mergeCell').map(m=>m.attributes.ref);
+ return{fonts,fills,borders,numFmts,xfs,cols,rows,style,merges};
+}
 const embedding = i=>'ppt/embeddings/Microsoft_Excel_Worksheet'+(i||'')+'.xlsx';
 async function updateMeeting(data,source,month,year,preview) {
  const pack=await Zip.loadAsync(data);
  const [plan,fact]=source??[];
- const grids=[];
+ const grids=[],looks=[];
  for(let i=0;i<3;i++){
   const path=embedding(i), original=pack.file(path);
   if(!original)throw Error('Выберите согласованный двухслайдовый шаблон к оперативному совещанию.');
   const book=await workbook(await original.async('uint8array'));
   const sheet=await book.sheet(book.sheets[0]);
   if(sheet.rows.length!==[9,26,6][i])throw Error('Структура встроенных таблиц отличается от шаблона.');
+  {
+   const styleFile=book.zip.file('xl/styles.xml'), themeFile=book.zip.file('xl/theme/theme1.xml');
+   const sheetXml=await book.zip.file(sheet.path).async('string');
+   looks.push(tableLook(XML.xml2js(styleFile?await styleFile.async('string'):'<styleSheet/>'),XML.xml2js(sheetXml),
+    themeFile?XML.xml2js(await themeFile.async('string')):null));
+  }
   const width=i===2?13:6;
   const values=sheet.rows.map(r=>Array.from({length:width},(_,j)=>r.get(j+1)));
   function put(r,c,v){
@@ -208,7 +257,7 @@ async function updateMeeting(data,source,month,year,preview) {
  if(!source)return {totals,bytes:data};
  for(const [i,grid] of grids.entries()){
   const basename='image'+(9+i);
-  pack.file('ppt/media/'+basename+'.png',await preview(grid,i),{createFolders:false});
+  pack.file('ppt/media/'+basename+'.png',await preview(grid,i,looks[i]),{createFolders:false});
   const parts=Object.keys(pack.files).filter(n=>n.endsWith('.rels'));
   for(const part of parts){
    const xml=await pack.file(part).async('string');
