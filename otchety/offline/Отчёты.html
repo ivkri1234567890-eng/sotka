@@ -1746,8 +1746,8 @@ async function updateMeeting(data,source,month,year,preview) {
     }
     for(const [c,cell] of r.cells) if(child(cell,'f'))put(r.n,c,calculate(letters(c)+r.n));
    }
-   book.zip.file(sheet.path,XML.js2xml(sheet.doc));
-   pack.file(path,await book.zip.generateAsync({type:'uint8array',compression:'DEFLATE'}));
+   book.zip.file(sheet.path,XML.js2xml(sheet.doc),{createFolders:false});
+   pack.file(path,await book.zip.generateAsync({type:'uint8array',compression:'DEFLATE'}),{createFolders:false});
   }
   grids.push(values);
  }
@@ -1755,12 +1755,13 @@ async function updateMeeting(data,source,month,year,preview) {
  if(!source)return {totals,bytes:data};
  for(const [i,grid] of grids.entries()){
   const basename='image'+(9+i);
-  pack.file('ppt/media/'+basename+'.png',await preview(grid,i));
+  pack.file('ppt/media/'+basename+'.png',await preview(grid,i),{createFolders:false});
   const parts=Object.keys(pack.files).filter(n=>n.endsWith('.rels'));
   for(const part of parts){
    const xml=await pack.file(part).async('string');
-   if(xml.includes(basename+'.emf'))pack.file(part,xml.replaceAll(basename+'.emf',basename+'.png'));
+   if(xml.includes(basename+'.emf'))pack.file(part,xml.replaceAll(basename+'.emf',basename+'.png'),{createFolders:false});
   }
+  pack.remove('ppt/media/'+basename+'.emf');
  }
  const monthTitle=months[month-1];
  for(const slide of [1,2]){
@@ -1768,7 +1769,7 @@ async function updateMeeting(data,source,month,year,preview) {
   let xml=await pack.file(path).async('string');
   if(slide===1)xml=xml.replace('>октябрь<','>'+monthTitle+'<').replace('> 2026 <','> '+year+' <');
   else xml=xml.replace(/Исполнение плановых показателей за (?:октябрь|\d+ (?:месяц(?:а|ев)?|мес\.)) \d{4} года/,'Исполнение плановых показателей за '+month+' мес. '+year+' года');
-  pack.file(path,xml);
+  pack.file(path,xml,{createFolders:false});
  }
  return {totals,bytes:await pack.generateAsync({type:'uint8array',compression:'DEFLATE'})};
 }

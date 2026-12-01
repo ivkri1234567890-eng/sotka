@@ -128,6 +128,8 @@ test('в презентации обновляются подпись перио
   }
   zip.file('ppt/slides/slide1.xml', '<t>октябрь</t>');
   zip.file('ppt/slides/slide2.xml', '<t>Исполнение плановых показателей за 10 месяцев 2026 года</t>');
+  zip.file('ppt/media/image9.emf', new Uint8Array());
+  zip.file('ppt/slides/_rels/slide1.xml.rels', '<Relationship Target="../media/image9.emf"/>');
   const data = await app.readMeeting(source([old, shifted]), 2, 2026);
   const previews = [];
   const result = await app.updateMeeting(await zip.generateAsync({ type: 'uint8array' }), data, 2, 2026,
@@ -137,6 +139,8 @@ test('в презентации обновляются подпись перио
   assert.equal(previews[1][2][5], '36');  // дилеры: 40 - 4
   assert.equal(previews[2][4][10], '2340'); // региональный факт НАЗ + НГА
   const pptx = await app.JSZip.loadAsync(result.bytes);
+  assert.equal(pptx.file('ppt/media/image9.emf'), null);
+  assert.match(await pptx.file('ppt/slides/_rels/slide1.xml.rels').async('string'), /image9\.png/);
   const wb = XLSX.read(await pptx.file('ppt/embeddings/Microsoft_Excel_Worksheet.xlsx').async('uint8array'), { type: 'array' });
   assert.equal(wb.Sheets['Таблица'].E3.v, 10);
   assert.equal(wb.Sheets['Таблица'].F3.v, 216);

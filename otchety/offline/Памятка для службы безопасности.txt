@@ -30,7 +30,7 @@
 
 ЦЕЛОСТНОСТЬ
 SHA-256 файла «Отчёты.html»:
-3b43e7f0315f34266de27fade80ffc652a3195e62f6dac250d0cd69b0ec4afb6
+a892444a595e0f09aebbe36dc73a1984e38e044bd1adf185fca64cc692bbefe9
 Проверка в Windows: certutil -hashfile Отчёты.html SHA256
 
 ИСХОДНЫЙ КОД
