@@ -7196,7 +7196,30 @@ async function build(data){
  table(s,['Направление','План','Факт','Исполнение','Отклонение'],dirs.map(d=>{const f=(data.directions.find(x=>x[0]===d)||[0,0])[1];const pl=hasPlan?data.direction_plans[d]:null;return dirRow(d,f,pl);}),{y:3.91,colW:[3.54,1.98,1.98,2.4,2.22],rowH:.585});
  if(!hasPlan)note(s,data.filters.manager||data.filters.dealer?'Индивидуальный план для выбранного менеджера или получателя в источнике не задан — сравнение с планом не делается.':'Целевой план не загружен — показан только факт.',6.45);
 
- // 2. Исполнение по направлениям
+ // 2. Полный план–факт: все модели выбранного среза, включая нулевые.
+ // Отдельные группы колонок позволяют сравнить направления на одном слайде.
+ const allModels=D.models, modelsPerSlide=7;
+ const modelPages=Math.max(1,Math.ceil(allModels.length/modelsPerSlide));
+ for(let page=0;page<modelPages;page++){
+  const selected=allModels.slice(page*modelsPerSlide,(page+1)*modelsPerSlide);
+  const subtitle=hasPlan?'План, факт, выполнение и отклонение по каждой модели. Отклонение = факт − план.':
+   F.manager||F.dealer?'Индивидуальный план не задан. Показан факт, сравнение с планом недоступно.':'План не загружен для выбранного среза. Показан только факт.';
+  s=slide('Направления и модели: план–факт'+(modelPages>1?' ('+(page+1)+'/'+modelPages+')':''),subtitle);
+  const modelW=1.28,groupW=(12.12-modelW)/Math.max(1,dirs.length),valueW=groupW/4;
+  dirs.forEach((d,i)=>txt(s,d,.6+modelW+i*groupW,1.7,groupW,.3,{fontSize:17,bold:true,align:'center',color:VIOLET}));
+  const head=['Модель'].concat(dirs.flatMap(()=>['План','Факт','Вып., %','Откл.']));
+  const metrics=(fact,plan)=>[plan==null?'—':fmt(plan),fmt(fact),plan==null?'—':pct(fact,plan),
+   plan==null?'—':{text:sig(fact-plan),options:{color:fact-plan<0?RED:fact-plan>0?TEAL:INK}}];
+  const rows=selected.map(m=>[m].concat(dirs.flatMap(d=>{const x=D.dirModel[d][m];return metrics(x.fact,x.plan);})));
+  const totals=[modelPages>1?'Итого, все':'Итого'].concat(dirs.flatMap(d=>metrics(
+   (data.directions.find(x=>x[0]===d)||[d,0])[1],hasPlan?data.direction_plans[d]:null)));
+  rows.push(totals.map(v=>typeof v==='object'?{text:v.text,options:Object.assign({},v.options,{bold:true})}:{text:String(v),options:{bold:true}}));
+  table(s,head,rows,{y:2.08,colW:[modelW].concat(Array(dirs.length*4).fill(valueW)),rowH:.45,fontSize:12.5});
+  const total='Всего по выбранному срезу: факт '+fmt(data.actual)+(hasPlan?', план '+fmt(data.plan)+', выполнение '+pct(data.actual,data.plan)+', отклонение '+sig(data.delta):'');
+  note(s,total+(modelPages>1?'. Итоги включают все модели на всех страницах.':allModels.length?'':' · Нет моделей в выбранном срезе.'),6.35,{fontSize:14,bold:true});
+ }
+
+ // Исполнение по направлениям (прежний второй слайд сохранён следующим).
  const facts=dirs.map(d=>(data.directions.find(x=>x[0]===d)||[0,0])[1]);
  let sub2='';
  if(data.actual){const i=facts.indexOf(Math.max(...facts));const d=dirs[i];sub2=d+' даёт '+Math.round(facts[i]/data.actual*100)+'% объёма продаж';
