@@ -50,8 +50,12 @@ async function renderMeetingTable(grid,index){
  const canvas=document.createElement('canvas');
  canvas.width=index===2?1800:1200;
  canvas.height=Math.round(canvas.width*[3192462/5356225,5622925/6537325,2285938/9845121][index]);
- const ctx=canvas.getContext('2d'), rowHeight=canvas.height/grid.length;
- const widths=shares.map(w=>w/sum(shares)*canvas.width);
+ // Доля кадра, занятая таблицей в трёх EMF согласованного шаблона.
+ // Прозрачные поля справа и снизу оставляют место соседним объектам слайда.
+ const tableWidth=canvas.width*[.875,.90,.932][index];
+ const tableHeight=canvas.height*[.945,1,.695][index];
+ const ctx=canvas.getContext('2d'), rowHeight=tableHeight/grid.length;
+ const widths=shares.map(w=>w/sum(shares)*tableWidth);
  for(const [r,row] of grid.entries()){
   const header=r<(index===2?2:1), total=/итого|всего/i.test(row[0]+' '+row[1]);
   let x=0;

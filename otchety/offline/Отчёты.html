@@ -1558,6 +1558,54 @@ const modelNumber = s => {
  return m ? Number(m[1]) : 0;
 };
 const sum = a => a.reduce((total,value)=>total+value,0);
+function meetingLayout(sheet,month){
+ const mergeEnds=new Map(children(child(sheet.root,'mergeCells'),'mergeCell').map(cell=>{
+  const [start,end]=cell.attributes.ref.split(':');
+  return [start,Number((end||start).match(/\d+$/)[0])];
+ }));
+ let dir,model,header;
+ for(const row of sheet.rows){
+  for(const c of row.cells.keys()){
+   const label=norm(row.get(c));
+   if(!isDir(label)&&label!=='модель')continue;
+   const heading={c,top:row.n,bottom:mergeEnds.get(letters(c)+row.n)??row.n};
+   if(label==='модель')model=heading;
+   else dir=heading;
+  }
+  if(dir?.bottom>=row.n&&model?.bottom>=row.n){header=row;break;}
+ }
+ const where='На листе «'+sheet.name+'» ';
+ if(!header){
+  const missing=[!dir&&'«Направление»',!model&&'«Модель»'].filter(Boolean);
+  if(missing.length)throw Error(where+'не '+(missing.length===1?'найден заголовок ':'найдены заголовки ')+missing.join(' и ')+'.');
+  throw Error(where+'заголовки «Направление» и «Модель» должны находиться в одной строке шапки.');
+ }
+
+ // Читаем только шапку первого блока направлений, до первой строки данных.
+ // В XLSX значение объединения хранится в левой верхней ячейке. Номер её
+ // столбца учитывает скрытые столбцы, квартальные и промежуточные итоги.
+ const top=Math.min(dir.top,model.top);
+ const dataStart=sheet.rows.find(r=>r.n>header.n&&(norm(r.get(dir.c))||norm(r.get(model.c))))?.n??Infinity;
+ const band=sheet.rows.filter(r=>r.n>=top&&r.n<dataStart);
+ const previous=sheet.rows.find(r=>r.n===top-1);
+ if(previous&&!band.some(r=>[...r.cells.keys()].some(c=>months.includes(norm(r.get(c))))))band.unshift(previous);
+ const wanted=months.slice(0,month), found=new Map();
+ const ytdPattern=new RegExp('^(?:(?:итого|факт|план) +)*'+month+' *(?:мес\\.?|месяцев)$');
+ for(const r of band){
+  for(const c of r.cells.keys()){
+   const label=norm(r.get(c));
+   const isYtd=ytdPattern.test(label);
+   if(!isYtd&&!wanted.includes(label))continue;
+   const key=isYtd?'ytd':label;
+   if(found.has(key)&&found.get(key)!==c)
+    throw Error(where+'неоднозначный заголовок «'+label+'» в столбцах '+letters(found.get(key))+' и '+letters(c)+'.');
+   found.set(key,c);
+  }
+ }
+ const missing=wanted.filter(m=>!found.has(m));
+ if(missing.length)throw Error(where+'в шапке таблицы отсутствуют месяцы ('+missing.join(', ')+').');
+ return {dirCol:dir.c,modelCol:model.c,top,dataStart,cols:wanted.map(m=>found.get(m)),cumulativeCol:found.get('ytd')};
+}
 async function readMeeting(data,month,year) {
  const book=await workbook(data);
  const output=[];
@@ -1565,14 +1613,9 @@ async function readMeeting(data,month,year) {
   const meta=book.sheets.find(s=>norm(s.name)===name);
   if(!meta) throw Error('В книге нужен лист «'+cap(name)+'».');
   const sheet=await book.sheet(meta);
-  const header=sheet.rows.find(r=>isDir(r.get(1))&&norm(r.get(2))==='модель');
-  const periods=sheet.rows.find(r=>r.n===header?.n+1);
-  if(!periods)throw Error('На листе «'+meta.name+'» не найдена строка месяцев.');
-  const sourceYear=sheet.rows.filter(r=>r.n<header.n).map(r=>r.get(1)).join(' ').match(/\b20\d{2}\b/);
+  const {dirCol,modelCol,top,dataStart,cols,cumulativeCol}=meetingLayout(sheet,month);
+  const sourceYear=sheet.rows.filter(r=>r.n<top).map(r=>r.get(dirCol)+' '+r.get(1)).join(' ').match(/\b20\d{2}\b/);
   if(sourceYear&&+sourceYear[0]!==year)throw Error('Год на листе «'+meta.name+'» отличается от выбранного.');
-  const cols=months.slice(0,month).map(m=>[...periods.cells.keys()].find(c=>norm(periods.get(c))===m));
-  if(cols.some(c=>!c))throw Error('На листе «'+meta.name+'» есть пропуск в заголовках месяцев.');
-  const cumulativeCol=[...periods.cells.keys()].find(c=>new RegExp('^(?:(?:итого|факт|план) +)*'+month+' *(?:мес\\.?|месяцев)$').test(norm(periods.get(c))));
   const monthly=Array.from({length:3},()=>meetingModels.map(()=>0));
   const cumulative=Array.from({length:3},()=>meetingModels.map(()=>0));
   const groupCumulative=Array.from({length:3},()=>[null,null]);
@@ -1587,12 +1630,12 @@ async function readMeeting(data,month,year) {
    if(!Number.isInteger(number(v)))throw Error('Ожидалось целое число: '+meta.name+'!'+letters(c)+r.n+'.');
    return number(v);
   }
-  for(const r of sheet.rows.filter(r=>r.n>periods.n)){
-   const label=norm(r.get(1)), desc=norm(r.get(2));
+  for(const r of sheet.rows.filter(r=>r.n>=dataStart)){
+   const label=norm(r.get(dirCol)), desc=norm(r.get(modelCol));
    if(desc==='наз'||desc==='нга'||label==='наз'||label==='нга'||isDir(label)||desc==='всего')break;
    if(label){
     d=direction(label);
-    if(d<0)throw Error('Неизвестное направление на листе «'+meta.name+'»: '+r.get(1)+'.');
+    if(d<0)throw Error('Неизвестное направление в '+meta.name+'!'+letters(dirCol)+r.n+' («'+r.get(dirCol)+'»).');
    }
    if(d<0||!desc)continue;
    if(cumulativeCol&&/^итого.*(?:наз|нга)$/.test(desc)){
@@ -1600,9 +1643,9 @@ async function readMeeting(data,month,year) {
    }
    if(/^итого/.test(desc))continue;
    const i=meetingModels.indexOf(modelNumber(desc));
-   if(i<0)throw Error('Неизвестная модель на листе «'+meta.name+'»: '+r.get(2)+'.');
+   if(i<0)throw Error('Неизвестная модель в '+meta.name+'!'+letters(modelCol)+r.n+' («'+r.get(modelCol)+'»).');
    const key=d+'|'+desc.replace(/валдай|\s/g,'').replace('pro','про');
-   if(present.has(key))throw Error('Модель повторяется в одном направлении: '+r.get(2)+'.');
+   if(present.has(key))throw Error('Модель повторяется в одном направлении в '+meta.name+'!'+letters(modelCol)+r.n+' («'+r.get(modelCol)+'»).');
    present.add(key);
    const current=read(r,selected);
    hasMonth ||= current!==null;
@@ -1651,12 +1694,27 @@ async function updateMeeting(data,source,month,year,preview) {
    if(i===0)offsets.forEach((r,j)=>{put(r,3,sum(p.map(a=>a[j])));put(r,4,sum(f.map(a=>a[j])));});
    if(i===1)p.forEach((row,d)=>offsets.forEach((r,j)=>{put(r+d*8,3,row[j]);put(r+d*8,4,f[d][j]);}));
    if(i===2)plan.ytd.forEach((row,d)=>row.forEach((v,g)=>{put(d+3,2+g*4,v);put(d+3,3+g*4,fact.ytd[d][g]);}));
+   // Excel stores a shared formula only in its first cell. Followers have
+   // the same si and relative references, but their cached values are old.
+   const sharedFormulas=new Map();
+   for(const row of sheet.rows){
+    for(const [c,cell] of row.cells){
+     const f=child(cell,'f');
+     if(f?.attributes?.t==='shared'&&content(f))
+      sharedFormulas.set(f.attributes.si,{r:row.n,c,formula:content(f)});
+    }
+   }
    function calculate(ref,stack=new Set()){
     if(stack.has(ref))throw Error('Цикл в формулах шаблона.');
     const r=Number(ref.match(/\d+/)[0]), c=col(ref);
     const formulaNode=child(sheet.rows[r-1].cells.get(c),'f');
-    const sharedTotal=i===2&&r>=3&&r<=5&&(c===10||c===11)&&formulaNode?.attributes?.t==='shared';
-    const formula=sharedTotal?'SUM('+letters(c-8)+r+','+letters(c-4)+r+')':content(formulaNode);
+    let formula=content(formulaNode);
+    if(!formula&&formulaNode?.attributes?.t==='shared'){
+     const origin=sharedFormulas.get(formulaNode.attributes.si);
+     if(!origin)throw Error('В шаблоне отсутствует общая формула для '+ref+'.');
+     formula=origin.formula.replace(/\b([A-Z]+)(\d+)\b/g,(_,column,row)=>
+      letters(col(column)+c-origin.c)+(Number(row)+r-origin.r));
+    }
     if(!formula)return Number(values[r-1][c-1]||0);
     const next=new Set([...stack,ref]);
     const val=k=>calculate(k,next);
@@ -1709,7 +1767,7 @@ async function updateMeeting(data,source,month,year,preview) {
   const path='ppt/slides/slide'+slide+'.xml';
   let xml=await pack.file(path).async('string');
   if(slide===1)xml=xml.replace('>октябрь<','>'+monthTitle+'<').replace('> 2026 <','> '+year+' <');
-  else xml=xml.replace('Исполнение плановых показателей за октябрь 2026 года','Исполнение плановых показателей за '+month+' мес. '+year+' года');
+  else xml=xml.replace(/Исполнение плановых показателей за (?:октябрь|\d+ (?:месяц(?:а|ев)?|мес\.)) \d{4} года/,'Исполнение плановых показателей за '+month+' мес. '+year+' года');
   pack.file(path,xml);
  }
  return {totals,bytes:await pack.generateAsync({type:'uint8array',compression:'DEFLATE'})};
@@ -1768,8 +1826,12 @@ async function renderMeetingTable(grid,index){
  const canvas=document.createElement('canvas');
  canvas.width=index===2?1800:1200;
  canvas.height=Math.round(canvas.width*[3192462/5356225,5622925/6537325,2285938/9845121][index]);
- const ctx=canvas.getContext('2d'), rowHeight=canvas.height/grid.length;
- const widths=shares.map(w=>w/sum(shares)*canvas.width);
+ // Доля кадра, занятая таблицей в трёх EMF согласованного шаблона.
+ // Прозрачные поля справа и снизу оставляют место соседним объектам слайда.
+ const tableWidth=canvas.width*[.875,.90,.932][index];
+ const tableHeight=canvas.height*[.945,1,.695][index];
+ const ctx=canvas.getContext('2d'), rowHeight=tableHeight/grid.length;
+ const widths=shares.map(w=>w/sum(shares)*tableWidth);
  for(const [r,row] of grid.entries()){
   const header=r<(index===2?2:1), total=/итого|всего/i.test(row[0]+' '+row[1]);
   let x=0;

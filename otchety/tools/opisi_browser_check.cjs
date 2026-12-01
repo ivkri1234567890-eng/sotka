@@ -10,6 +10,7 @@ const { pathToFileURL } = require('node:url');
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
 const root = path.resolve(__dirname, '../..');
+const currentCache = fs.readFileSync(path.join(root, 'otchety/sw.js'), 'utf8').match(/const C='([^']+)'/)[1];
 global.JSZip = require('../jszip.min.js');
 const Zip = global.JSZip;
 const O = require('../opisi-engine.js');
@@ -78,7 +79,7 @@ async function run() {
         assert.doesNotMatch(oldLine, /Копия паспорта/);
         servingPrevious = false;
         await page.evaluate(async () => { const reg = await navigator.serviceWorker.getRegistration(); await reg.update(); });
-        await page.waitForFunction(async () => { const keys = await caches.keys(); return keys.includes('otchety-v10') && !keys.includes('otchety-v9'); });
+        await page.waitForFunction(async name => { const keys = await caches.keys(); return keys.includes(name) && !keys.includes('otchety-v9'); }, currentCache);
         await page.reload();
         if (await page.locator('#pw').isVisible()) {
           await page.locator('#pw').fill(process.env.OPISI_PASSWORD);
@@ -86,7 +87,7 @@ async function run() {
         }
         await page.locator('#opisiMode').click();
         await page.waitForFunction(() => document.getElementById('opFilledMerge').checked);
-        console.log('Upgrade v9 -> v10: new worker activated, old cache removed, existing registry retained PASS');
+        console.log('Upgrade otchety-v9 -> ' + currentCache + ': new worker activated, old cache removed, existing registry retained PASS');
       }
       async function generate() {
         await page.locator('#opFilled').setInputFiles(files);
@@ -114,7 +115,7 @@ async function run() {
         // Localhost is a secure context; production registers the same worker automatically.
         await page.evaluate(async () => { await navigator.serviceWorker.register('sw.js', { scope: './' }); await navigator.serviceWorker.ready; });
         await page.waitForFunction(() => !!navigator.serviceWorker.controller);
-        await page.waitForFunction(async () => (await caches.keys()).includes('otchety-v10'));
+        await page.waitForFunction(async name => (await caches.keys()).includes(name), currentCache);
         await ctx.setOffline(true);
         await page.reload();
         if (await page.locator('#pw').isVisible()) {
