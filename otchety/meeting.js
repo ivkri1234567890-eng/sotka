@@ -217,11 +217,29 @@ async function updateMeeting(data,source,month,year,preview) {
   pack.remove('ppt/media/'+basename+'.emf');
  }
  const monthTitle=months[month-1];
+ // Период в шаблоне может быть за прошлый месяц и записан по-разному: отдельным
+ // прогоном («октябрь»), числом месяцев («10 месяцев») или сокращением («10 мес.»).
+ // Меняем любой месяц и любой год, иначе презентация за прошлый период остаётся
+ // с прежней подписью, хотя таблицы уже пересчитаны на выбранный период.
+ const monthRun=new RegExp('^(\\s*)(?:'+months.join('|')+')(\\s*)$','i');
+ const yearRun=/^(\s*)20\d{2}(\s*)$/;
+ const anyMonth=new RegExp('('+months.join('|')+')','i');
+ const phrase=new RegExp('^([\\s\\S]*?Исполнение плановых показателей\\s+за\\s+)(?:[а-яё]+|\\d+)\\s*(месяцев|месяца|месяц|мес\\.?)(\\s+)20\\d{2}(\\s+г(?:ода|од|\\.)[\\s\\S]*)$','i');
+ const monthWord=n=>{const t=n%100,d=t%10;return t>10&&t<20?'месяцев':d===1?'месяц':d>=2&&d<=4?'месяца':'месяцев'};
+ const retitle=xml=>xml.replace(/(<(?:a:)?t)((?:\s[^>]*)?>)([\s\S]*?)(<\/(?:a:)?t>)/g,(all,open,gt,text,close)=>{
+  let done=null;
+  if(monthRun.test(text))done=text.replace(monthRun,(m,a,b)=>a+monthTitle+b);
+  else if(yearRun.test(text))done=text.replace(yearRun,(m,a,b)=>a+year+b);
+  else{
+   const p=text.match(phrase);
+   if(p)done=p[1]+month+' '+(/^мес\.?$/i.test(p[2])?'мес.':monthWord(month))+p[3]+year+p[4];
+   else if(/20\d{2}/.test(text)&&anyMonth.test(text))done=text.replace(anyMonth,monthTitle).replace(/20\d{2}/,String(year));
+  }
+  return done==null?all:open+gt+done+close});
  for(const slide of [1,2]){
   const path='ppt/slides/slide'+slide+'.xml';
   let xml=await pack.file(path).async('string');
-  if(slide===1)xml=xml.replace('>октябрь<','>'+monthTitle+'<').replace('> 2026 <','> '+year+' <');
-  else xml=xml.replace(/Исполнение плановых показателей за (?:октябрь|\d+ (?:месяц(?:а|ев)?|мес\.)) \d{4} года/,'Исполнение плановых показателей за '+month+' мес. '+year+' года');
+  xml=retitle(xml);
   pack.file(path,xml,{createFolders:false});
  }
  return {totals,bytes:await pack.generateAsync({type:'uint8array',compression:'DEFLATE'})};

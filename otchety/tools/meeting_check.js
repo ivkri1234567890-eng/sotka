@@ -144,5 +144,55 @@ test('в презентации обновляются подпись перио
   const wb = XLSX.read(await pptx.file('ppt/embeddings/Microsoft_Excel_Worksheet.xlsx').async('uint8array'), { type: 'array' });
   assert.equal(wb.Sheets['Таблица'].E3.v, 10);
   assert.equal(wb.Sheets['Таблица'].F3.v, 216);
-  assert.match(await pptx.file('ppt/slides/slide2.xml').async('string'), /за 2 мес\. 2026 года/);
+  assert.match(await pptx.file('ppt/slides/slide2.xml').async('string'), /за 2 месяца 2026 года/);
 });
+
+// Шаблон может быть за прошлый период: подпись обязана обновиться и по месяцу,
+// и по году, и по числу месяцев — иначе таблицы пересчитаны, а период старый.
+async function deck(slide1,slide2){
+ const zip=new app.JSZip();
+ for(const [i,height] of [9,26,6].entries()){
+  const sheet=XLSX.utils.aoa_to_sheet(Array.from({length:height},()=>['строка']));
+  const wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,sheet,'Таблица');
+  const embedded=await app.JSZip.loadAsync(XLSX.write(wb,{type:'buffer',bookType:'xlsx'}));
+  zip.file('ppt/embeddings/Microsoft_Excel_Worksheet'+(i||'')+'.xlsx',await embedded.generateAsync({type:'uint8array'}));
+ }
+ zip.file('ppt/slides/slide1.xml',slide1);
+ zip.file('ppt/slides/slide2.xml',slide2);
+ for(const i of [9,10,11])zip.file('ppt/media/image'+i+'.emf',new Uint8Array());
+ return zip.generateAsync({type:'uint8array'});
+}
+const fake=[{monthly:[[1,2,3,4,5],[6,7,8,9,10],[11,12,13,14,15]],ytd:[[1,2],[3,4],[5,6]]},
+            {monthly:[[1,1,1,1,1],[2,2,2,2,2],[3,3,3,3,3]],ytd:[[1,1],[1,1],[1,1]]}];
+const runs=(...parts)=>parts.map(t=>'<a:t>'+t+'</a:t>').join('');
+for(const [name,slide1,slide2,month,expect1,expect2] of [
+ ['подпись периода: месяц, год и число месяцев',
+  runs('Исполнение плановых показателей за ','сентябрь',' 2025 ','года'),
+  '<a:t>Исполнение плановых показателей за 9 месяцев 2025 года</a:t>',11,
+  /за ноябрь 2026 года/,/за 11 месяцев 2026 года/],
+ ['шаблон с сокращением «мес.» сохраняет сокращение',
+  runs('октябрь 2025'),
+  '<a:t>Исполнение плановых показателей за 10 мес. 2025 года</a:t>',11,
+  /ноябрь 2026/,/за 11 мес\. 2026 года/],
+ ['единственное число месяца',
+  runs('Исполнение плановых показателей за ','декабрь',' 2025 ','года'),
+  '<a:t>Исполнение плановых показателей за 12 месяцев 2025 года</a:t>',1,
+  /за январь 2026 года/,/за 1 месяц 2026 года/],
+ ['месяц и год в одном прогоне',
+  runs('Исполнение плановых показателей за октябрь 2025 года'),
+  '<a:t>Исполнение плановых показателей за 10 месяцев 2025 года</a:t>',3,
+  /за март 2026 года/,/за 3 месяца 2026 года/],
+]){
+ test(name,async()=>{
+  const out=await app.updateMeeting(await deck(slide1,slide2),fake,month,2026,async()=>new Uint8Array());
+  const pptx=await app.JSZip.loadAsync(out.bytes);
+  const t1=await pptx.file('ppt/slides/slide1.xml').async('string');
+  const t2=await pptx.file('ppt/slides/slide2.xml').async('string');
+  const textOf=xml=>[...xml.matchAll(/<(?:a:)?t(?:\s[^>]*)?>([\s\S]*?)<\/(?:a:)?t>/g)].map(m=>m[1]).join('');
+  assert.match(textOf(t1),expect1);
+  assert.match(textOf(t2),expect2);
+  assert.doesNotMatch(textOf(t1),/сентябр|октябр|декабр|2025/);
+  assert.doesNotMatch(textOf(t2),/2025/);
+ });
+}
