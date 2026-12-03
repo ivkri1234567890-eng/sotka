@@ -12,7 +12,7 @@ const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.doc
 if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = document.querySelector('script[src^="pdf.min.js"]').src.replace('pdf.min.js', 'pdf.worker.min.js');
 
 /* ---------- вкладки ---------- */
-const tabs = ['diff', 'sci', 'fmt'];
+const tabs = ['diff', 'sci', 'fmt', 'file'];
 function show(t) {
   for (const x of tabs) { $(x + 'Tab').setAttribute('aria-pressed', x === t); $(x + 'View').hidden = x !== t; }
   try { localStorage.setItem('pom-tab', t); } catch (e) {}

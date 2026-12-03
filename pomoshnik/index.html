@@ -40,7 +40,7 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 <div class="brand">ПОМОЩНИК</div>
 <h1>Документы и тексты</h1>
 <p class="intro">Файлы обрабатываются в браузере и никуда не отправляются. При проверке источников наружу уходят только строки списка литературы — в открытые научные базы Crossref и OpenAlex.</p>
-<nav class="modes" aria-label="Инструмент"><button id="diffTab" aria-pressed="true">Сравнение версий</button><button id="sciTab" aria-pressed="false">Научный текст</button><button id="fmtTab" aria-pressed="false">Оформление по стандарту</button></nav>
+<nav class="modes" aria-label="Инструмент"><button id="diffTab" aria-pressed="true">Сравнение версий</button><button id="sciTab" aria-pressed="false">Научный текст</button><button id="fmtTab" aria-pressed="false">Оформление по стандарту</button><button id="fileTab" aria-pressed="false">Открыть файл</button></nav>
 
 <section id="diffView">
  <div class="panel">
@@ -142,8 +142,79 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
   <button type="button" id="fmtDownload" hidden>Скачать оформленный файл</button>
  </div>
 </section>
+
+<section id="fileView" hidden>
+ <div class="panel">
+  <h2>Просмотр файлов</h2>
+  <label>Загрузите файлы для просмотра или конвертации
+   <div id="fileDrop" style="border:2px dashed var(--line); border-radius:10px; padding:40px 20px; text-align:center; margin-top:6px; background:var(--bg); cursor:pointer;">
+    <div>Перетащите файлы сюда или</div>
+    <button type="button" class="secondary" style="margin-top:12px; width:auto;">Выбрать файлы</button>
+    <input type="file" id="fileInput" multiple accept=".dxf,.ifc,.json,.csv,.xlsx,.xls,.pdf,.svg,.jpg,.jpeg,.png,.zip,.docx,.dwg,.fav,.pln,.pla" style="display:none;">
+   </div>
+  </label>
+  <p class="tip">Поддерживаются: DXF, IFC, JSON, CSV/XLSX/XLS, PDF, SVG/JPG/PNG, ZIP, DOCX. Файлы обрабатываются в браузере.</p>
+  
+  <div id="fileList" style="margin-top:16px; display:none;">
+   <h3 style="margin-bottom:12px;">Загруженные файлы</h3>
+   <ul id="fileItems" class="vers"></ul>
+  </div>
+ </div>
+ 
+ <div class="panel" id="filePreviewPanel" hidden>
+  <h2>Просмотр</h2>
+  <div id="filePreview" style="min-height:400px; border:1px solid var(--line); border-radius:8px; padding:16px; background:var(--panel);"></div>
+  
+  <div class="row" style="margin-top:16px;">
+   <button type="button" id="filePrev" class="mini secondary" disabled>← Пред.</button>
+   <span id="fileNav" style="flex:1; text-align:center; color:var(--muted);"></span>
+   <button type="button" id="fileNext" class="mini secondary" disabled>След. →</button>
+  </div>
+ </div>
+ 
+ <div class="panel" id="fileConvertPanel" hidden>
+  <h2>Конвертация в PDF</h2>
+  <div class="grid2">
+   <label>Формат листа
+    <select id="pdfFormat">
+     <option value="auto">Авто</option>
+     <option value="a4">А4</option>
+     <option value="a3">А3</option>
+     <option value="letter">Letter</option>
+    </select>
+   </label>
+   <label>Ориентация
+    <select id="pdfOrientation">
+     <option value="portrait">Книжная</option>
+     <option value="landscape">Альбомная</option>
+    </select>
+   </label>
+   <label>Поля, мм
+    <input type="number" id="pdfMargin" value="10" min="0" max="50" step="1">
+   </label>
+   <label>Колонтитул
+    <input type="text" id="pdfHeader" placeholder="Дата или название проекта">
+   </label>
+  </div>
+  
+  <div class="row" style="margin-top:16px;">
+   <button type="button" id="convertSingle" class="secondary">Конвертировать текущий</button>
+   <button type="button" id="convertAll">Конвертировать все</button>
+  </div>
+ </div>
+ 
+ <div class="panel" id="fileUnsupportedPanel" hidden>
+  <h2>Формат не поддерживается</h2>
+  <p class="tip">Для просмотра этого формата в браузере нет бесплатной библиотеки. Рекомендуем пересохранить файл в один из поддерживаемых форматов:</p>
+  <ul class="plain">
+   <li>DWG → DXF</li>
+   <li>FAV/PLN/PLA → IFC или PDF</li>
+  </ul>
+ </div>
+</section>
+
 </main>
-<script src="jszip.min.js?v=202611111857"></script><script src="pdf.min.js?v=202611111857"></script><script src="text.js?v=202611111857"></script><script src="diff.js?v=202611111857"></script><script src="refs.js?v=202611111857"></script><script src="format.js?v=202611111857"></script><script src="ui.js?v=202611111857"></script>
+<script src="jszip.min.js?v=202611111857"></script><script src="pdf.min.js?v=202611111857"></script><script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script><script src="https://cdn.jsdelivr.net/npm/mammoth@1.4.21/mammoth.browser.min.js"></script><script src="https://cdn.jsdelivr.net/npm/three-dxf@1.6.0/dist/three-dxf.min.js"></script><script src="https://cdn.jsdelivr.net/npm/web-ifc@0.0.53/web-ifc-api.js"></script><script src="text.js?v=202611111857"></script><script src="diff.js?v=202611111857"></script><script src="refs.js?v=202611111857"></script><script src="format.js?v=202611111857"></script><script src="ui.js?v=202611111857"></script><script src="file-viewer.js"></script>
 <script>
 (()=>{
  const app=document.getElementById('app'),gate=document.getElementById('gate');
