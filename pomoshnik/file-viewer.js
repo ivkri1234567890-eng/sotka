@@ -390,8 +390,137 @@ class FileViewer {
     }
 
     async convertToPDF(allFiles) {
-        // Заглушка для конвертации - реализация требует дополнительных библиотек
-        alert('Конвертация в PDF будет реализована в следующей версии');
+        try {
+            const { jsPDF } = window.jspdf;
+            
+            // Получаем настройки
+            const format = document.getElementById('pdfFormat').value;
+            const orientation = document.getElementById('pdfOrientation').value;
+            const margin = parseInt(document.getElementById('pdfMargin').value);
+            const headerText = document.getElementById('pdfHeader').value.trim();
+            
+            // Определяем формат страницы
+            let pageFormat = 'a4';
+            if (format === 'a3') pageFormat = 'a3';
+            else if (format === 'letter') pageFormat = 'letter';
+            
+            const pdf = new jsPDF({
+                orientation: orientation,
+                unit: 'mm',
+                format: pageFormat
+            });
+            
+            // Добавляем колонтитул если указан
+            if (headerText) {
+                pdf.setFontSize(10);
+                pdf.setTextColor(100);
+                pdf.text(headerText, margin, 10);
+            }
+            
+            const filesToConvert = allFiles ? this.files : [this.files[this.currentIndex]];
+            
+            for (let i = 0; i < filesToConvert.length; i++) {
+                const file = filesToConvert[i];
+                
+                if (i > 0) {
+                    pdf.addPage();
+                }
+                
+                // Добавляем название файла
+                pdf.setFontSize(14);
+                pdf.setTextColor(0);
+                pdf.text(file.name, margin, 20);
+                
+                // Конвертируем в зависимости от типа файла
+                pdf.setFontSize(10);
+                let yPosition = 30;
+                
+                switch (file.extension) {
+                    case 'txt':
+                    case 'json':
+                    case 'csv':
+                        const text = new TextDecoder().decode(file.data);
+                        const lines = pdf.splitTextToSize(text, pdf.internal.pageSize.width - 2 * margin);
+                        pdf.text(lines, margin, yPosition);
+                        break;
+                        
+                    case 'pdf':
+                        // Для PDF просто добавляем информацию
+                        pdf.text(`PDF файл: ${file.name} (${this.formatFileSize(file.size)})`, margin, yPosition);
+                        break;
+                        
+                    case 'xlsx':
+                    case 'xls':
+                    case 'csv':
+                        try {
+                            const data = new Uint8Array(file.data);
+                            const workbook = XLSX.read(data, { type: 'array' });
+                            
+                            workbook.SheetNames.forEach((sheetName, index) => {
+                                if (index > 0) {
+                                    pdf.addPage();
+                                    yPosition = 20;
+                                }
+                                
+                                const worksheet = workbook.Sheets[sheetName];
+                                const html = XLSX.utils.sheet_to_html(worksheet);
+                                const tempDiv = document.createElement('div');
+                                tempDiv.innerHTML = html;
+                                
+                                pdf.text(`Лист: ${sheetName}`, margin, yPosition);
+                                yPosition += 10;
+                                
+                                // Простая таблица
+                                const table = tempDiv.querySelector('table');
+                                if (table) {
+                                    const rows = table.querySelectorAll('tr');
+                                    rows.forEach(row => {
+                                        const cells = row.querySelectorAll('td, th');
+                                        let line = '';
+                                        cells.forEach(cell => {
+                                            line += cell.textContent.trim() + ' | ';
+                                        });
+                                        pdf.text(line, margin, yPosition);
+                                        yPosition += 6;
+                                        
+                                        if (yPosition > pdf.internal.pageSize.height - 20) {
+                                            pdf.addPage();
+                                            yPosition = 20;
+                                        }
+                                    });
+                                }
+                            });
+                        } catch (error) {
+                            pdf.text(`Ошибка обработки Excel: ${error.message}`, margin, yPosition);
+                        }
+                        break;
+                        
+                    case 'docx':
+                        try {
+                            const arrayBuffer = file.data;
+                            const result = await mammoth.convertToHtml({ arrayBuffer });
+                            const lines = pdf.splitTextToSize(result.value, pdf.internal.pageSize.width - 2 * margin);
+                            pdf.text(lines, margin, yPosition);
+                        } catch (error) {
+                            pdf.text(`Ошибка обработки DOCX: ${error.message}`, margin, yPosition);
+                        }
+                        break;
+                        
+                    default:
+                        pdf.text(`Файл ${file.name} (${file.extension})`, margin, yPosition);
+                        pdf.text(`Размер: ${this.formatFileSize(file.size)}`, margin, yPosition + 6);
+                        break;
+                }
+            }
+            
+            // Сохраняем PDF
+            const fileName = allFiles ? 'файлы.pdf' : `${filesToConvert[0].name}.pdf`;
+            pdf.save(fileName);
+            
+        } catch (error) {
+            console.error('Ошибка конвертации в PDF:', error);
+            alert('Ошибка при создании PDF: ' + error.message);
+        }
     }
 }
 
