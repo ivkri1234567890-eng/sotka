@@ -142,7 +142,7 @@ class FileViewer {
             li.className = 'ver';
             li.innerHTML = `
                 <div>
-                    <b>${file.name}</b>
+                    <b>${this.escapeHtml(file.name)}</b>
                     <small>${this.formatFileSize(file.size)} • ${this.getFileTypeName(file.extension)}</small>
                 </div>
                 <div class="verbtns">
@@ -217,12 +217,14 @@ class FileViewer {
                     this.showUnsupported(file);
                     break;
                 default:
-                    this.showText(file);
+                    this.showUnsupported(file);
                     break;
             }
             
-            document.getElementById('filePreviewPanel').hidden = false;
-            document.getElementById('fileConvertPanel').hidden = false;
+            if (document.getElementById('fileUnsupportedPanel').hidden) {
+                document.getElementById('filePreviewPanel').hidden = false;
+                document.getElementById('fileConvertPanel').hidden = false;
+            }
             
         } catch (error) {
             console.error('Error showing file:', error);
@@ -263,87 +265,76 @@ class FileViewer {
             
             workbook.SheetNames.forEach(sheetName => {
                 const worksheet = workbook.Sheets[sheetName];
-                html += `<h4 style="margin:16px 0 8px 0;">${sheetName}</h4>`;
+                html += `<h4 style="margin:16px 0 8px 0;">${this.escapeHtml(sheetName)}</h4>`;
                 html += XLSX.utils.sheet_to_html(worksheet);
             });
             
             html += '</div>';
             preview.innerHTML = html;
         } catch (error) {
-            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка чтения Excel: ${error.message}</p>`;
+            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка чтения Excel: ${this.escapeHtml(error.message)}</p>`;
         }
     }
 
     async showPDF(file) {
         const preview = document.getElementById('filePreview');
-        try {
-            if (typeof pdfjsLib === 'undefined') {
-                throw new Error('PDF.js library not loaded');
-            }
-            
-            const loadingTask = pdfjsLib.getDocument({ data: file.data });
-            const pdf = await loadingTask.promise;
-            
-            // Показываем первую страницу
-            const page = await pdf.getPage(1);
-            const scale = 1.5;
-            const viewport = page.getViewport({ scale });
-            
-            const canvas = document.createElement('canvas');
-            const context = canvas.getContext('2d');
-            canvas.width = viewport.width;
-            canvas.height = viewport.height;
-            
-            await page.render({ canvasContext: context, viewport }).promise;
-            
-            preview.innerHTML = '';
-            preview.appendChild(canvas);
-            
-        } catch (error) {
-            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка чтения PDF: ${error.message}</p>`;
-        }
+        const pdf = await pdfjsLib.getDocument({data: file.data.slice(0), isEvalSupported:false}).promise;
+        if (this.files[this.currentIndex] !== file) { await pdf.destroy(); return; }
+        preview.replaceChildren();
+        const nav = document.createElement('div'), canvas = document.createElement('canvas');
+        const prev = document.createElement('button'), next = document.createElement('button'), label = document.createElement('span');
+        prev.textContent = '←'; next.textContent = '→'; nav.append(prev,label,next); preview.append(nav,canvas);
+        canvas.style.maxWidth = '100%'; let n=1, busy=false;
+        const render = async () => {
+            if(busy) return; busy=true; prev.disabled=next.disabled=true;
+            try { const page=await pdf.getPage(n), viewport=page.getViewport({scale:1.5});
+                canvas.width=Math.ceil(viewport.width); canvas.height=Math.ceil(viewport.height);
+                await page.render({canvasContext:canvas.getContext('2d'),viewport}).promise;
+                label.textContent=` Страница ${n} / ${pdf.numPages} `;
+            } catch(e) { label.textContent=e.message; }
+            finally {busy=false; prev.disabled=n===1; next.disabled=n===pdf.numPages;}
+        };
+        prev.onclick=()=>{if(!busy&&n>1){n--;render();}}; next.onclick=()=>{if(!busy&&n<pdf.numPages){n++;render();}};
+        await render();
     }
 
     showImage(file) {
         const preview = document.getElementById('filePreview');
         try {
-            const blob = new Blob([file.data], { type: file.type });
+            const blob = new Blob([file.data], { type: ({svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg'})[file.extension] });
             const url = URL.createObjectURL(blob);
             
             preview.innerHTML = `
                 <div style="text-align:center;">
-                    <img src="${url}" style="max-width:100%; max-height:500px; border-radius:8px;" alt="${file.name}" onload="URL.revokeObjectURL(this.src)">
-                    <div style="margin-top:12px; color:var(--muted);">${file.name}</div>
+                    <img src="${url}" style="max-width:100%; max-height:500px; border-radius:8px;" alt="${this.escapeHtml(file.name)}" onload="URL.revokeObjectURL(this.src)">
+                    <div style="margin-top:12px; color:var(--muted);">${this.escapeHtml(file.name)}</div>
                 </div>
             `;
         } catch (error) {
-            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка отображения изображения: ${error.message}</p>`;
+            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка отображения изображения: ${this.escapeHtml(error.message)}</p>`;
         }
     }
 
+    async zipEntries(file) {
+        const zip=await JSZip.loadAsync(file.data);
+        const entries=Object.values(zip.files).filter(e=>!e.dir);
+        if(entries.length>200) throw new Error('В архиве более 200 файлов');
+        let total=0;
+        for(const e of entries){const size=e._data?.uncompressedSize; if(!Number.isFinite(size)||size>20*1024*1024) throw new Error('Слишком большое вложение ZIP'); total+=size;}
+        if(total>80*1024*1024) throw new Error('Слишком большой распакованный архив');
+        return entries;
+    }
+    async unpackEntry(entry) {
+        const data=await entry.async('arraybuffer');
+        return {name:entry.name,extension:entry.name.split('.').pop().toLowerCase(),size:data.byteLength,data,type:''};
+    }
     async showZip(file) {
-        const preview = document.getElementById('filePreview');
-        try {
-            if (typeof JSZip === 'undefined') {
-                throw new Error('JSZip library not loaded');
-            }
-            
-            const zip = await JSZip.loadAsync(file.data);
-            let html = '<h4 style="margin-bottom:12px;">Содержимое архива:</h4><ul style="list-style:none;padding:0;">';
-            
-            zip.forEach((relativePath, zipEntry) => {
-                if (!zipEntry.dir) {
-                    html += `<li style="padding:8px 0; border-bottom:1px solid var(--line);">
-                        📄 ${relativePath} <small style="color:var(--muted);">(${this.formatFileSize(zipEntry._data.uncompressedSize)})</small>
-                    </li>`;
-                }
-            });
-            
-            html += '</ul>';
-            preview.innerHTML = html;
-        } catch (error) {
-            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка чтения ZIP: ${error.message}</p>`;
-        }
+        const preview=document.getElementById('filePreview'), entries=await this.zipEntries(file);
+        if(this.files[this.currentIndex]!==file) return;
+        preview.replaceChildren();
+        const title=document.createElement('h4');title.textContent='Содержимое архива';preview.append(title);
+        for(const entry of entries){const button=document.createElement('button');button.textContent='Открыть: '+entry.name;button.style.display='block';
+            button.onclick=async()=>{try{button.disabled=true;const item=await this.unpackEntry(entry);this.files.push(item);await this.showFile(this.files.length-1);}catch(e){alert(e.message);}finally{button.disabled=false;}};preview.append(button);}
     }
 
     async showDocx(file) {
@@ -354,18 +345,18 @@ class FileViewer {
             }
             
             const arrayBuffer = file.data;
-            const result = await mammoth.convertToHtml({ arrayBuffer });
+            const result = await mammoth.extractRawText({ arrayBuffer });
             
             preview.innerHTML = `
                 <div style="background:var(--panel); padding:20px; border-radius:8px; max-height:500px; overflow:auto;">
-                    ${result.value}
+                    <pre style="white-space:pre-wrap">${this.escapeHtml(result.value)}</pre>
                 </div>
                 ${result.messages.length ? `<div style="margin-top:16px; color:var(--muted);">
-                    <small>Замечания: ${result.messages.map(m => m.message).join(', ')}</small>
+                    <small>Замечания: ${this.escapeHtml(result.messages.map(m => m.message).join(', '))}</small>
                 </div>` : ''}
             `;
         } catch (error) {
-            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка чтения DOCX: ${error.message}</p>`;
+            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Ошибка чтения DOCX: ${this.escapeHtml(error.message)}</p>`;
         }
     }
 
@@ -379,7 +370,7 @@ class FileViewer {
                 </div>
             `;
         } catch (error) {
-            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Не удалось прочитать файл как текст: ${error.message}</p>`;
+            preview.innerHTML = `<p style="color:var(--bad);padding:20px;">Не удалось прочитать файл как текст: ${this.escapeHtml(error.message)}</p>`;
         }
     }
 
@@ -390,151 +381,55 @@ class FileViewer {
 
     showError(message) {
         const preview = document.getElementById('filePreview');
-        preview.innerHTML = `<p style="color:var(--bad);padding:20px;">${message}</p>`;
+        preview.innerHTML = `<p style="color:var(--bad);padding:20px;">${this.escapeHtml(message)}</p>`;
     }
 
     // === КОНВЕРТАЦИЯ В PDF ===
 
     async convertToPDF(allFiles) {
-        console.log('Converting to PDF, allFiles:', allFiles);
-        
+        if(this.exporting) return;
+        this.exporting=true;
         try {
-            if (typeof window.jspdf === 'undefined') {
-                throw new Error('jsPDF library not loaded');
-            }
-            
-            const { jsPDF } = window.jspdf;
-            
-            // Получаем настройки
-            const format = document.getElementById('pdfFormat').value;
-            const orientation = document.getElementById('pdfOrientation').value;
-            const margin = parseInt(document.getElementById('pdfMargin').value) || 10;
-            const headerText = document.getElementById('pdfHeader').value.trim();
-            
-            // Определяем формат страницы
-            let pageFormat = 'a4';
-            if (format === 'a3') pageFormat = 'a3';
-            else if (format === 'letter') pageFormat = 'letter';
-            
-            const pdf = new jsPDF({
-                orientation: orientation,
-                unit: 'mm',
-                format: pageFormat
-            });
-            
-            // Добавляем колонтитул если указан
-            if (headerText) {
-                pdf.setFontSize(10);
-                pdf.setTextColor(100);
-                pdf.text(headerText, margin, 10);
-            }
-            
-            const filesToConvert = allFiles ? this.files : [this.files[this.currentIndex]];
-            
-            for (let i = 0; i < filesToConvert.length; i++) {
-                const file = filesToConvert[i];
-                
-                if (i > 0) {
-                    pdf.addPage();
+            const {jsPDF}=window.jspdf;
+            const format=document.getElementById('pdfFormat').value;
+            const orientation=document.getElementById('pdfOrientation').value;
+            const margin=Math.max(0,Math.min(50,Number(document.getElementById('pdfMargin').value)||0));
+            const header=document.getElementById('pdfHeader').value.trim();
+            const pdf=new jsPDF({orientation,format,unit:'mm'});
+            const w=pdf.internal.pageSize.getWidth(),h=pdf.internal.pageSize.getHeight();
+            const width=w-2*margin, height=h-2*margin;
+            let pages=0; const warnings=[];
+            const page=()=>{if(pages++)pdf.addPage();};
+            // Canvas uses the browser's Cyrillic-capable system fonts, no remote font download.
+            const textPages=(name,text)=>{
+                const scale=4, c=document.createElement('canvas');c.width=Math.floor(width*scale);c.height=Math.floor(height*scale);
+                const ctx=c.getContext('2d');const lineHeight=20;let y;
+                const start=()=>{ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.fillStyle='#111';ctx.font='16px Arial, sans-serif';y=20;};
+                const flush=()=>{page();pdf.addImage(c.toDataURL('image/png'),'PNG',margin,margin,width,height);};
+                const line=(str)=>{if(y>c.height-10){flush();start();}ctx.fillText(str,0,y);y+=lineHeight;};
+                const wrap=(str)=>{let part='';for(const ch of str){if(part&&ctx.measureText(part+ch).width>c.width-4){line(part);part='';}part+=ch;}line(part);};
+                start();if(header)wrap(header);wrap(name);line('');for(const row of String(text).split(/\r?\n/))wrap(row);flush();
+            };
+            const imagePage=(canvas)=>{page();const ratio=Math.min(width/canvas.width,height/canvas.height);pdf.addImage(canvas.toDataURL('image/png'),'PNG',margin,margin,canvas.width*ratio,canvas.height*ratio);};
+            const convert=async(file,depth=0)=>{
+                switch(file.extension){
+                    case 'zip': if(depth>=2)throw new Error('Глубина вложенных ZIP превышена');for(const e of await this.zipEntries(file)){const item=await this.unpackEntry(e);await safe(item,depth+1);}break;
+                    case 'txt':case 'csv':case 'json': textPages(file.name,new TextDecoder().decode(file.data));break;
+                    case 'docx': {const result=await mammoth.extractRawText({arrayBuffer:file.data});textPages(file.name,result.value);break;}
+                    case 'xlsx':case 'xls': {const book=XLSX.read(new Uint8Array(file.data),{type:'array'});for(const name of book.SheetNames)textPages(file.name+' — '+name,XLSX.utils.sheet_to_csv(book.Sheets[name]));break;}
+                    case 'pdf': {const source=await pdfjsLib.getDocument({data:file.data.slice(0),isEvalSupported:false}).promise;try{for(let i=1;i<=source.numPages;i++){const p=await source.getPage(i),v=p.getViewport({scale:1.5}),c=document.createElement('canvas');c.width=Math.ceil(v.width);c.height=Math.ceil(v.height);await p.render({canvasContext:c.getContext('2d'),viewport:v}).promise;imagePage(c);}}finally{await source.destroy();}break;}
+                    case 'svg':case 'png':case 'jpg':case 'jpeg': {const mime={svg:'image/svg+xml',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg'}[file.extension];const url=URL.createObjectURL(new Blob([file.data],{type:mime}));try{const img=new Image();img.src=url;await img.decode();const c=document.createElement('canvas');const ratio=Math.min(1,2400/Math.max(img.naturalWidth,img.naturalHeight));c.width=Math.max(1,Math.round(img.naturalWidth*ratio));c.height=Math.max(1,Math.round(img.naturalHeight*ratio));const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);imagePage(c);}finally{URL.revokeObjectURL(url);}break;}
+                    default:throw new Error('Формат не поддерживает экспорт');
                 }
-                
-                // Добавляем название файла
-                pdf.setFontSize(16);
-                pdf.setTextColor(0);
-                pdf.text(file.name, margin, 20);
-                
-                // Конвертируем в зависимости от типа файла
-                pdf.setFontSize(10);
-                let yPosition = 30;
-                
-                switch (file.extension) {
-                    case 'txt':
-                    case 'json':
-                    case 'csv':
-                        const text = new TextDecoder().decode(file.data);
-                        const lines = pdf.splitTextToSize(text, pdf.internal.pageSize.width - 2 * margin);
-                        pdf.text(lines, margin, yPosition);
-                        break;
-                        
-                    case 'pdf':
-                        pdf.text(`PDF файл: ${file.name}`, margin, yPosition);
-                        pdf.text(`Размер: ${this.formatFileSize(file.size)}`, margin, yPosition + 6);
-                        break;
-                        
-                    case 'xlsx':
-                    case 'xls':
-                        try {
-                            const data = new Uint8Array(file.data);
-                            const workbook = XLSX.read(data, { type: 'array' });
-                            
-                            workbook.SheetNames.forEach((sheetName, index) => {
-                                if (index > 0) {
-                                    pdf.addPage();
-                                    yPosition = 20;
-                                }
-                                
-                                const worksheet = workbook.Sheets[sheetName];
-                                const html = XLSX.utils.sheet_to_html(worksheet);
-                                const tempDiv = document.createElement('div');
-                                tempDiv.innerHTML = html;
-                                
-                                pdf.text(`Лист: ${sheetName}`, margin, yPosition);
-                                yPosition += 10;
-                                
-                                // Простая таблица
-                                const table = tempDiv.querySelector('table');
-                                if (table) {
-                                    const rows = table.querySelectorAll('tr');
-                                    rows.forEach(row => {
-                                        const cells = row.querySelectorAll('td, th');
-                                        let line = '';
-                                        cells.forEach(cell => {
-                                            line += cell.textContent.trim() + ' | ';
-                                        });
-                                        pdf.text(line, margin, yPosition);
-                                        yPosition += 6;
-                                        
-                                        if (yPosition > pdf.internal.pageSize.height - 20) {
-                                            pdf.addPage();
-                                            yPosition = 20;
-                                        }
-                                    });
-                                }
-                            });
-                        } catch (error) {
-                            pdf.text(`Ошибка обработки Excel: ${error.message}`, margin, yPosition);
-                        }
-                        break;
-                        
-                    case 'docx':
-                        try {
-                            const arrayBuffer = file.data;
-                            const result = await mammoth.convertToHtml({ arrayBuffer });
-                            const lines = pdf.splitTextToSize(result.value, pdf.internal.pageSize.width - 2 * margin);
-                            pdf.text(lines, margin, yPosition);
-                        } catch (error) {
-                            pdf.text(`Ошибка обработки DOCX: ${error.message}`, margin, yPosition);
-                        }
-                        break;
-                        
-                    default:
-                        pdf.text(`Файл: ${file.name}`, margin, yPosition);
-                        pdf.text(`Тип: ${file.extension}`, margin, yPosition + 6);
-                        pdf.text(`Размер: ${this.formatFileSize(file.size)}`, margin, yPosition + 12);
-                        break;
-                }
-            }
-            
-            // Сохраняем PDF
-            const fileName = allFiles ? 'файлы.pdf' : `${filesToConvert[0].name}.pdf`;
-            pdf.save(fileName);
-            
-            console.log('PDF saved successfully:', fileName);
-            
-        } catch (error) {
-            console.error('Ошибка конвертации в PDF:', error);
-            alert('Ошибка при создании PDF: ' + error.message);
-        }
+            };
+            const safe=async(f,d=0)=>{try{await convert(f,d);}catch(e){warnings.push(f.name+': '+e.message);}};
+            const files=allFiles?[...this.files]:[this.files[this.currentIndex]].filter(Boolean);
+            for(const f of files)await safe(f);
+            if(!pages)throw new Error(warnings.join('\n')||'Нет файлов для экспорта');
+            if(warnings.length)textPages('Пропущенные файлы',warnings.join('\n'));
+            pdf.save(allFiles?'файлы.pdf':files[0].name.replace(/\.[^.]+$/,'')+'-export.pdf');
+            if(warnings.length)alert('Некоторые файлы пропущены: '+warnings.length+'. См. последнюю страницу PDF.');
+        }catch(e){alert('Ошибка при создании PDF: '+e.message);}finally{this.exporting=false;}
     }
 
     // === ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ ===
