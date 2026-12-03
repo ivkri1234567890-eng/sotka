@@ -209,6 +209,8 @@ class FileViewer {
                     this.showText(file);
                     break;
                 case 'dxf':
+                    await this.showDXF(file);
+                    break;
                 case 'ifc':
                 case 'dwg':
                 case 'fav':
@@ -248,6 +250,61 @@ class FileViewer {
             `;
         } catch (error) {
             this.showText(file);
+        }
+    }
+
+    async showDXF(file) {
+        const preview = document.getElementById('filePreview');
+        try {
+            if (typeof ThreeDxf === 'undefined') {
+                throw new Error('ThreeDxf library not loaded');
+            }
+            
+            const text = new TextDecoder().decode(file.data);
+            
+            // Создаем контейнер для 3D просмотра
+            preview.innerHTML = `
+                <div style="text-align:center;padding:20px;">
+                    <h4>Просмотр DXF чертежа</h4>
+                    <div id="dxf-viewer" style="width:100%; height:400px; border:1px solid var(--line); border-radius:8px;"></div>
+                    <div style="margin-top:16px;">
+                        <button id="dxf-fit" class="chip muted" style="margin-right:8px;">Вписать в экран</button>
+                        <button id="dxf-zoom-in" class="chip muted" style="margin-right:8px;">+</button>
+                        <button id="dxf-zoom-out" class="chip muted">-</button>
+                    </div>
+                    <p style="color:var(--muted);margin-top:12px;">
+                        Файл: ${this.escapeHtml(file.name)} • ${this.formatFileSize(file.size)}
+                    </p>
+                </div>
+            `;
+            
+            // Инициализация ThreeDxf
+            const dxfViewer = new ThreeDxf.Viewer(
+                document.getElementById('dxf-viewer'),
+                text,
+                {
+                    width: '100%',
+                    height: '400px',
+                    clearColor: 0xFFFFFF,
+                    fontFamily: 'Arial, sans-serif'
+                }
+            );
+            
+            // Обработчики кнопок
+            document.getElementById('dxf-fit').addEventListener('click', () => dxfViewer.zoomToExtents());
+            document.getElementById('dxf-zoom-in').addEventListener('click', () => dxfViewer.zoomIn());
+            document.getElementById('dxf-zoom-out').addEventListener('click', () => dxfViewer.zoomOut());
+            
+        } catch (error) {
+            console.error('DXF rendering error:', error);
+            preview.innerHTML = `
+                <div style="text-align:center;padding:40px;">
+                    <p style="color:var(--bad);">Ошибка отображения DXF: ${this.escapeHtml(error.message)}</p>
+                    <p style="color:var(--muted);margin-top:12px;">
+                        Файл: ${this.escapeHtml(file.name)} • ${this.formatFileSize(file.size)}
+                    </p>
+                </div>
+            `;
         }
     }
 
