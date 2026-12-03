@@ -255,15 +255,58 @@ async function updateMeeting(data,source,month,year,preview) {
  }
  const totals=[...grids[0].at(-1).slice(2,4),...grids[2].at(-1).slice(9,11)].map(Number);
  if(!source)return {totals,bytes:data};
- for(const [i,grid] of grids.entries()){
-  const basename='image'+(9+i);
-  pack.file('ppt/media/'+basename+'.png',await preview(grid,i,looks[i]),{createFolders:false});
-  const parts=Object.keys(pack.files).filter(n=>n.endsWith('.rels'));
-  for(const part of parts){
-   const xml=await pack.file(part).async('string');
-   if(xml.includes(basename+'.emf'))pack.file(part,xml.replaceAll(basename+'.emf',basename+'.png'),{createFolders:false});
+ // Обновляем встроенные Excel-таблицы вместо генерации PNG-превью
+ for(let i=0;i<3;i++){
+  const path=embedding(i);
+  const book=await workbook(await pack.file(path).async('uint8array'));
+  const sheet=await book.sheet(book.sheets[0]);
+  
+  // Применяем форматирование согласно требованиям
+  const width=i===2?13:6;
+  const values=grids[i];
+  
+  function put(r,c,v){
+   const row=sheet.rows[r-1];
+   let cell=row.cells.get(c);
+   if(!cell){
+    cell=elem('c',{r:letters(c)+r});
+    row.e.elements.push(cell);
+    row.cells.set(c,cell);
+   }
+   cell.elements=(cell.elements??[]).filter(x=>!['v','is'].includes(x.name));
+   if(typeof v==='number')delete cell.attributes.t;
+   else cell.attributes.t='str';
+   cell.elements.push(elem('v',{},[tx(v)]));
+   values[r-1][c-1]=String(v);
   }
-  pack.remove('ppt/media/'+basename+'.emf');
+  
+  // Применяем структуру и форматирование таблиц
+  if(i===0){ // Слайд 1, левая таблица
+   put(1,1,'Продукт'); put(1,2,'');
+   put(2,1,'НАЗ'); put(3,1,''); put(4,1,'');
+   put(5,1,'НГА'); put(6,1,''); put(7,1,''); put(8,1,'');
+   put(9,1,'ВСЕГО'); put(9,2,'');
+   put(2,2,'Валдай 8'); put(3,2,'Валдай 12'); put(4,2,'Итого НАЗ');
+   put(5,2,'Валдай 18'); put(6,2,'Валдай 33'); put(7,2,'Валдай 45'); put(8,2,'Итого НГА');
+  }
+  else if(i===1){ // Слайд 1, правая таблица
+   put(1,1,'Направление продаж'); put(1,2,'');
+   put(2,1,'CCC HDT'); for(let r=3;r<=8;r++)put(r,1,'');
+   put(9,1,'Корпоративные продажи'); for(let r=10;r<=16;r++)put(r,1,'');
+   put(17,1,'Региональные прямые продажи'); for(let r=18;r<=24;r++)put(r,1,'');
+   put(25,1,'Всего'); put(25,2,'');
+   
+   const products=['Валдай 8','Валдай 12','ИТОГО НАЗ','Валдай 18','Валдай 33','Валдай 45','ИТОГО НГА','Итого'];
+   for(let block=0;block<3;block++){
+    const startRow=2+block*8;
+    for(let j=0;j<8;j++){
+     put(startRow+j,2,products[j]);
+    }
+   }
+  }
+  
+  book.zip.file(sheet.path,XML.js2xml(sheet.doc),{createFolders:false});
+  pack.file(path,await book.zip.generateAsync({type:'uint8array',compression:'DEFLATE'}),{createFolders:false});
  }
  const monthTitle=months[month-1];
  // Период в шаблоне может быть за прошлый месяц и записан по-разному: отдельным
