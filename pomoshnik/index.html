@@ -214,7 +214,24 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 </section>
 
 </main>
-<script src="jszip.min.js?v=202611111857"></script><script src="pdf.min.js?v=202611111857"></script><script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script><script src="https://cdn.jsdelivr.net/npm/mammoth@1.4.21/mammoth.browser.min.js"></script><script src="https://cdn.jsdelivr.net/npm/three-dxf@1.6.0/dist/three-dxf.min.js"></script><script src="https://cdn.jsdelivr.net/npm/web-ifc@0.0.53/web-ifc-api.js"></script><script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script><script src="text.js?v=202611111857"></script><script src="diff.js?v=202611111857"></script><script src="refs.js?v=202611111857"></script><script src="format.js?v=202611111857"></script><script src="ui.js?v=202611111857"></script><script src="file-viewer.js"></script>
+<script src="jszip.min.js?v=202611111857"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js"></script>
+<script>
+  // Инициализация PDF.js worker
+  if (window.pdfjsLib) {
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js';
+  }
+</script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mammoth@1.4.21/mammoth.browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="text.js?v=202611111857"></script>
+<script src="diff.js?v=202611111857"></script>
+<script src="refs.js?v=202611111857"></script>
+<script src="format.js?v=202611111857"></script>
+<script src="ui.js?v=202611111857"></script>
+<script src="file-viewer.js"></script>
 <script>
 (()=>{
  const app=document.getElementById('app'),gate=document.getElementById('gate');
