@@ -20,6 +20,10 @@
   const fmt = (v, d) => v.toFixed(d == null ? 0 : d).replace('.', ',');
   const SIZES = { A4: [297, 210], A3: [420, 297], A2: [594, 420] };
 
+  const names = {socket:'Розетка',socket2:'Двойная розетка',socket3:'Тройная розетка',socket4:'Четверная розетка',socket_power:'Силовая розетка',output:'Электровывод',thermostat:'Терморегулятор',switch:'Выключатель',switch_pass:'Проходной выключатель',chandelier:'Люстра',light:'Светильник',spot:'Точечный светильник',walllamp:'Бра',panel:'Электрощит',lan:'Интернет-розетка',tv:'ТВ-розетка',water_c:'Холодная вода',water_h:'Горячая вода',sewer:'Канализация',radiator:'Радиатор',pipe:'Труба',door:'Дверь',window:'Окно',ac:'Кондиционер',power:'Электрика',water:'Водоснабжение'};
+  const pointName = p => names[p.type] || (/^[a-z_0-9]+$/i.test(p.type || '') ? 'Инженерная точка' : p.type) || 'Инженерная точка';
+  const mm = v => v == null || !Number.isFinite(Number(v)) ? '—' : Math.round(Number(v)*1000);
+  const fitText = (v,w,fs) => Math.min(fs, (w-2)/Math.max(1,String(v).length*.65));
   function bbox(pts) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
@@ -62,7 +66,7 @@
 
   /* ---------- анти-наложение: прямоугольники подписей ---------- */
   function box(text, x, y, size, anchor) {
-    const w = String(text).length * size * 0.58, h = size * 1.15;
+    const w = String(text).length * size * 0.72, h = size * 1.35;
     const ax = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
     return { x: ax, y: y - h * 0.82, w, h };
   }
@@ -71,36 +75,42 @@
   /* Разводит подписи: если рамка пересекает препятствие — выносит текст по нормали
      на свободное место, не выпуская его за лист, и дорисовывает полку-выноску. */
   function declash(items, obstacles, page) {
-    const pageW = (page && page.w) || 420, pageH = (page && page.h) || 297;
-    const inside = b => b.x > 2 && b.y > 2 && b.x + b.w < pageW - 2 && b.y + b.h < pageH - 2;
-    const texts = items.filter(i => i.t === 'text' && i.box);
-    const placed = [];
-    for (const t of texts) {
-      let b = t.box, tries = 0, moved = false;
-      const dir = t.out || [0, -1];
-      while (tries < 14 && (obstacles.some(o => hit(b, o)) || placed.some(p => hit(b, p)))) {
-        const step = 1.6 * (tries + 1);
-        const cand = { x: t.box.x + dir[0] * step, y: t.box.y + dir[1] * step, w: t.box.w, h: t.box.h };
-        if (!inside(cand)) break;                      // дальше — за край листа, оставляем как есть
-        b = cand;
-        tries++; moved = true;
+    const bounds = page.bounds || {x: 9, y: 9, w: page.w-18, h: page.h-18};
+    const pad = b => ({x:b.x-.7,y:b.y-.7,w:b.w+1.4,h:b.h+1.4});
+    const inside = (b,r) => b.x>=r.x && b.y>=r.y && b.x+b.w<=r.x+r.w && b.y+b.h<=r.y+r.h;
+    const segments = [];
+    const add = (a,b) => segments.push([a,b]);
+    for (const it of items) {
+      if(it.t==='line') add([it.x1,it.y1],[it.x2,it.y2]);
+      if(it.t==='poly') { for(let j=1;j<it.pts.length;j++) add(it.pts[j-1],it.pts[j]); if(it.close) add(it.pts.at(-1),it.pts[0]); }
+      if(it.t==='rect') { const a=[it.x,it.y],b=[it.x+it.w,it.y],c=[it.x+it.w,it.y+it.h],d=[it.x,it.y+it.h]; add(a,b);add(b,c);add(c,d);add(d,a); }
+      if(it.t==='circle') obstacles.push({x:it.cx-it.r,y:it.cy-it.r,w:2*it.r,h:2*it.r});
+    }
+    // Liang–Barsky: actual segment/rectangle intersection, not its bounding box.
+    function crosses(b,seg) {
+      const [a,z]=seg, dx=z[0]-a[0],dy=z[1]-a[1]; let lo=0,hi=1;
+      for(const [p,q] of [[-dx,a[0]-b.x],[dx,b.x+b.w-a[0]],[-dy,a[1]-b.y],[dy,b.y+b.h-a[1]]]) {
+        if(!p){if(q<0)return false;continue;} const r=q/p;
+        if(p<0)lo=Math.max(lo,r);else hi=Math.min(hi,r); if(lo>hi)return false;
+      } return true;
+    }
+    const placed=items.filter(t=>t.t==='text'&&!t.box).map(t=>pad(box(t.s,t.x,t.y,t.size,t.anchor)));
+    const movable=items.filter(t=>t.t==='text'&&t.box);
+    for(const t of movable) {
+      const origin=[t.x,t.y], limit=t.region||bounds, base=box(t.s,t.x,t.y,t.size,t.anchor);
+      const valid=b=>inside(b,limit)&&!obstacles.some(o=>hit(b,o))&&!placed.some(o=>hit(b,o))&&!segments.some(seg=>crosses(b,seg));
+      let chosen=null; const dir=t.out||[0,-1], angle=Math.atan2(dir[1],dir[0]);
+      for(let r=0;r<=Math.hypot(limit.w,limit.h)&&!chosen;r+=2) {
+        for(let j=0;j<(r?16:1);j++) { const theta=angle+(j%2?1:-1)*Math.ceil(j/2)*Math.PI/8; const dx=r*Math.cos(theta),dy=r*Math.sin(theta); const b=pad({...base,x:base.x+dx,y:base.y+dy}); if(valid(b)){chosen={dx,dy,b};break;} }
       }
-      if (moved) {
-        const ax = t.x, ay = t.y;
-        const bx = dir[0] ? (dir[0] > 0 ? b.x : b.x + b.w) : b.x + b.w / 2;
-        const by = dir[1] ? (dir[1] > 0 ? b.y : b.y + b.h) : b.y + b.h / 2;
-        if (Math.hypot(bx - ax, by - ay) > 2.2) {
-          items.push({ t: 'line', x1: ax, y1: ay, x2: bx, y2: by, w: W_THIN, color: INK.thin, layer: LAYER.DIM });
-          const shelf = dir[0] ? 2.2 : 0;
-          if (dir[0]) items.push({ t: 'line', x1: bx, y1: by, x2: bx + shelf * Math.sign(dir[0]), y2: by, w: W_THIN, color: INK.thin, layer: LAYER.DIM });
-        }
-        t.x = t.box.x === b.x && t.box.y === b.y ? t.x : (dir[0] > 0 ? b.x : dir[0] < 0 ? b.x + b.w : b.x + b.w / 2);
-        t.y = dir[1] > 0 ? b.y + b.h * 0.8 : dir[1] < 0 ? b.y + b.h * 0.8 : t.y;
-        t.box = b;
-        if (t.anchor === 'middle') t.x = b.x + b.w / 2;
-        else if (t.anchor === 'end') t.x = b.x + b.w;
+      if(!chosen){t.layoutWarning=true;placed.push(pad(base));continue;}
+      t.x+=chosen.dx;t.y+=chosen.dy;t.box=box(t.s,t.x,t.y,t.size,t.anchor);placed.push(chosen.b);
+      if(t.source || Math.hypot(chosen.dx,chosen.dy)>1) {
+        const a=t.source||origin, b=chosen.b;
+        const end=[Math.max(b.x,Math.min(a[0],b.x+b.w)),Math.max(b.y,Math.min(a[1],b.y+b.h))];
+        const seg=[a,end];
+        if(!placed.slice(0,-1).some(o=>crosses(o,seg))) {items.push({t:'line',x1:a[0],y1:a[1],x2:end[0],y2:end[1],w:.12,color:INK.thin,layer:t.layer});segments.push(seg);}
       }
-      placed.push(b);
     }
     return items;
   }
@@ -120,7 +130,7 @@
     if (head) {
       let cx = x;
       line(x, cy, x + total, cy);
-      for (const c of cols) { items.push({ t: 'text', x: cx + 0.9, y: cy + lh * 0.72, s: c.title, size: fs, color: INK.wall, layer: LAYER.TEXT }); cx += c.w; }
+      for (const c of cols) { items.push({ t: 'text', x: cx + 0.9, y: cy + lh * 0.72, s: c.title, size: fitText(c.title,c.w,fs), color: INK.wall, layer: LAYER.TEXT }); cx += c.w; }
       cy += lh;
       line(x, cy, x + total, cy);
     }
@@ -129,7 +139,7 @@
       row.forEach((v, i) => {
         const al = cols[i].align || 'start';
         const tx = al === 'middle' ? cx + cols[i].w / 2 : al === 'end' ? cx + cols[i].w - 0.9 : cx + 0.9;
-        items.push({ t: 'text', x: tx, y: cy + lh * 0.72, s: String(v), size: fs, anchor: al, color: INK.wall, layer: LAYER.TEXT });
+        items.push({ t: 'text', x: tx, y: cy + lh * 0.72, s: String(v), size: fitText(v,cols[i].w,fs), anchor: al, color: INK.wall, layer: LAYER.TEXT });
         cx += cols[i].w;
       });
       cy += lh;
@@ -170,15 +180,15 @@
     const room = input.room, hv = heights(room), n = room.pts.length;
     const [PW, PH] = SIZES[input.sheet || 'A3'];
     const M = 16;                                            // поля
-    const tableW = 118;                                      // правая колонка
+    const tableW = 140;                                      // правая колонка
     const drawW = PW - M * 2 - tableW - 8, drawH = PH - M * 2 - 24;
 
     /* Масштаб подбираем так, чтобы чертёж занимал лист: из ряда стандартных
        берём самый крупный, который ещё помещается в поле чертежа. */
     const rb = bbox(room.pts);
-    const needW = rb.w * 1000 / drawW, needH = rb.h * 1000 / drawH;
+    const needW = rb.w * 1000 / (drawW - 30), needH = rb.h * 1000 / (drawH - 30);
     const need = Math.max(needW, needH, 1);
-    const scale = [20, 25, 50, 100, 200].find(s => s >= need) || 200;
+    const scale = [10, 15, 20, 25, 30, 40, 50, 75, 100, 200, 500, 1000].find(s => s >= need) || Math.ceil(need / 100) * 100;
 
     const paper = p => [p[0] * 1000 / scale, p[1] * 1000 / scale];
     const pb = bbox(room.pts.map(paper));
@@ -190,6 +200,7 @@
     const c = room.pts.map(T);
     const cc = centroid(c);
     const areaM2 = area(room.pts);
+    const titleY = (room.points || []).some(p=>p.edge==null && p.x!=null && p.y!=null && Math.hypot(T([p.x,p.y])[0]-cc[0],T([p.x,p.y])[1]-cc[1])<18) ? cc[1]-18 : cc[1];
 
     /* контур стен — толстая линия */
     items.push({ t: 'poly', pts: c, close: true, w: W_WALL, color: INK.wall, layer: LAYER.WALL });
@@ -207,18 +218,18 @@
     }
 
     /* подписи внутри контура */
-    items.push({ t: 'text', x: cc[0], y: cc[1] - 9.5, s: 'ПОМЕЩЕНИЕ', size: 2.4, anchor: 'middle', color: INK.note, layer: LAYER.TEXT });
-    items.push({ t: 'text', x: cc[0], y: cc[1], s: String(room.name || '1'), size: 6.5, anchor: 'middle', color: INK.wall, layer: LAYER.TEXT });
-    items.push({ t: 'text', x: cc[0], y: cc[1] + 5.4, s: 'S = ' + fmt(areaM2, 2) + ' м²', size: 3, anchor: 'middle', color: INK.wall, layer: LAYER.TEXT });
+    items.push({ t: 'text', x: cc[0], y: titleY - 9.5, s: 'ПОМЕЩЕНИЕ', size: 2.4, anchor: 'middle', color: INK.note, layer: LAYER.TEXT });
+    items.push({ t: 'text', x: cc[0], y: titleY, s: String(room.name || '1'), size: 6.5, anchor: 'middle', color: INK.wall, layer: LAYER.TEXT });
+    items.push({ t: 'text', x: cc[0], y: titleY + 5.4, s: 'S = ' + fmt(areaM2, 2) + ' м²', size: 3, anchor: 'middle', color: INK.wall, layer: LAYER.TEXT });
 
     /* отметки высот углов h1..hn */
     hv.forEach((h, i) => {
       const v = c[i], nx = v[0] - cc[0], ny = v[1] - cc[1], L = Math.hypot(nx, ny) || 1;
-      const d = 4.2;
+      const d = -7;
       const px = v[0] - nx / L * d, py = v[1] - ny / L * d;
       const s = 'h' + sub(i + 1) + '=' + h;
-      const t = { t: 'text', x: px, y: py, s, size: 2.2, anchor: 'middle', color: INK.wall, layer: LAYER.H, box: box(s, px, py, 2.2, 'middle'), out: [-nx / L, -ny / L] };
-      items.push({ t: 'line', x1: v[0], y1: v[1], x2: px, y2: py, w: 0.12, color: INK.thin, layer: LAYER.H });
+      const t = { t: 'text', x: px, y: py, s, size: 2.2, anchor: 'middle', color: INK.wall, layer: LAYER.H, box: box(s, px, py, 2.2, 'middle'), out: [nx / L, ny / L] };
+      t.source = v;
       items.push(t);
     });
 
@@ -228,7 +239,7 @@
       const a = c[i], q = c[(i + 1) % n];
       const mx = (a[0] + q[0]) / 2, my = (a[1] + q[1]) / 2;
       const nx = mx - cc[0], ny = my - cc[1], L = Math.hypot(nx, ny) || 1;
-      const off = 7.5, ox2 = nx / L * off, oy2 = ny / L * off;
+      const off = dist(a,q)<30 ? 12 + (i%3)*5 : 7.5, ox2 = nx / L * off, oy2 = ny / L * off;
       const a2 = [a[0] + ox2, a[1] + oy2], q2 = [q[0] + ox2, q[1] + oy2];
       items.push({ t: 'line', x1: a2[0], y1: a2[1], x2: q2[0], y2: q2[1], w: W_THIN, color: INK.dim, layer: LAYER.DIM });
       items.push({ t: 'line', x1: a[0], y1: a[1], x2: a2[0], y2: a2[1], w: 0.1, color: INK.faint, layer: LAYER.DIM });
@@ -266,7 +277,7 @@
       const s = mark;
       items.push({ t: 'text', x: lx, y: ly, s, size: 2.3, anchor: 'middle', color: INK.wall, layer: LAYER.OPEN, box: box(s, lx, ly, 2.3, 'middle'), out: [nx / LL, ny / LL] });
       opRows.push([mark, o.type === 'door' ? 'дверь' : 'окно', Math.round((o.w || 0) * 1000) + ' × ' + Math.round((o.h || 2.1) * 1000),
-        o.type === 'window' ? Math.round((o.sill || 0.9) * 1000) : '—', o.open || '—']);
+        o.type === 'window' ? mm(o.sill) : '—', o.open || '—']);
     });
 
     /* инженерные точки */
@@ -274,13 +285,15 @@
     (room.points || []).forEach((p, i) => {
       const e = (room.edges || [])[p.edge] || {};
       const a = room.pts[p.edge], q = room.pts[(p.edge + 1) % n];
-      const L = e.len || dist(a, q);
-      const t = Math.max(0, Math.min(1, (p.offset || 0) / L));
-      const w = T([a[0] + (q[0] - a[0]) * t, a[1] + (q[1] - a[1]) * t]);
+      const L = a && q ? (e.len || dist(a,q)) : 0;
+      const t = L ? Math.max(0, Math.min(1, (p.offset || 0) / L)) : 0;
+      const w = p.edge == null ? (p.x != null && p.y != null ? T([p.x,p.y]) : null) : T([a[0]+(q[0]-a[0])*t,a[1]+(q[1]-a[1])*t]);
+      const mark = 'Т-' + (i+1);
+      ptRows.push([mark, pointName(p), p.edge == null ? '—' : p.edge+1, mm(p.offset), mm(p.height)]);
+      if (!w) return;
       mepSymbol(p.group || p.type || 'power', w[0], w[1], items);
-      const mark = 'Т-' + (i + 1);
-      items.push({ t: 'text', x: w[0] + 2.8, y: w[1] - 1.6, s: mark, size: 2, color: INK.wall, layer: LAYER.MEP });
-      ptRows.push([mark, p.label || p.type || 'точка', Math.round((p.offset || 0) * 1000), Math.round((p.height || 0) * 1000)]);
+      items.push({ t: 'text', x: w[0] + 2.8, y: w[1] - 1.6, s: mark, size: 2.4, color: INK.wall, layer: LAYER.MEP, box: box(mark,w[0]+2.8,w[1]-1.6,2.4,'start'), out:[1,-0.5] });
+
     });
 
     /* правая колонка: таблицы, легенда и штамп */
@@ -289,19 +302,19 @@
     const stampTop = PH - M - 36;
     let ty = M;
     const hs = heightStats(hv);
-    const t1 = table(tx0, ty, [{ title: '№', w: 9 }, { title: 'Наименование', w: 46 }, { title: 'S, м²', w: 20, align: 'end' }, { title: 'P, мм', w: 20, align: 'end' }, { title: 'H min–max', w: 23, align: 'end' }],
+    const t1 = table(tx0, ty, [{ title: '№', w: 9 }, { title: 'Наименование', w: 44 }, { title: 'S, м²', w: 20, align: 'end' }, { title: 'P, мм', w: 20, align: 'end' }, { title: 'Высота, мм', w: 35, align: 'end' }],
       [['1', room.name || 'Помещение', fmt(areaM2, 2), String(Math.round(((room.edges || []).reduce((s, e) => s + (e.len || 0), 0)) * 1000)), hs.min + '–' + hs.max]],
-      { title: 'Экспликация помещений', grid: true, size: 2.1, rowH: 4.2 });
+      { title: 'Экспликация помещений', grid: true, size: 2.6, rowH: 5.2 });
     side.push(...t1.items); ty += t1.h + 6;
 
     if (opRows.length) {
       const t2 = table(tx0, ty, [{ title: 'Марка', w: 13 }, { title: 'Тип', w: 15 }, { title: 'Ш × В', w: 24, align: 'end' }, { title: 'Подок., мм', w: 22, align: 'end' }, { title: 'Откр.', w: 18 }], opRows,
-        { title: 'Ведомость проёмов', grid: true, size: 2.1, rowH: 4.2 });
+        { title: 'Ведомость проёмов', grid: true, size: 2.6, rowH: 5.2 });
       side.push(...t2.items); ty += t2.h + 6;
     }
     if (ptRows.length) {
-      const t3 = table(tx0, ty, [{ title: 'Марка', w: 13 }, { title: 'Тип', w: 30 }, { title: 'От угла, мм', w: 26, align: 'end' }, { title: 'От пола, мм', w: 25, align: 'end' }], ptRows,
-        { title: 'Экспликация инженерных точек', grid: true, size: 2.1, rowH: 4.2 });
+      const t3 = table(tx0, ty, [{ title: 'Марка', w: 13 }, { title: 'Наименование', w: 54 }, { title: 'Стена', w: 15 }, { title: 'От угла, мм', w: 27, align: 'end' }, { title: 'От пола, мм', w: 29, align: 'end' }], ptRows,
+        { title: 'Экспликация инженерных точек', grid: true, size: 2.6, rowH: 5.2 });
       side.push(...t3.items); ty += t3.h + 6;
     }
 
@@ -322,11 +335,11 @@
     side.push(...st.items);
 
     /* подписи чертежа разводим с учётом таблиц и штампа */
-    const textObstacles = obstacles.concat([
+    const textObstacles = [
       { x: tx0 - 2, y: M - 2, w: (PW - M + 2) - (tx0 - 2), h: (ty + 2) - (M - 2) },
       { x: PW - M - tableW + 2, y: stampTop, w: tableW, h: 40 },
-    ]);
-    declash(items, textObstacles, { w: PW, h: PH });
+    ];
+    declash(items, textObstacles, { w: PW, h: PH, bounds:{x:10,y:10,w:tx0-14,h:PH-20} });
 
     /* рамка листа */
     side.push({ t: 'rect', x: M / 2, y: M / 2, w: PW - M, h: PH - M, sw: 0.5, line: INK.wall });
@@ -384,8 +397,8 @@
       const hL = hv[i], hR = hv[(i + 1) % n];
       /* внутри ячейки: 8 мм на заголовок, 6 мм на подпись длины снизу, 8 мм запаса */
       const wAvail = cellW - 26, hAvail = Math.max(20, cellH - 26);
-      const kx = Math.min(wAvail / Math.max(lenMm, 1), 0.09);
-      const ky = Math.min(hAvail / Math.max(hMax, 1), 0.09);
+      const kx = Math.min(wAvail / Math.max(lenMm, 1), hAvail / Math.max(hMax, 1), 0.09);
+      const ky = kx;
       const wD = lenMm * kx, hLd = hL * ky, hRd = hR * ky;
 
       items.push({ t: 'text', x: x0, y: y0 + 3, s: 'Развёртка стены №' + (i + 1), size: 2.9, color: INK.wall, layer: LAYER.TEXT });
@@ -403,35 +416,28 @@
       items.push({ t: 'text', x: bx + 7.5, y: baseY - hRd / 2, s: String(hR), size: 2.2, anchor: 'middle', rot: -90, color: INK.wall, layer: LAYER.H });
       items.push({ t: 'text', x: (ax + bx) / 2, y: baseY + 4.5, s: String(lenMm), size: 2.2, anchor: 'middle', color: INK.wall, layer: LAYER.DIM });
 
+      const region={x:x0+1,y:y0+8,w:cellW-2,h:cellH-9};
       /* проёмы на этой стене */
       (room.openings || []).filter(o => o.edge === i).forEach(o => {
         const ow = (o.w || 0.9) * 1000 * kx, oh = (o.h || 2.1) * 1000 * ky;
         const off = (o.offset || 0) * 1000 * kx;
-        const sill = o.type === 'window' ? (o.sill || 0.9) * 1000 * ky : 0;
+        const sill = o.type === 'window' ? (o.sill ?? 0) * 1000 * ky : 0;
         const rx = ax + off, ry = baseY - sill - oh;
         items.push({ t: 'rect', x: rx, y: ry, w: ow, h: oh, sw: W_THIN, line: INK.wall });
-        items.push({ t: 'text', x: rx + ow / 2, y: ry - 1.2, s: Math.round((o.w || 0) * 1000) + '×' + Math.round((o.h || 2.1) * 1000), size: 1.9, anchor: 'middle', color: INK.note, layer: LAYER.OPEN });
+        const label=Math.round((o.w || 0)*1000)+'×'+Math.round((o.h || 2.1)*1000); const lx=rx+ow/2,ly=ry-2; items.push({t:'text',x:lx,y:ly,s:label,size:2.1,anchor:'middle',color:INK.note,layer:LAYER.OPEN,box:box(label,lx,ly,2.1,'middle'),out:[0,-1],region,source:[lx,ry]});
       });
+      (room.points || []).forEach((p,j)=>{if(p.edge!==i || p.height==null || p.offset==null) return; const x=ax+p.offset*1000*kx,y=baseY-p.height*1000*ky; if(x<ax||x>bx||y<baseY-Math.max(hLd,hRd)||y>baseY)return; mepSymbol(p.group||p.type,x,y,items); const mark='Т-'+(j+1); items.push({t:'text',x:x+2,y:y-2,s:mark,size:1.9,color:INK.wall,layer:LAYER.MEP,box:box(mark,x+2,y-2,1.9),out:[1,-1],region,source:[x,y]});});
     }
 
     /* штамп и рамка */
     const st = stamp(PW - M - 150, PH - M - 36, 148, {
       project: input.project && input.project.name, room: room.name, date: input.project && input.project.date,
-      master: input.project && input.project.master, scale: '1:' + (input.scale || 50), sheetNo: input.sheetNo, total: input.totalSheets,
+      master: input.project && input.project.master, scale: 'По размерам', sheetNo: input.sheetNo, total: input.totalSheets,
     });
     items.push(...st.items);
     items.push({ t: 'rect', x: M / 2, y: M / 2, w: PW - M, h: PH - M, sw: 0.5, line: INK.wall });
 
-    /* подписи разводим, препятствия — контуры развёрток и штамп */
-    const obstacles = [];
-    for (const it of items) {
-      if (it.t === 'poly' || it.t === 'rect') {
-        const xs = it.t === 'poly' ? it.pts.map(p => p[0]) : [it.x, it.x + it.w];
-        const ys = it.t === 'poly' ? it.pts.map(p => p[1]) : [it.y, it.y + it.h];
-        obstacles.push({ x: Math.min(...xs) - 1, y: Math.min(...ys) - 1, w: Math.max(...xs) - Math.min(...xs) + 2, h: Math.max(...ys) - Math.min(...ys) + 2 });
-      }
-    }
-    declash(items, obstacles, { w: PW, h: PH });
+    declash(items, [], { w: PW, h: PH });
 
     return { w: PW, h: PH, items, meta: { kind: 'elev', room: room.name, heights: heightStats(hv) } };
   }
@@ -488,7 +494,7 @@
     for (const it of page.items) {
       if (it.t === 'line') out.push('<line x1="' + r1(it.x1) + '" y1="' + r1(it.y1) + '" x2="' + r1(it.x2) + '" y2="' + r1(it.y2) + '" stroke="' + (it.color || INK.wall) + '" stroke-width="' + (it.w || W_THIN) + '"' + (it.dash ? ' stroke-dasharray="' + it.dash + '"' : '') + '/>');
       else if (it.t === 'poly') out.push('<polygon points="' + it.pts.map(p => r1(p[0]) + ',' + r1(p[1])).join(' ') + '" fill="' + (it.fill || 'none') + '" stroke="' + (it.color || INK.wall) + '" stroke-width="' + (it.w || W_THIN) + '"' + (it.dash ? ' stroke-dasharray="' + it.dash + '"' : '') + '/>');
-      else if (it.t === 'rect') out.push('<rect x="' + r1(it.x) + '" y="' + r1(it.y) + '" width="' + r1(it.w) + '" height="' + r1(it.h) + '" fill="' + (it.fill || 'none') + '" stroke="' + (it.line || INK.wall) + '" stroke-width="' + (it.sw || W_THIN) + '"' + (it.dash ? ' stroke-dasharray="' + it.dash + '"' : '') + '/>');
+      else if (it.t === 'rect') out.push('<rect x="' + r1(it.x) + '" y="' + r1(it.y) + '" width="' + r1(it.w) + '" height="' + r1(it.h) + '" fill="' + (it.fill || 'none') + '" stroke="' + (it.line === false ? 'none' : (it.line || INK.wall)) + '" stroke-width="' + (it.sw || W_THIN) + '"' + (it.dash ? ' stroke-dasharray="' + it.dash + '"' : '') + '/>');
       else if (it.t === 'circle') out.push('<circle cx="' + r1(it.cx) + '" cy="' + r1(it.cy) + '" r="' + r1(it.r) + '" fill="' + (it.fill || 'none') + '" stroke="' + (it.color || INK.wall) + '" stroke-width="' + (it.sw || W_THIN) + '"/>');
       else if (it.t === 'text') out.push('<text x="' + r1(it.x) + '" y="' + r1(it.y) + '" font-family="Roboto,system-ui,sans-serif" font-size="' + (it.size || 2.5) + '" fill="' + (it.color || INK.wall) + '"' + (it.anchor ? ' text-anchor="' + it.anchor + '"' : '') + (it.rot ? ' transform="rotate(' + it.rot + ' ' + r1(it.x) + ' ' + r1(it.y) + ')"' : '') + '>' + esc(it.s) + '</text>');
     }
@@ -577,6 +583,6 @@
 
   const sub = d => String(d).replace(/[0-9]/g, ch => '₀₁₂₃₄₅₆₇₈₉'[+ch]);
 
-  window.ProSheets = { planSheet, elevSheet, heights, heightStats, svg, dxf, LAYER, table, stamp, declash, box, mepSymbol };
+  window.ProSheets = { pointName, mm, planSheet, elevSheet, heights, heightStats, svg, dxf, LAYER, table, stamp, declash, box, mepSymbol };
 })();
 

@@ -60,9 +60,10 @@
     const hv = proHeights(r);
     const edges = shape.segments.map(s => ({ len: s.length, curve: s.curve || 0, radius: s.radius || 0 }));
     const cut = i => Math.max(0, Math.min(n - 1, i));
+    const measured = v => v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v);
     const points = (r.points || []).map(pt => ({
-      type: pt.type, label: pt.label || '', edge: cut((Number(pt.wall) || 1) - 1),
-      offset: Number(pt.offset) || 0, height: Number(pt.h) || 0,
+      type: pt.type, label: pt.label || '', edge: pt.wall == null ? null : cut(Number(pt.wall) - 1), x: measured(pt.x), y: measured(pt.y),
+      offset: measured(pt.offset), height: measured(pt.height ?? pt.h),
     }));
     /* инженерные точки объекта, привязанные к стенам этой комнаты */
     if (p && Array.isArray(p.engineering)) {
@@ -75,7 +76,7 @@
         const off = e.end ? seg.length - e.offset : e.offset;
         points.push({
           type: e.type, label: e.type || 'точка', group: e.group,
-          edge: wi, offset: off, height: Math.round((Number(e.height) || 0) * 1000),
+          edge: wi, offset: off, height: measured(e.height),
         });
       }
     }
@@ -84,7 +85,7 @@
       pts, edges, heights: hv, hM: Number(r.h) || 2.7,
       openings: (r.ops || []).map(o => ({
         type: o.type, edge: cut((Number(o.wall) || 1) - 1),
-        offset: Number(o.offset) || 0, w: Number(o.w) || 0.9, h: Number(o.h) || 2.05, sill: Number(o.sill) || 0.9,
+        offset: Number(o.offset) || 0, w: Number(o.w) || 0.9, h: Number(o.h) || 2.05, sill: measured(o.sill),
       })),
       points,
     };
@@ -100,8 +101,8 @@
     const rooms = proRooms(p), project = proProject(p);
     if (!rooms.length) return [];
     const pages = [titlePage(project, rooms)];
-    rooms.forEach(r => pages.push(ProSheets.planSheet({ project, room: proRoomInput(r, p), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 0 })));
-    rooms.forEach(r => pages.push(ProSheets.elevSheet({ project, room: proRoomInput(r, p), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 0 })));
+    rooms.forEach(r => pages.push(ProSheets.planSheet({ project, room: proRoomInput(r, p), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 1 + rooms.length * 2 })));
+    rooms.forEach(r => pages.push(ProSheets.elevSheet({ project, room: proRoomInput(r, p), scale: 50, sheet: 'A3', sheetNo: pages.length + 1, totalSheets: 1 + rooms.length * 2 })));
     pages.forEach((pg, i) => { pg.total = pages.length; pg.no = i + 1; });
     return pages;
   }
@@ -119,8 +120,10 @@
     const t = ProSheets.table(30, 120, [{ title: '№', w: 14 }, { title: 'Помещение', w: 92 }, { title: 'S, м²', w: 34, align: 'end' }, { title: 'P, мм', w: 36, align: 'end' }, { title: 'H min–max, мм', w: 46, align: 'end' }, { title: 'H ср., мм', w: 34, align: 'end' }],
       rows, { title: 'Сводная экспликация по объекту', grid: true, size: 3, rowH: 6.4 });
     items.push(...t.items);
+    items.push({t:'text',x:30,y:110,s:'Общая площадь: '+rooms.reduce((a,r)=>a+doGeo(r).floor,0).toFixed(2).replace('.',',')+' м²',size:4,color:'#111'});
+    if (120+t.h+18<230) items.push({t:'text',x:30,y:120+t.h+12,s:'Содержание: титул — 1; планы — 2–'+(rooms.length+1)+'; развёртки — '+(rooms.length+2)+'–'+(rooms.length*2+1),size:3.2,color:'#111'});
     items.push({ t: 'text', x: 30, y: 250, s: 'Состав: планы помещений, развёртки стен, экспликации, ведомости проёмов и инженерных точек.', size: 3.2, color: '#333', layer: 'TEXT' });
-    items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб 1:50', size: 3.2, color: '#333', layer: 'TEXT' });
+    items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб указан на листах', size: 3.2, color: '#333', layer: 'TEXT' });
     items.push({ t: 'text', x: 30, y: 272, s: 'Расчёт стоимости работ и материалов в документ не входит.', size: 3, color: '#555', layer: 'TEXT' });
     return { w: PW, h: PH, items, meta: { kind: 'title' } };
   }
@@ -134,6 +137,11 @@
     return '\ufeff' + rows.map(r => r.map(v => String(v).replace(/;/g, ',')).join(';')).join('\r\n');
   }
 
+  function engineeringCSV(p) {
+    const rows=[['Марка','Наименование','Помещение','Стена','От угла, мм','От пола, мм','Примечание']];
+    proRooms(p).forEach(r=>proRoomInput(r,p).points.forEach((pt,i)=>rows.push(['Т-'+(i+1),ProSheets.pointName(pt),r.name,pt.edge==null?'—':pt.edge+1,ProSheets.mm(pt.offset),ProSheets.mm(pt.height),pt.label||''])));
+    return '\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
+  }
   /* ---------- файлы ---------- */
   const dl = (name, data, type) => {
     const blob = data instanceof Blob ? data : new Blob([data], { type: type || 'application/octet-stream' });
@@ -304,24 +312,26 @@
       set('Готовлю ' + String(m).toUpperCase() + '…');
       const name = safe(p.name || 'Объект');
       if (m === 'pdf') { dl(name + ' — обмерный чертёж.pdf', await proPdfBytes(p), 'application/pdf'); set('PDF сохранён.'); return; }
-      if (m === 'dxf') { dl(name + ' — план.dxf', ProSheets.dxf(proPages(p)), 'application/dxf'); set('DXF сохранён: слои WALLS, DIMENSIONS, OPENINGS, MEP_POINTS, HEIGHTS, TEXT.'); return; }
+      if (m === 'dxf') { dl(name + ' — план.dxf', eval('planDXF')(p), 'application/dxf'); set('DXF сохранён: слои WALLS, DIMENSIONS, OPENINGS, MEP_POINTS, HEIGHTS, TEXT.'); return; }
       if (m === 'ifc') { dl(name + ' — модель.ifc', eval('planIFC')(p), 'model/ifc'); set('IFC сохранён — открывается в ArchiCAD и Revit.'); return; }
       if (m === 'svg') { dl(name + ' — листы.svg', proPages(p).map(pg => ProSheets.svg(pg)).join('\n'), 'image/svg+xml'); set('SVG сохранён.'); return; }
       if (m === 'csv') { dl(name + ' — экспликация.csv', proCSV(p), 'text/csv;charset=utf-8'); set('CSV сохранён, без сметных разделов.'); return; }
       if (m === 'zip') {
         const zip = new JSZip();
         zip.file('drawings.pdf', await proPdfBytes(p));
-        zip.file('plan.dxf', ProSheets.dxf(proPages(p)));
+        zip.file('plan.dxf', eval('planDXF')(p));
+        zip.file('drawing-sheets.dxf', ProSheets.dxf(proPages(p)));
         zip.file('model.ifc', eval('planIFC')(p));
         zip.file('project.json', eval('studioJSON')(p));
         zip.file('explication.csv', proCSV(p));
+        zip.file('engineering.csv', engineeringCSV(p));
         const folder = zip.folder('sheets');
         proPages(p).forEach((pg, i) => folder.file('sheet-' + (i + 1) + '.svg', ProSheets.svg(pg)));
         zip.file('manifest.json', JSON.stringify({
           app: 'Замер', exported: new Date().toISOString(), project: p.name || '',
           formats: {
             'drawings.pdf': { status: 'ok', note: 'векторный PDF, кириллица встроенным шрифтом' },
-            'plan.dxf': { status: 'ok', note: 'DXF AC1015, мм, слои WALLS/DIMENSIONS/OPENINGS/MEP_POINTS/HEIGHTS/TEXT' },
+            'plan.dxf': { status: 'ok', note: 'Общий план в реальных миллиметрах; листы отдельно в drawing-sheets.dxf' },
             'model.ifc': { status: 'ok', note: 'IFC для ArchiCAD и Revit' },
             'project.json': { status: 'ok', note: 'данные проекта' },
             'explication.csv': { status: 'ok', note: 'экспликация помещений, без смет' },
@@ -408,6 +418,6 @@
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
-  window.ProDocs = { proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, vDocs };
+  window.ProDocs = { proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, vDocs };
 })();
 

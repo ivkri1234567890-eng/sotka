@@ -86,7 +86,7 @@
   const num = v => (Math.round(v * 100) / 100).toString();
   const rgb = c => {
     if (!c) return '0 0 0';
-    const m = /^#?([0-9a-f]{6})$/i.exec(String(c));
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(c).replace(/^#([0-9a-f])([0-9a-f])([0-9a-f])$/i, '#$1$1$2$2$3$3'));
     if (!m) return '0 0 0';
     const v = parseInt(m[1], 16);
     return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255].map(x => (Math.round(x * 1000) / 1000)).join(' ');
@@ -98,7 +98,7 @@
     const X = x => num(x * MM), Y = y => num((H - y) * MM);
     for (const it of page.items) {
       if (!it) continue;
-      const sw = it.w != null ? it.w : (it.sw != null ? it.sw : 0.2);
+      const sw = (it.t === 'rect' || it.t === 'circle' ? (it.sw ?? 0.2) : (it.w ?? 0.2)) * MM;
       if (it.t === 'line') {
         out.push('q', '0.5 w'.replace('0.5', num(sw)), it.dash ? '[' + it.dash + '] 0 d' : '[] 0 d', rgb(it.color) + ' RG',
           X(it.x1) + ' ' + Y(it.y1) + ' m', X(it.x2) + ' ' + Y(it.y2) + ' l', 'S', 'Q');
@@ -132,9 +132,9 @@
         else if (it.anchor === 'end') ax = -w;
         const x0 = it.x + ax, y0 = it.y;
         if (it.rot) {
-          const a = it.rot * Math.PI / 180, c = Math.cos(a), si = Math.sin(a);
-          out.push('q', num(c) + ' ' + num(si) + ' ' + num(-si) + ' ' + num(c) + ' ' + X(x0) + ' ' + Y(y0) + ' cm');
-          out.push('BT', '/' + font.name + ' ' + num(size * MM) + ' Tf', rgb(it.color) + ' rg', '0 0 Td', '<' + hexGlyphs(font, it.s) + '> Tj', 'ET', 'Q');
+          const a = -it.rot * Math.PI / 180, c = Math.cos(a), si = Math.sin(a);
+          out.push('q', num(c) + ' ' + num(si) + ' ' + num(-si) + ' ' + num(c) + ' ' + X(it.x) + ' ' + Y(it.y) + ' cm');
+          out.push('BT', '/' + font.name + ' ' + num(size * MM) + ' Tf', rgb(it.color) + ' rg', num(ax * MM) + ' 0 Td', '<' + hexGlyphs(font, it.s) + '> Tj', 'ET', 'Q');
         } else {
           out.push('BT', '/' + font.name + ' ' + num(size * MM) + ' Tf', rgb(it.color) + ' rg', X(x0) + ' ' + Y(y0) + ' Td', '<' + hexGlyphs(font, it.s) + '> Tj', 'ET');
         }
@@ -219,7 +219,7 @@
       let j = i;
       while (j + 1 < ids.length && ids[j + 1] === ids[j] + 1 && seen.get(ids[j + 1]) === seen.get(ids[i])) j++;
       const w = seen.get(ids[i]);
-      if (j > i) { out.push(ids[i] + ' [' + String(w) + ' ' + String(j - i) + ']'); i = j; }
+      if (j > i) { out.push(ids[i] + ' ' + ids[j] + ' ' + w); i = j; }
       else out.push(ids[i] + ' [' + w + ']');
     }
     return out.join(' ');
