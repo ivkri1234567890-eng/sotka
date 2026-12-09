@@ -712,7 +712,7 @@ async function registryXlsx(reg, issues = []) {
 }
 
 /* ---------- комплект ---------- */
-async function bundle(touched, reg, issues, settings, templateB64, onProgress) {
+async function bundle(touched, reg, issues, settings, templateB64, onProgress, onWordWarning) {
   const z = new ZipLib();
   for (let i = 0; i < touched.length; i++) {
     const e = touched[i];
@@ -720,8 +720,11 @@ async function bundle(touched, reg, issues, settings, templateB64, onProgress) {
     if (onProgress) onProgress(i + 1, touched.length);
   }
   if (touched.length && templateB64) z.file('Реестр передачи описей.docx', await registerDocx(touched, settings, templateB64));
-  z.file('Реестр описей.docx', await registryDocx(reg));
   z.file('Реестр описей.xlsx', await registryXlsx(reg, issues));
+  // A failure in the optional cumulative Word export must not prevent
+  // downloading the existing inventory documents and Excel registry.
+  try { z.file('Реестр описей.docx', await registryDocx(reg)); }
+  catch (err) { if (!onWordWarning) throw err; onWordWarning(err); }
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 

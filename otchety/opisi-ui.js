@@ -2,6 +2,14 @@
 (() => {
 const O = window.OpisiEngine;
 const $ = id => document.getElementById(id);
+// Cached/offline HTML from an earlier release may not yet have the Word button.
+if (!$('opRegWord') && $('opRegDownload')) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.id = 'opRegWord'; b.className = 'secondary';
+  b.textContent = 'Скачать реестр Word';
+  $('opRegDownload').insertAdjacentElement('afterend', b);
+}
+if ($('opRegFile')) $('opRegFile').accept = '.docx,.xlsx,.json';
 const DEF = { gave: '', took: '', org: 'АО «ГК «СТТ»', unit: 'ДПГА', sender: '', phone: '', where: '', to: '', receiver: '' };   // имена и телефоны вводятся в настройках и хранятся только в браузере
 const KEYS = Object.keys(DEF);
 let reg = null, sales = null, groups = [], issues = [], items = [], showAll = false;
@@ -209,9 +217,15 @@ $('opBuild').onclick = async () => {
     for (const it of chosen) if (!it.g.date && it.manualDate) {
       const [d, m, y] = it.manualDate.split('.').map(Number); it.g.date = new Date(Date.UTC(y, m - 1, d)); it.g.year = y;
     }
-    const touched = O.apply(chosen, reg, s);
-    const zip = await O.bundle(touched, reg, issues, s, window.OpisiBlank, (i, n) => { $('opBuildStatus').textContent = 'Описи: ' + i + ' из ' + n; });
-    await saveReg();
+    // Work on a copy: retries must not retain mutated registry-entry references.
+    const working = JSON.parse(snapshot);
+    const byNo = new Map(working.entries.map(e => [e.no, e]));
+    const workItems = chosen.map(i => ({ ...i, entry: i.entry ? byNo.get(i.entry.no) : null }));
+    const touched = O.apply(workItems, working, s);
+    let wordWarning = '';
+    const zip = await O.bundle(touched, working, issues, s, window.OpisiBlank, (i, n) => { $('opBuildStatus').textContent = 'Описи: ' + i + ' из ' + n; }, err => { wordWarning = err.message || String(err); });
+    reg = working;
+    const saved = await saveReg();
     const freshNo = chosen.filter(i => !i.entry).map(i => i.no).sort((a, b) => a - b), updNo = chosen.filter(i => i.entry).map(i => i.no).sort((a, b) => a - b);
     const range = n => n.length ? n[0] + (n.length > 1 ? '–' + n[n.length - 1] : '') : '';
     const name = 'Описи_' + (freshNo.length ? range(freshNo).replace('–', '-') : 'обновление') + '.zip';
@@ -220,11 +234,14 @@ $('opBuild').onclick = async () => {
     $('opBuildStatus').textContent = '';
     $('opResultText').textContent = (freshNo.length ? 'Новых описей: ' + freshNo.length + ' (№ ' + range(freshNo) + ').\n' : '') +
       (updNo.length ? 'Обновлено с сохранением номера: ' + updNo.length + ' (№ ' + updNo.slice(0, 10).join(', ') + (updNo.length > 10 ? '…' : '') + ').\n' : '') +
-      'В архиве: папка «Описи», «Реестр передачи описей.docx» и обновлённые реестры Word и Excel. Реестр сохранён в этом браузере, следующий № ' + O.nextNumber(reg) + '.';
+      'В архиве: папка «Описи», «Реестр передачи описей.docx» и обновлённый реестр Excel.' +
+      (wordWarning ? '\nНе удалось включить накопительный реестр Word: ' + wordWarning + '. Его можно скачать отдельно.' : ' Также включён накопительный реестр Word.') +
+      '\n' + (saved ? 'Реестр сохранён в этом браузере' : 'Реестр не сохранён в браузере — сохраните архив') + ', следующий № ' + O.nextNumber(reg) + '.';
     $('opResult').hidden = false; $('opPreview').hidden = true;
     renderReg();
   } catch (err) {
     reg = JSON.parse(snapshot);                    // откат: номера не расходуются при сбое
+    replan();
     $('opBuildStatus').textContent = 'Не удалось сформировать: ' + (err.message || err) + '. Реестр не изменён.';
     $('opBuild').disabled = false;
   }
