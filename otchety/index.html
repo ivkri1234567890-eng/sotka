@@ -146,6 +146,7 @@ main.wide{max-width:1240px}
   <label>Начать новые номера с<input type="number" id="op_start" min="1"><small id="opStartErr" class="err"></small></label>
   <details><summary>Направления</summary><div id="opDirs" class="opdirs"></div></details>
   <label class="check" style="margin-top:12px"><input type="checkbox" id="opShowAll">Показывать и те, что уже в реестре</label>
+  <label class="check"><input type="checkbox" id="opRepeat">Повторно сформировать все описи, уже имеющиеся в реестре (с прежними номерами)</label>
   <div class="opscroll"><table><thead><tr><th></th><th>№</th><th>Счёт-фактура</th><th>Покупатель / получатель</th><th>VIN</th><th>Состояние</th></tr></thead><tbody id="opRows"></tbody></table></div>
   <p id="opMore" class="tip"></p>
  </div>
@@ -406,8 +407,8 @@ el('save').onclick=()=>{
 
 <script src="meeting.js?v=202612012155"></script><script src="meeting-ui.js?v=202612012155"></script>
 
-<script src="opisi-blank.js?v=202611181930"></script><script src="opisi-engine.js?v=202612092110"></script><script src="gibdd-ui.js?v=202611181930"></script>
-<script src="opisi-ui.js?v=202612092110"></script><script src="batch.js?v=202611181930"></script>
+<script src="opisi-blank.js?v=202611181930"></script><script src="opisi-engine.js?v=202612092230"></script><script src="gibdd-ui.js?v=202611181930"></script>
+<script src="opisi-ui.js?v=202612092230"></script><script src="batch.js?v=202611181930"></script>
 <script src="send.js?v=202611181930"></script><script src="obrazec-read.js?v=202611181930"></script><script src="obrazec-learn.js?v=202611181930"></script><script src="obrazec-write.js?v=202611181930"></script><script src="obrazec-core.js?v=202611181930"></script><script src="obrazec-doc.js?v=202611181930"></script><script src="obrazec-word.js?v=202611181930"></script><script src="obrazec-pptx.js?v=202611181930"></script><script src="obrazec-merge.js?v=202611181930"></script><script src="obrazec-ui.js?v=202611181930"></script><script src="pptxgen.min.js?v=202611181930"></script><script src="sales-engine.js?v=202611181930"></script><script src="sales-ppt.js?v=202612012352"></script><script src="sales-ui.js?v=202611181930"></script><script src="obrazec-deck.js?v=202611181930"></script>
 <script>
 (()=>{

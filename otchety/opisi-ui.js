@@ -157,13 +157,18 @@ function renumber() {
 $('op_start').oninput = () => { if (items.length) renumber(); };
 $('opShowAll').onchange = e => { showAll = e.target.checked; renderPreview(); };
 
+if ($('opRepeat')) $('opRepeat').onchange = e => {
+  for (const it of items) if (it.state === 'уже в реестре') { it.include = e.target.checked; it.touched = true; }
+  renumber();
+};
+
 function renderPreview() {
   const cnt = s => items.filter(s).length;
   const fresh = items.filter(i => i.include && !i.entry), upd = items.filter(i => i.include && i.entry);
-  const tiles = [[fresh.length, 'новых описей'], [upd.length, 'обновить'], [cnt(i => i.state === 'уже в реестре'), 'уже в реестре']];
+  const tiles = [[fresh.length, 'новых описей'], [upd.filter(i => i.state !== 'уже в реестре').length, 'обновить'], [upd.filter(i => i.state === 'уже в реестре').length, 'повторно сформировать'], [cnt(i => i.state === 'уже в реестре'), 'уже в реестре']];
   $('opTiles').replaceChildren(...tiles.map(([v, t]) => { const d = document.createElement('div'); d.className = 'tile'; const b = document.createElement('b'); b.textContent = v; d.append(b, t); return d; }));
   const nums = fresh.map(i => i.no);
-  $('opRange').textContent = nums.length ? 'Номера: ' + nums[0] + (nums.length > 1 ? '–' + nums[nums.length - 1] : '') + '. Автомобилей: ' + [...fresh, ...upd].reduce((s, i) => s + i.g.vins.length, 0) + '.' : 'Новых описей нет.';
+  $('opRange').textContent = nums.length ? 'Номера: ' + nums[0] + (nums.length > 1 ? '–' + nums[nums.length - 1] : '') + '. Автомобилей: ' + [...fresh, ...upd].reduce((s, i) => s + i.g.vins.length, 0) + '.' : 'Новых описей нет.' + (upd.length ? ' Выбрано существующих: ' + upd.length + ' (номера сохраняются).' : '');
   const lv = l => issues.filter(i => i.level === l).length;
   $('opIssuesSum').textContent = 'Проверки: ошибок ' + lv('ошибка') + ', предупреждений ' + lv('внимание') + ', заметок ' + lv('инфо');
   const ul = $('opIssues'); ul.replaceChildren();
@@ -173,11 +178,14 @@ function renderPreview() {
     ul.append(li);
   }
   const body = $('opRows'); body.replaceChildren();
-  const visible = items.filter(i => showAll || i.state !== 'уже в реестре');
+  const existing = items.filter(i => i.state === 'уже в реестре');
+  const repeat = $('opRepeat');
+  if (repeat) { repeat.disabled = !existing.length; repeat.checked = !!existing.length && existing.every(i => i.include); repeat.indeterminate = existing.some(i => i.include) && !repeat.checked; }
+  const visible = items.filter(i => showAll || i.include || i.state !== 'уже в реестре');
   for (const it of visible.slice(0, 1500)) {
     const g = it.g, tr = document.createElement('tr');
     const c0 = document.createElement('td'), cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = it.include;
-    cb.disabled = it.state === 'уже в реестре' || (!g.date && !it.manualDate);
+    cb.disabled = it.state !== 'уже в реестре' && (!g.date && !it.manualDate);
     cb.setAttribute('aria-label', 'Включить ' + g.invoice);
     cb.onchange = () => { it.include = cb.checked; it.touched = true; renumber(); };
     c0.append(cb);
@@ -226,14 +234,16 @@ $('opBuild').onclick = async () => {
     const zip = await O.bundle(touched, working, issues, s, window.OpisiBlank, (i, n) => { $('opBuildStatus').textContent = 'Описи: ' + i + ' из ' + n; }, err => { wordWarning = err.message || String(err); });
     reg = working;
     const saved = await saveReg();
-    const freshNo = chosen.filter(i => !i.entry).map(i => i.no).sort((a, b) => a - b), updNo = chosen.filter(i => i.entry).map(i => i.no).sort((a, b) => a - b);
+    const freshNo = chosen.filter(i => !i.entry).map(i => i.no).sort((a, b) => a - b), updNo = chosen.filter(i => i.entry && i.state !== 'уже в реестре').map(i => i.no).sort((a, b) => a - b);
+    const repeatCount = chosen.filter(i => i.state === 'уже в реестре').length;
     const range = n => n.length ? n[0] + (n.length > 1 ? '–' + n[n.length - 1] : '') : '';
-    const name = 'Описи_' + (freshNo.length ? range(freshNo).replace('–', '-') : 'обновление') + '.zip';
+    const name = 'Описи_' + (freshNo.length ? range(freshNo).replace('–', '-') : (updNo.length ? 'обновление' : 'повторно')) + '.zip';
     lastZip = { name, zip };
     saveFile(name, zip, 'application/zip');
     $('opBuildStatus').textContent = '';
     $('opResultText').textContent = (freshNo.length ? 'Новых описей: ' + freshNo.length + ' (№ ' + range(freshNo) + ').\n' : '') +
       (updNo.length ? 'Обновлено с сохранением номера: ' + updNo.length + ' (№ ' + updNo.slice(0, 10).join(', ') + (updNo.length > 10 ? '…' : '') + ').\n' : '') +
+      (repeatCount ? 'Повторно сформировано с прежними номерами: ' + repeatCount + '.\n' : '') +
       'В архиве: папка «Описи», «Реестр передачи описей.docx» и обновлённый реестр Excel.' +
       (wordWarning ? '\nНе удалось включить накопительный реестр Word: ' + wordWarning + '. Его можно скачать отдельно.' : ' Также включён накопительный реестр Word.') +
       '\n' + (saved ? 'Реестр сохранён в этом браузере' : 'Реестр не сохранён в браузере — сохраните архив') + ', следующий № ' + O.nextNumber(reg) + '.';

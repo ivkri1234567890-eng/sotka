@@ -325,6 +325,9 @@ function plan(groups, reg, opts = {}) {
     } else it.include = g.kind === 'продажа' && !g.notes.some(n => /дата|несколько/.test(n));
     return it;
   });
+  if (items.length && items.every(i => i.state === 'уже в реестре')) {
+    for (const it of items) it.include = true;
+  }
   return number(items, reg, opts.start);
 }
 function number(items, reg, start) {
@@ -348,10 +351,16 @@ function fileName(no, invoice) {
 /* применить план: новые записи и обновления; возвращает затронутые записи */
 function apply(items, reg, settings) {
   const touched = [], stamp = today();
+  let changed = false;
   for (const it of items) {
     if (!it.include || !it.no) continue;
     const g = it.g, date = g.date ? ddmmyyyy(g.date) : (it.manualDate || '');
     const fname = fileName(it.no, g.invoice);
+    if (it.entry && it.state === 'уже в реестре') {
+      touched.push({ ...it.entry, file: 'Описи/' + fname });
+      continue;
+    }
+    changed = true;
     if (it.entry) {
       const e = it.entry;
       e.history = (e.history ? e.history + '\n' : '') + stamp + ': версия ' + ((e.version || 1) + 1) + ' — ' + it.changes.join('; ');
@@ -369,7 +378,7 @@ function apply(items, reg, settings) {
     }
   }
   reg.entries.sort((a, b) => a.no - b.no);
-  reg.updated = stamp;
+  if (changed) reg.updated = stamp;
   return touched;
 }
 
