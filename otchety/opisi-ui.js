@@ -41,13 +41,13 @@ function loadSettings() {
 function renderReg() {
   if (!reg) {
     $('opRegInfo').textContent = 'Реестр ещё не загружен.';
-    $('opRegStatus').textContent = 'Загрузите «Реестр описей.xlsx» из последнего комплекта (или исторический existing_registry.json) — от него зависит, с какого номера продолжится нумерация.';
-    $('opRegDownload').disabled = true; $('opFind').disabled = true;
+    $('opRegStatus').textContent = 'Загрузите «Реестр описей.docx» или «Реестр описей.xlsx» из последнего комплекта (или исторический existing_registry.json) — от него зависит, с какого номера продолжится нумерация.';
+    $('opRegWord').disabled = true; $('opRegDownload').disabled = true; $('opFind').disabled = true;
   } else {
     const cars = reg.entries.reduce((s, e) => s + e.vins.length, 0);
     $('opRegInfo').textContent = 'Описей: ' + reg.entries.length.toLocaleString('ru-RU') + ' · автомобилей: ' + cars.toLocaleString('ru-RU') + ' · следующий № ' + O.nextNumber(reg) + (reg.updated ? ' · обновлён ' + reg.updated : '');
     $('opRegStatus').textContent = '';
-    $('opRegDownload').disabled = false; $('opFind').disabled = false;
+    $('opRegWord').disabled = false; $('opRegDownload').disabled = false; $('opFind').disabled = false;
     if (!$('op_start').value || +$('op_start').value < O.nextNumber(reg)) $('op_start').value = O.nextNumber(reg);
   }
   $('opImport').disabled = !reg;
@@ -59,16 +59,20 @@ $('opRegFile').onchange = async e => {
   $('opRegStatus').textContent = 'Читаю реестр…';
   try {
     const r = await O.readRegistry(await f.arrayBuffer(), f.name);
-    if (reg && O.nextNumber(r) < O.nextNumber(reg)) {
-      $('opRegStatus').textContent = 'Внимание: в загруженном реестре следующий № ' + O.nextNumber(r) + ', а в сохранённом — № ' + O.nextNumber(reg) + '. Возможно, это старая копия. Реестр заменён — если это ошибка, загрузите более новый файл.';
-    }
-    reg = r; await saveReg(); renderReg(); resetImport();
-    if (!$('opRegStatus').textContent.startsWith('Внимание')) $('opRegStatus').textContent = 'Реестр загружен: ' + f.name;
+    reg = O.mergeRegistry(reg, r);
+    const saved = await saveReg(); renderReg(); resetImport();
+    $('opRegStatus').textContent = 'Реестр объединён: ' + f.name + (saved ? '' : ' (не сохранён в браузере — скачайте копию)');
   } catch (err) { $('opRegStatus').textContent = err.message || String(err); }
 };
 $('opRegDownload').onclick = async () => {
   if (!reg) return;
   saveFile('Реестр описей.xlsx', await O.registryXlsx(reg, issues), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+};
+
+$('opRegWord').onclick = async () => {
+  if (!reg) return;
+  try { saveFile('Реестр описей.docx', await O.registryDocx(reg), 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'); }
+  catch (err) { $('opRegStatus').textContent = err.message || String(err); }
 };
 
 /* ---------- поиск и повторное формирование ---------- */
@@ -216,7 +220,7 @@ $('opBuild').onclick = async () => {
     $('opBuildStatus').textContent = '';
     $('opResultText').textContent = (freshNo.length ? 'Новых описей: ' + freshNo.length + ' (№ ' + range(freshNo) + ').\n' : '') +
       (updNo.length ? 'Обновлено с сохранением номера: ' + updNo.length + ' (№ ' + updNo.slice(0, 10).join(', ') + (updNo.length > 10 ? '…' : '') + ').\n' : '') +
-      'В архиве: папка «Описи», «Реестр передачи описей.docx» и обновлённый «Реестр описей.xlsx». Реестр сохранён в этом браузере, следующий № ' + O.nextNumber(reg) + '.';
+      'В архиве: папка «Описи», «Реестр передачи описей.docx» и обновлённые реестры Word и Excel. Реестр сохранён в этом браузере, следующий № ' + O.nextNumber(reg) + '.';
     $('opResult').hidden = false; $('opPreview').hidden = true;
     renderReg();
   } catch (err) {
@@ -289,3 +293,4 @@ loadSettings();
 idb.get('registry').then(v => { if (v) { reg = JSON.parse(v); } renderReg(); }).catch(() => renderReg());
 renderReg();
 })();
+

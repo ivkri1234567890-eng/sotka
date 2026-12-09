@@ -153,7 +153,7 @@ const FIELDS = [
   ['created', 'Дата формирования'], ['transferDate', 'Дата передачи'], ['gave', 'Передала'], ['took', 'Приняла'],
   ['poa', '№ доверенности'], ['act', '№ акта'],
   ['hasUpd', 'УПД'], ['hasPoa', 'Доверенность'], ['hasAct', 'Акт'], ['status', 'Статус'], ['comment', 'Комментарий'],
-  ['source', 'Источник (файл / лист / строки)'], ['file', 'Файл описи'], ['version', 'Версия'], ['history', 'История изменений'],
+  ['documents', 'Дополнительные документы'], ['source', 'Источник (файл / лист / строки)'], ['file', 'Файл описи'], ['version', 'Версия'], ['history', 'История изменений'],
 ];
 const STATUSES = ['сформирована', 'проверена', 'передана', 'отменена'];
 const CHECK = ['не проверено', 'есть', 'нет'];
@@ -183,6 +183,11 @@ async function readRegistry(buf, fileName = '') {
     if (!Array.isArray(data) && data.entries) return check(data);
     throw Error('Файл JSON не похож на реестр описей.');
   }
+  if (/\.docx$/i.test(fileName) || (bytes[0] === 80 && bytes[1] === 75)) {
+    const z = await ZipLib.loadAsync(bytes);
+    const word = z.file('word/document.xml');
+    if (word) return readWordRegistry(await word.async('string'));
+  }
   const book = await G().readBook(buf);
   const sheet = book.sheets.find(s => /^реестр$/i.test(s.name.trim())) || book.sheets[0];
   const rows = await book.rows(sheet);
@@ -206,7 +211,7 @@ async function readRegistry(buf, fileName = '') {
       poa: g('poa'), act: g('act'),
       hasUpd: g('hasUpd') || 'не проверено', hasPoa: g('hasPoa') || 'не проверено', hasAct: g('hasAct') || 'не проверено',
       status: g('status') || 'сформирована', comment: g('comment'), source: g('source'), file: g('file'),
-      version: parseInt(g('version'), 10) || 1, history: String(col.history ? r.get(col.history) : ''),
+      documents: decodeDocuments(col.documents ? String(r.get(col.documents) || '') : ''), version: parseInt(g('version'), 10) || 1, history: String(col.history ? r.get(col.history) : ''),
     });
   }
   const startRow = rows.find(r => r.n < head.n && /следующий номер/i.test([...r.cells.values()].join(' ')));
@@ -214,6 +219,85 @@ async function readRegistry(buf, fileName = '') {
   return check({ entries, start: Number.isFinite(start) ? start : 1, updated: today() });
 }
 const dateText = v => { const n = Number(v); return Number.isFinite(n) && n > 20000 && n < 80000 ? ddmmyyyy(excelDate(n)) : v; };
+function decodeDocuments(value) {
+  if (!value) return undefined;
+  try { const data = JSON.parse(value); if (Array.isArray(data)) return data; } catch (_) {}
+  return [{ name: value, value: '' }];
+}
+function blankEntry(no) {
+  return { ...Object.fromEntries(FIELDS.map(([k]) => [k, ''])), no, vins: [], documents: [], version: 1,
+    status: 'сформирована', hasUpd: 'не проверено', hasPoa: 'не проверено', hasAct: 'не проверено' };
+}
+function readWordRegistry(xml) {
+  const entries = [];
+  let header = null, full = false;
+  for (const tr of rowsOf(xml)) {
+    const cells = cellsOf(tr).map(xtext);
+    if (cells.some(c => headKey(c) === '№ описи')) {
+      header = Object.fromEntries(FIELDS.map(([k, label]) => [k, cells.findIndex(c => headKey(c) === headKey(label))]));
+      full = true; continue;
+    }
+    if (header) {
+      const get = k => cells[header[k]] || '';
+      if (!/^\d+$/.test(clean(get('no')))) continue;
+      const e = blankEntry(+get('no'));
+      for (const [k] of FIELDS) if (header[k] >= 0 && !['no','cars','vins','documents','version','year'].includes(k)) e[k] = get(k);
+      e.vins = get('vins').split(/[\n;,]+/).map(clean).filter(Boolean);
+      e.documents = decodeDocuments(get('documents'));
+      e.version = +get('version') || 1; e.year = +get('year') || '';
+      entries.push(e); continue;
+    }
+    const idx = cells.findIndex(c => /опись\s*№\s*\d+/i.test(c));
+    if (idx < 0) continue;
+    const line = cells[idx], m = /опись\s*№\s*(\d+)(?:\s+от\s+(\d{2}\.\d{2}\.\d{4}))?(?:\s+к\s+УПД\s*№\s*([^\s]+)(?:\s+от\s+(\d{2}\.\d{2}\.\d{4}))?)?/i.exec(line);
+    if (!m) continue;
+    const e = blankEntry(+m[1]);
+    e.transferDate = m[2] || ''; e.invoice = m[3] || ''; e.date = m[4] || '';
+    e.year = e.date ? +e.date.slice(-4) : '';
+    e.vins = [...new Set(line.match(/\b[A-HJ-NPR-Z0-9]{17}\b/g) || [])];
+    const lines = line.split('\n').slice(1).filter(v => !/^VIN:|^\d+ автомобилей$/i.test(v));
+    e.documents = lines.map(name => ({ name, value: '' }));
+    e.poa = (/(?:доверенность\s*[:№]\s*)([^,\n]+)/i.exec(line) || [,''])[1];
+    e.act = (/(?:акт\s*[:№]\s*)([^,\n]+)/i.exec(line) || [,''])[1];
+    e.comment = cells.slice(idx).join('\n'); // исходные ручные реквизиты не теряются
+    e.source = 'Реестр передачи Word';
+    entries.push(e);
+  }
+  if (!full && !entries.length) throw Error('В Word не найдены строки реестра с номерами описей.');
+  const start = /Следующий номер:\s*(\d+)/i.exec(xtext(xml));
+  return check({ entries, start: start ? +start[1] : 1, updated: today() });
+}
+function mergeRegistry(old, incoming) {
+  if (!old) return incoming;
+  const byNo = new Map(old.entries.map(e => [e.no, { ...e }]));
+  for (const e of incoming.entries) {
+    const prev = byNo.get(e.no);
+    if (!prev) { byNo.set(e.no, e); continue; }
+    if (prev.invoice && e.invoice && invKey(prev.invoice) !== invKey(e.invoice)) throw Error('Конфликт УПД в описи № ' + e.no + '. Реестр не изменён.');
+    const merged = { ...prev };
+    for (const [k,v] of Object.entries(e)) {
+      if (k === 'vins' || k === 'documents' || k === 'comment' || k === 'history' || k === 'version') continue;
+      if (v !== '' && v != null && (!merged[k] || (merged[k] === 'не проверено' && v !== 'не проверено'))) merged[k] = v;
+    }
+    merged.vins = [...new Set([...(prev.vins || []), ...(e.vins || [])])];
+    merged.documents = [...new Map([...(prev.documents || []), ...(e.documents || [])].map(d => [JSON.stringify(d), d])).values()];
+    for (const k of ['comment','history']) merged[k] = (!e[k] || String(prev[k] || '').includes(e[k])) ? (prev[k] || '') : [prev[k],e[k]].filter(Boolean).join('\n');
+    merged.version = Math.max(prev.version || 1, e.version || 1);
+    byNo.set(e.no, merged);
+  }
+  return check({ entries: [...byNo.values()], start: Math.max(nextNumber(old), nextNumber(incoming)), updated: today() });
+}
+async function registryDocx(reg) {
+  const z = new ZipLib();
+  const p = v => '<w:p><w:r><w:t xml:space="preserve">' + esc(v) + '</w:t></w:r></w:p>';
+  const cell = v => '<w:tc>' + String(v ?? '').split('\n').map(p).join('') + '</w:tc>';
+  const row = a => '<w:tr>' + a.map(cell).join('') + '</w:tr>';
+  const rows = reg.entries.map(e => row(FIELDS.map(([k]) => k === 'vins' ? e.vins.join('\n') : k === 'cars' ? e.vins.length : k === 'documents' ? e.documents == null ? '' : JSON.stringify(e.documents) : e[k])));
+  z.file('[Content_Types].xml', '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  z.file('_rels/.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  z.file('word/document.xml', '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>' + p('Реестр описей') + p('Следующий номер: ' + nextNumber(reg)) + '<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr>' + '<w:tblGrid>' + FIELDS.map(() => '<w:gridCol w:w="800"/>').join('') + '</w:tblGrid>' + row(FIELDS.map(f => f[1])) + rows.join('') + '</w:tbl><w:sectPr><w:pgSz w:w="23811" w:h="16838" w:orient="landscape"/></w:sectPr></w:body></w:document>');
+  return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
+}
 function check(reg) {
   const seen = new Map();
   for (const e of reg.entries) {
@@ -551,6 +635,7 @@ function mergeFilled(items, reg) {
     set('poa', o.poa, 'доверенность'); set('act', o.act, 'акт'); set('transferDate', o.transferDate, 'дата передачи');
     if (o.poa && e.hasPoa !== 'есть') { e.hasPoa = 'есть'; }
     if (o.act && e.hasAct !== 'есть') { e.hasAct = 'есть'; }
+    if (o.documents?.length) { e.documents = [...new Map([...(e.documents || []), ...o.documents].map(d => [JSON.stringify(d), d])).values()]; }
     if (ch.length) { e.history = (e.history ? e.history + '\n' : '') + stamp + ': из заполненной описи — ' + ch.join('; '); out.updated++; }
   }
   reg.updated = stamp;
@@ -594,6 +679,7 @@ async function registryXlsx(reg, issues = []) {
   const W = { no: 9, year: 8, invoice: 20, date: 12, buyer: 36, recipient: 36, direction: 22, cars: 9, vins: 22, created: 12, transferDate: 12, gave: 16, took: 16, poa: 14, act: 12, hasUpd: 13, hasPoa: 13, hasAct: 13, status: 13, comment: 24, source: 30, file: 34, version: 8, history: 40 };
   const reestr = reg.entries.map(e => FIELDS.map(([k]) => {
     if (k === 'cars') return e.vins.length;
+    if (k === 'documents') return e.documents == null ? '' : JSON.stringify(e.documents);
     if (k === 'vins') return e.vins.join('\n');
     if (k === 'no' || k === 'version') return Number(e[k]) || '';
     if (k === 'year') return Number(e.year) || '';
@@ -605,7 +691,7 @@ async function registryXlsx(reg, issues = []) {
   const checks = issues.map(x => [x.level, x.text, x.where || '']);
   const next = nextNumber(reg);
   const sheets = [
-    ['Реестр', xsheet(FIELDS.map(f => f[1]), reestr, FIELDS.map(([k]) => W[k]), { pre: [['Реестр описей передачи документов по проданным автомобилям'], ['Описей: ' + reg.entries.length + ', автомобилей: ' + cars.length], ['Следующий номер:', next], ['Обновлён:', reg.updated || today()]] })],
+    ['Реестр', xsheet(FIELDS.map(f => f[1]), reestr, FIELDS.map(([k]) => W[k] || 40), { pre: [['Реестр описей передачи документов по проданным автомобилям'], ['Описей: ' + reg.entries.length + ', автомобилей: ' + cars.length], ['Следующий номер:', next], ['Обновлён:', reg.updated || today()]] })],
     ['Автомобили', xsheet(['№ описи', '№ VIN в описи', 'VIN', 'Счёт-фактура', 'Дата счёт-фактуры', 'Покупатель', 'Получатель', 'Направление', 'Статус'], cars, [9, 9, 22, 20, 12, 36, 36, 22, 13])],
     ['Проверки', xsheet(['Уровень', 'Что найдено', 'Где'], checks, [11, 90, 30])],
   ];
@@ -634,10 +720,12 @@ async function bundle(touched, reg, issues, settings, templateB64, onProgress) {
     if (onProgress) onProgress(i + 1, touched.length);
   }
   if (touched.length && templateB64) z.file('Реестр передачи описей.docx', await registerDocx(touched, settings, templateB64));
+  z.file('Реестр описей.docx', await registryDocx(reg));
   z.file('Реестр описей.xlsx', await registryXlsx(reg, issues));
   return z.generateAsync({ type: 'uint8array', compression: 'DEFLATE' });
 }
 
-const api = { readOpisi, parseOpis, mergeFilled, registerLine, readSales, groupSales, plan, number, apply, nextNumber, emptyRegistry, readRegistry, fromJson, opisDocx, registerDocx, registryXlsx, bundle, fileName, STATUSES, CHECK, ddmmyyyy, today };
+const api = { readOpisi, parseOpis, mergeFilled, registerLine, readSales, groupSales, plan, number, apply, nextNumber, emptyRegistry, readRegistry, mergeRegistry, registryDocx, fromJson, opisDocx, registerDocx, registryXlsx, bundle, fileName, STATUSES, CHECK, ddmmyyyy, today };
 if (typeof module === 'object' && module.exports) module.exports = api; else root.OpisiEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
+
