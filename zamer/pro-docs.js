@@ -224,7 +224,7 @@
     items.push({ t: 'text', x: 30, y: 250, s: 'Состав: обмеры, развёртки, отдельные планы электрики и других инженерных коммуникаций (при наличии).', size: 3.2, color: '#333', layer: 'TEXT' });
     items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб указан на листах', size: 3.2, color: '#333', layer: 'TEXT' });
     if(qa.warnings.length||qa.errors.length){items.push({t:'text',x:30,y:233,s:'КОНТРОЛЬНЫЙ ЭКЗЕМПЛЯР: '+(qa.errors.length?'ошибки — экспорт заблокирован':'есть замечания, требуется проверка'),size:3.2,color:'#a22',layer:'TEXT'});items.push({t:'text',x:30,y:239,s:(qa.errors[0]||qa.warnings[0]).slice(0,115),size:2.7,color:'#a22',layer:'TEXT'});}
-    items.push({ t: 'text', x: 30, y: 272, s: 'Расчёт стоимости работ и материалов в документ не входит.', size: 3, color: '#555', layer: 'TEXT' });
+    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит.', size: 3, color: '#555', layer: 'TEXT' });
     return { w: PW, h: PH, items, meta: { kind: 'title' } };
   }
 
@@ -251,6 +251,65 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   };
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]/g, '-').trim();
+  /* Reuse the exact project calculator used by the editable estimate tab. */
+  function estimateModel(p){
+    const snapshot=JSON.parse(JSON.stringify(p)),variant=snapshot.v||settings().variant||'s';
+    const v=['e','s','p'].includes(variant)?variant:'s',T=projTotals(snapshot,v);
+    if([T.w,T.m,T.sub,T.disc,T.total,T.adv,...T.rooms.flatMap(x=>x.L.flatMap(l=>[l.q,l.pr,l.sum]))].some(n=>!Number.isFinite(Number(n))))throw Error('Проверьте объёмы и цены сметы');
+    return {project:proProject(snapshot),variant:vName(v),T,discount:num(snapshot.disc),advance:num(snapshot.adv),qa:diagnostics(snapshot)};
+  }
+  const amount=n=>Number(n).toFixed(2).replace('.',',');
+  const exact=n=>String(Number(n)).replace('.',',');
+  function estimatePages(p){
+    const {project,variant,T,discount,advance,qa}=estimateModel(p),S=ProSheets,sections=[];
+    const chunks=(rows,n)=>Array.from({length:Math.max(1,Math.ceil(rows.length/n))},(_,i)=>rows.slice(i*n,(i+1)*n));
+    for(const rows of chunks(T.rooms,22))sections.push({summary:true,rows});
+    for(const x of T.rooms)if(x.L.length){
+      const ordered=[...x.L.filter(l=>l.g==='w'),...x.L.filter(l=>l.g==='m')];
+      const parts=chunks(ordered,25);parts.forEach((rows,i)=>sections.push({summary:false,room:x,rows,part:i+1,parts:parts.length}));
+    }
+    const total=sections.length;return sections.map((section,i)=>{
+      const items=[{t:'rect',x:8,y:8,w:404,h:281,sw:.5,line:'#111'}];
+      const text=(x,y,s,size=3)=>items.push({t:'text',x,y,s:String(s),size,color:'#111',layer:'TEXT'});
+      text(16,19,section.summary?'СМЕТА — сводный расчёт':'СМЕТА — работы и материалы',5);
+      text(16,28,project.name+' · '+variant,3.8);text(16,35,'Заказчик: '+(project.client||'—')+' · Дата: '+(project.date||'—'));
+      if(section.summary){
+        const rows=section.rows.map(x=>[x.r.name,x.g.closed?'Замкнут':'Не замкнут',amount(x.rw),amount(x.rm),amount(x.rw+x.rm)]);
+        const table=S.table(16,44,[{title:'Помещение',w:118},{title:'Контур',w:48},{title:'Работы, ₽',w:69,align:'end'},{title:'Материалы, ₽',w:69,align:'end'},{title:'Итого, ₽',w:84,align:'end'}],rows,{title:'Стоимость по помещениям',grid:true,size:3.1,rowH:5.7});items.push(...table.items);
+        let y=44+table.h+9;
+        for(const [label,value] of [['Работы',T.w],['Материалы',T.m],['До скидки',T.sub],['Скидка ('+discount+'%)',-T.disc],['ИТОГО',T.total],['Аванс ('+advance+'%)',T.adv],['Остаток к оплате',T.total-T.adv]]){text(16,y,label+': '+amount(value)+' ₽',label==='ИТОГО'?4:3.2);y+=6.8;}
+        if(!T.rooms.some(x=>x.L.length))text(16,234,'Работы и материалы не выбраны. Нулевой итог не является готовой сметой.',3.1);
+        else if(T.rooms.some(x=>!x.L.length))text(16,234,'Помещения без выбранных работ и материалов не включены в стоимость.',3.1);
+      }else{
+        const x=section.room;text(16,42,x.r.name+(section.parts>1?' · часть '+section.part+'/'+section.parts:''));
+        const rows=section.rows.map(l=>[l.g==='w'?'Работа':'Материал',l.n,l.u,exact(l.q),exact(l.pr),amount(l.sum)]);
+        const table=S.table(16,51,[{title:'Раздел',w:28},{title:'Наименование',w:158},{title:'Ед.',w:22},{title:'Объём',w:42,align:'end'},{title:'Цена, ₽',w:66,align:'end'},{title:'Сумма, ₽',w:72,align:'end'}],rows,{grid:true,size:3.1,rowH:6.2});items.push(...table.items);
+        text(16,51+table.h+9,'Итого по помещению: '+amount(x.rw+x.rm)+' ₽ (работы '+amount(x.rw)+'; материалы '+amount(x.rm)+')',3.3);
+      }
+      if(qa.warnings.length||qa.errors.length)text(16,242,'ПРЕДВАРИТЕЛЬНО: геометрия требует проверки. Проверьте объёмы перед согласованием.',3);
+      text(16,255,'Цены из настроек и выбранных расценок объекта. Суммы в рублях, до копеек.');
+      text(16,262,'Смета не изменяет обмеры. Отдельная нумерация листов сметы.');
+      text(16,277,'Смета · лист '+(i+1)+' / '+total,3.5);
+      return {w:420,h:297,items,meta:{kind:'estimate',section:section.summary?'summary':'detail',roomId:section.room?.r.id},no:i+1,total};
+    });
+  }
+  function estimateCSV(p){
+    const {variant,T,discount,advance,qa}=estimateModel(p),rows=[['Вариант','Помещение','Раздел','Наименование','Ед.','Объём','Цена, ₽','Сумма, ₽']];
+    const add=(...row)=>rows.push(row);
+    for(const x of T.rooms){
+      for(const l of [...x.L.filter(l=>l.g==='w'),...x.L.filter(l=>l.g==='m')])add(variant,x.r.name,l.g==='w'?'Работы':'Материалы',l.n,l.u,exact(l.q),exact(l.pr),amount(l.sum));
+      add(variant,x.r.name,'Итого по помещению','','','','',amount(x.rw+x.rm));
+    }
+    for(const [label,value] of [['Работы',T.w],['Материалы',T.m],['До скидки',T.sub],['Скидка '+discount+'%',-T.disc],['ИТОГО',T.total],['Аванс '+advance+'%',T.adv],['Остаток к оплате',T.total-T.adv]])add(variant,'Объект',label,'','','','',amount(value));
+    if(qa.warnings.length||qa.errors.length)add(variant,'Объект','Предварительно','Проверьте геометрию и объёмы перед согласованием','','','','');
+    const cell=(v,i)=>{let x=String(v??'');if(i<5&&/^[\s]*[=+@-]/.test(x))x="'"+x;return '"'+x.replace(/"/g,'""')+'"'};
+    return '\ufeff'+rows.map(row=>row.map(cell).join(';')).join('\r\n');
+  }
+  async function estimatePdfBytes(p){await ProPdf.load('assets/Roboto-Regular.ttf');return ProPdf.make(estimatePages(p));}
+  async function combinedPdfBytes(p){
+    p=JSON.parse(JSON.stringify(p));assertExport(p);if(!proRooms(p).length)throw Error('Нет замкнутых помещений');
+    await ProPdf.load('assets/Roboto-Regular.ttf');return ProPdf.make([...proPages(p),...estimatePages(p)]);
+  }
   async function proPdfBytes(p) {
     p=JSON.parse(JSON.stringify(p));assertExport(p);if(!proRooms(p).length)throw Error('Нет замкнутых помещений');
     await ProPdf.load('assets/Roboto-Regular.ttf');
@@ -261,7 +320,7 @@
     const qa=assertExport(p),pages=proPages(p),files=[],enc=new TextEncoder(),add=(path,v)=>files.push({path:'documents/'+path,bytes:typeof v==='string'?enc.encode(v):v});
     if(!pages.length)throw Error('Нет замкнутых помещений');
     await ProPdf.load('assets/Roboto-Regular.ttf');
-    add('drawings.pdf',await ProPdf.make(pages));add('designer/plan.dxf',planDXF(p));
+    add('drawings.pdf',await ProPdf.make(pages));add('estimate.pdf',await estimatePdfBytes(p));add('estimate.csv',estimateCSV(p));add('designer/plan.dxf',planDXF(p));
     add('designer/model.ifc',planIFC(p));add('designer/project.json',studioJSON(p));add('designer/explication.csv',proCSV(p));add('designer/engineering.csv',engineeringCSV(p));
     add('designer/sheets.svg',ProSheets.svgAll(pages));pages.forEach((pg,i)=>add('drawings/sheet-'+(i+1)+'.svg',ProSheets.svg(pg)));
     add('qa.json',JSON.stringify({status:qa.warnings.length?'draft':'generated',warnings:qa.warnings,pla:'not-produced; import IFC in Archicad',dwg:'not-produced; use DXF'},null,2));
@@ -272,7 +331,8 @@
   /* ---------- вкладка ---------- */
   function vDocs(p) {
     const rooms = proRooms(p);
-    if (!rooms.length) return '<div class="card"><h3>Документация</h3><p class="small muted">Сначала замкните контур хотя бы одного помещения на вкладке «Замер» — тогда соберутся листы.</p></div>';
+    const estimateButtons='<div class="card"><h3>Смета объекта</h3><p class="small muted">Смета формируется из выбранной отделки и сохранённых цен. Чертежи не изменяются.</p><div class="grid2"><button class="btn sec" data-a="docs" data-m="estimate-pdf">PDF смета</button><button class="btn sec" data-a="docs" data-m="estimate-csv">CSV смета</button><button class="btn sec" data-a="tab" data-t="est">Редактировать смету</button></div></div>';
+    if (!rooms.length) return '<div class="card"><h3>Документация</h3><p class="small muted">Сначала замкните контур хотя бы одного помещения на вкладке «Замер» — тогда соберутся листы.</p><p class="hint" id="docsmsg"></p></div>'+estimateButtons;
     const U = ui();
     const idx = Math.min(U.docsRoom || 0, rooms.length - 1);
     U.docsRoom = idx;
@@ -286,14 +346,15 @@
       '<p class="small muted" style="margin:0 0 8px">Обмерный план, развёртки стен и отдельные инженерные листы при наличии замеров. Высоты по углам: ' + st.min + '–' + st.max + ' мм (средняя ' + st.avg + ' мм).</p>' +
       '<div class="chips">' + chips + '</div>' + warn +
       '<div class="grid2" style="margin-top:10px"><button class="btn" data-a="docs" data-m="zip">Скачать весь пакет (ZIP)</button>' +
-      '<button class="btn sec" data-a="docs" data-m="pdf">PDF</button>' +
+      '<button class="btn sec" data-a="docs" data-m="pdf">PDF чертежи</button>' +
+      '<button class="btn sec" data-a="docs" data-m="combined-pdf">PDF чертежи + смета</button>' +
       '<button class="btn sec" data-a="docs" data-m="dxf">DXF (AutoCAD)</button>' +
       '<button class="btn sec" data-a="docs" data-m="ifc">IFC (Archicad)</button>' +
       '<button class="btn sec" data-a="docs" data-m="svg">SVG</button>' +
       '<button class="btn sec" data-a="docs" data-m="csv">CSV (экспликация)</button></div>' +
       '<p class="hint" id="docsmsg"></p>' +
       '<p class="small muted">DWG не выгружается: открытого генератора DWG не существует — берите DXF, он открывается в AutoCAD и ArchiCAD. Формат PLA закрыт Graphisoft; для ArchiCAD выгружается IFC (открывается через «Открыть IFC»).</p></div>' +
-      pages.filter(pg=>pg.meta.kind==='overall').map(pg=>'<div class="card"><h3>Общий план</h3><div class="sheet">'+ProSheets.svg(pg)+'</div></div>').join('') + '<div class="card"><h3>Лист · Обмерный план помещения</h3><div class="sheet">' + ProSheets.svg(plan) + '</div></div>' +
+      estimateButtons+pages.filter(pg=>pg.meta.kind==='overall').map(pg=>'<div class="card"><h3>Общий план</h3><div class="sheet">'+ProSheets.svg(pg)+'</div></div>').join('') + '<div class="card"><h3>Лист · Обмерный план помещения</h3><div class="sheet">' + ProSheets.svg(plan) + '</div></div>' +
       elevs.map(elev=>'<div class="card"><h3>Лист · Развёртки стен</h3><div class="sheet">' + ProSheets.svg(elev) + '</div></div>').join('') +
       engineering.map(pg=>'<div class="card"><h3>Лист · '+doEsc(pg.meta.title)+'</h3><div class="sheet">'+ProSheets.svg(pg)+'</div></div>').join('');
   }
@@ -318,6 +379,10 @@
     vProject = function () {
       let h = oldVProject.apply(this, arguments);
       const pp = app();
+      if(pp && state().tab==='est'){
+        const b='<div class="card"><h3>Выгрузка сметы</h3><div class="grid2"><button class="btn sec" data-a="docs" data-m="estimate-pdf">PDF смета</button><button class="btn sec" data-a="docs" data-m="estimate-csv">CSV смета</button></div><p class="hint" id="docsmsg"></p></div>';
+        const i=h.lastIndexOf('<div class="foot">');h=i>=0?h.slice(0,i)+b+h.slice(i):h+b;
+      }
       if (pp && state().tab === 'docs') {
         const body = vDocs(pp);
         const i = h.lastIndexOf('<div class="foot">');
@@ -329,17 +394,18 @@
     vRoom = function () {
       let h = oldVRoom.apply(this, arguments);
       const rr = curRoom();
-      if (!rr || state().view !== 'room') return h;
+      if (!rr || state().view !== 'room' || ui().roomEst) return h;
       const card = heightsCard(rr);
       const i = h.lastIndexOf('<div class="foot">');
       return i >= 0 ? h.slice(0, i) + card + h.slice(i) : h + card;
     };
-    /* «PDF клиенту» отдаёт обмерный чертёж, а не смету */
+    /* Client PDF contains both independent sections; drawings-only still available in Docs. */
     if (typeof makeAndSend === 'function') {
       makeAndSend = async function (p, mode) {
         try {
-          const pdf = await proPdfBytes(p);
-          const name = safe((p && p.name) || 'Объект') + ' — обмерный чертёж.pdf';
+          const hasDrawings=proRooms(p).length>0;
+          const pdf=hasDrawings?await combinedPdfBytes(p):await estimatePdfBytes(p);
+          const name=safe((p&&p.name)||'Объект')+(hasDrawings?' — чертежи и смета.pdf':' — смета.pdf');
           const file = new File([pdf], name, { type: 'application/pdf' });
           if (mode === 'share' && navigator.canShare && navigator.canShare({ files: [file] })) {
             try { await navigator.share({ files: [file], title: name }); return; } catch (e) { /* сохраняем файлом */ }
@@ -349,9 +415,8 @@
         } catch (err) { doToast('Ошибка PDF: ' + err.message); }
       };
     }
-    /* вкладки: добавить «Документация», убрать только сметные.
-       «3D · 5D» возвращена по просьбе владельца. */
-    const drop = new Set(['est', 'var', 'foreman', 'design', 'furn', 'fence']);
+    /* Keep estimate and its comparison reachable; leave unrelated tabs unchanged. */
+    const drop = new Set(['foreman', 'design', 'furn', 'fence']);
     for (const name of ['TABS25', 'MAIN_TABS27', 'MORE_TABS27']) {
       let arr;
       try { arr = eval(name); } catch (e) { continue; }
@@ -359,9 +424,9 @@
       for (let i = arr.length - 1; i >= 0; i--) if (drop.has(arr[i][0])) arr.splice(i, 1);
       if (name === 'MAIN_TABS27' && !arr.some(x => x[0] === 'docs')) arr.push(['docs', 'Документация']);
     }
-    /* Сметные кнопки, которые остались в глубине экранов, отключаем в интерфейсе */
+    /* Only the unrelated fence calculator stays hidden. */
     const cut = document.createElement('style');
-    cut.textContent = '[data-a="roomest"],[data-a="roomfull"],[data-a="backest"],[data-a="prices"],[data-a="fexport"],[data-a="setv"],[data-a="addcustom"],[data-a="fcalc"]{display:none!important}';
+    cut.textContent = '[data-a="fexport"],[data-a="fcalc"]{display:none!important}';
     document.head.appendChild(cut);
 
     /* Подсветка ошибки геометрии на интерактивном плане: если диагонали расходятся
@@ -425,6 +490,9 @@
     try {
       set('Готовлю ' + String(m).toUpperCase() + '…');
       const name = safe(p.name || 'Объект');
+      if (m === 'estimate-pdf') { dl(name+' — смета.pdf',await estimatePdfBytes(p),'application/pdf');set('Смета PDF сохранена.');return; }
+      if (m === 'estimate-csv') { dl(name+' — смета.csv',estimateCSV(p),'text/csv;charset=utf-8');set('Смета CSV сохранена.');return; }
+      if (m === 'combined-pdf') { dl(name+' — чертежи и смета.pdf',await combinedPdfBytes(p),'application/pdf');set('PDF с чертежами и сметой сохранён.');return; }
       if (m === 'pdf') { dl(name + ' — обмерный чертёж.pdf', await proPdfBytes(p), 'application/pdf'); set('PDF сохранён.'); return; }
       if (m === 'dxf') { dl(name + ' — план.dxf', eval('planDXF')(p), 'application/dxf'); set('DXF сохранён: слои WALLS_INNER, WALLS_HATCH, DIMENSIONS, OPENINGS, ENGINEERING, HEIGHTS, TEXT.'); return; }
       if (m === 'ifc') { dl(name + ' — модель.ifc', eval('planIFC')(p), 'model/ifc'); set('IFC сохранён. Проверьте импорт и геометрию в вашей CAD/BIM-программе.'); return; }
@@ -433,7 +501,7 @@
       if (m === 'zip') {
         const bytes=await documentZip(p);
         dl(name + ' — обмерный пакет.zip', bytes, 'application/zip');
-        set('Пакет сохранён: PDF, DXF, IFC, JSON, CSV, SVG и резервная копия объекта.');
+        set('Пакет сохранён: чертежи, смета PDF/CSV, DXF, IFC, JSON, SVG и резервная копия объекта.');
         return;
       }
     } catch (err) {
@@ -503,6 +571,6 @@
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
-  window.ProDocs = { proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, documentFiles, documentZip, diagnostics, assertExport };
+  window.ProDocs = { proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, estimateModel, estimatePages, estimateCSV, estimatePdfBytes, combinedPdfBytes, documentFiles, documentZip, diagnostics, assertExport };
 })();
 
