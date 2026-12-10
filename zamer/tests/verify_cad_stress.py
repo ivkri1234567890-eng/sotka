@@ -7,7 +7,10 @@ import fitz
 
 root=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).parent/'cad-out'
 pdf=fitz.open(root/'pro.pdf')
-assert len(pdf)==15
+assert len(pdf)==23
+assert all('Обмерный план помещения' in pdf[i].get_text() and 'Экспликация инженерных точек' not in pdf[i].get_text() for i in range(2,7))
+assert all('План электрики и освещения' in pdf[i].get_text() for i in range(15,20))
+assert all('План инженерных коммуникаций' in pdf[i].get_text() for i in range(20,23))
 assert all(abs(p.rect.width-420*72/25.4)<.1 and abs(p.rect.height-297*72/25.4)<.1 for p in pdf)
 assert all(not p.get_images() and '\ufffd' not in p.get_text() for p in pdf)
 assert '25.64' in pdf[0].get_text() and '25,64' in pdf[2].get_text()
@@ -34,6 +37,7 @@ with zipfile.ZipFile(root/'package.zip') as z:
     assert len(json.loads(z.read('project.json'))['projects'][0]['rooms'])==5
     assert json.loads(z.read('documents/qa.json'))['status']=='draft'
     assert z.read('documents/drawings.pdf')[:4]==b'%PDF'
+    assert len([n for n in z.namelist() if n.startswith('documents/drawings/sheet-') and n.endswith('.svg')])==len(pdf)
     for n in z.namelist():
         if n.endswith('.svg'): ET.fromstring(z.read(n))
-print('PDF (15 vector A3 sheets), SVG, DXF and ZIP SHA-256 PASS')
+print('PDF (23 vector A3 sheets), SVG, DXF and ZIP SHA-256 PASS')
