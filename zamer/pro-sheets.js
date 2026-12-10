@@ -157,7 +157,7 @@
     const o = opt || {}, items = [], rows = [
       ['Объект', o.project || '—'],
       ['Помещение', o.room || '—'],
-      ['Стадия', 'Обмерный чертёж'],
+      ['Стадия', o.discipline || 'Обмерный чертёж'],
       ['Масштаб', o.scale || '1:50'],
       ['Дата', o.date || ''],
       ['Замерщик', o.master || ''],
@@ -262,7 +262,7 @@
     }
   }
   function planSheet(input){
-    const room=input.room,hv=heights(room),n=room.pts.length,[PW,PH]=SIZES[input.sheet||'A3'],M=16,tableW=140,tx0=PW-M-tableW+2;
+    const room=input.room,engineering=['electric','utilities'].includes(input.discipline),hv=heights(room),n=room.pts.length,[PW,PH]=SIZES[input.sheet||'A3'],M=16,tableW=140,tx0=PW-M-tableW+2;
     const drawW=PW-2*M-tableW-8,drawH=PH-2*M-24,rb=bbox(contourOf(room));
     const need=Math.max(rb.w*1000/(drawW-48),rb.h*1000/(drawH-52),1);
     const sc=[10,15,20,25,30,40,50,75,100,200,500,1000].find(s=>s>=need)||Math.ceil(need/100)*100;
@@ -270,8 +270,8 @@
     const items=[],areaM2=room.metrics?.area??area(room.pts),side=[],region={x:10,y:12,w:tx0-14,h:PH-25};
     const symbols=wallGraphic(room,T,items);items.push(...symbols);
     roomLabel(room,T,items);
-    hv.forEach((h,i)=>{const v=T(room.pts[i]),normal=outward(room,i,0).map(x=>-x),p=shift(v,normal,5);labelAt(items,'h'+sub(i+1)+'='+h,p,LAYER.H,v,normal,2.1,region)});
-    for(let i=0;i<n;i++){
+    if(!engineering)hv.forEach((h,i)=>{const v=T(room.pts[i]),normal=outward(room,i,0).map(x=>-x),p=shift(v,normal,5);labelAt(items,'h'+sub(i+1)+'='+h,p,LAYER.H,v,normal,2.1,region)});
+    if(!engineering)for(let i=0;i<n;i++){
       const e=room.edges[i],L=e.len,normal=outward(room,i,.5),a=T(edgeAt(room,i,0)),b=T(edgeAt(room,i,1)),off=Math.max(8,(e.thickness||.2)*k+6),A=shift(a,normal,off),B=shift(b,normal,off);
       segLine(items,A,B);segLine(items,a,A);segLine(items,b,B);
       const q=shift([(A[0]+B[0])/2,(A[1]+B[1])/2],normal,2.5);
@@ -280,28 +280,34 @@
       const chain=chainSegments(room,i);
       if(chain.length){const P=d=>T(edgeAt(room,i,d/L)),offset=d=>shift(P(d),outward(room,i,d/L),off+8);chainDraw(items,chain,P,offset,L,region,!!e.curve);}
     }
-    if(input.diagonals!==false)for(const d of room.diagonals||[]){const a=T(room.pts[d.a]),b=T(room.pts[d.b]);segLine(items,a,b,LAYER.DIM,.12,INK.faint,'1.2 1.2');const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];labelAt(items,Math.round(d.value*1000)+(d.conflict?' !':''),shift(mid,[0,-1],2.5),LAYER.DIM,null,[0,-1],1.9,region)}
+    if(!engineering&&input.diagonals!==false)for(const d of room.diagonals||[]){const a=T(room.pts[d.a]),b=T(room.pts[d.b]);segLine(items,a,b,LAYER.DIM,.12,INK.faint,'1.2 1.2');const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];labelAt(items,Math.round(d.value*1000)+(d.conflict?' !':''),shift(mid,[0,-1],2.5),LAYER.DIM,null,[0,-1],1.9,region)}
     const opRows=[],opCount={door:0,window:0};
-    for(const o of room.openings||[]){const mark=(o.type==='door'?'Д-':'О-')+(++opCount[o.type==='door'?'door':'window']),L=room.edges[o.edge]?.len;
+    if(!engineering)for(const o of room.openings||[]){const mark=(o.type==='door'?'Д-':'О-')+(++opCount[o.type==='door'?'door':'window']),L=room.edges[o.edge]?.len;
       if(L>0&&o.offset>=0&&o.offset+o.w<=L+.001){const v=T(edgeAt(room,o.edge,(o.offset+o.w/2)/L)),d=outward(room,o.edge,.5);labelAt(items,mark,shift(v,d,5),LAYER.OPEN,v,d,2.2,region);}
       opRows.push([mark,o.type==='door'?'дверь':'окно',mm(o.w)+' × '+mm(o.h),o.type==='window'?mm(o.sill):'—',o.open||'—']);
     }
+    if(engineering)for(let i=0;i<n;i++){
+      const v=T(edgeAt(room,i,.5)),d=outward(room,i,.5);labelAt(items,'Ст. '+(i+1),shift(v,d,Math.max(7,(room.edges[i].thickness||.2)*k+4)),LAYER.TEXT,v,d,2.1,region);
+    }
     const ptRows=[],marks=[];
-    (room.points||[]).forEach((p,i)=>{const mark=p.mark||'Т-'+(i+1),local=pointPosition(room,p);ptRows.push([mark,pointName(p),p.edge==null?'—':p.edge+1,mm(p.offset),mm(p.height)]);if(local)marks.push({p,mark,v:T(local)});});
+    (room.points||[]).forEach((p,i)=>{const mark=p.mark||'Т-'+(i+1),local=pointPosition(room,p);ptRows.push([mark,pointName(p),p.edge==null?'—':p.edge+1,p.edge==null&&local?mm(local[0])+' / '+mm(local[1]):mm(p.offset),mm(p.height)]);if(local)marks.push({p,mark,v:T(local)});});
     drawPointMarks(marks,items,region,sc);
     const hs=heightStats(hv);let ty=M;
     const append=t=>{side.push(...t.items);ty+=t.h+6;};
-    append(table(tx0,ty,[{title:'№',w:9},{title:'Наименование',w:44},{title:'S, м²',w:20,align:'end'},{title:'P, мм',w:20,align:'end'},{title:'Высота, мм',w:35,align:'end'}],[[room.number||1,room.name,fmt(areaM2,2),Math.round((room.metrics?.perimeter??room.edges.reduce((a,e)=>a+e.len,0))*1000),hs.min+'–'+hs.max]],{title:'Экспликация помещений',grid:true,size:2.6,rowH:5.2}));
+    if(!engineering)append(table(tx0,ty,[{title:'№',w:9},{title:'Наименование',w:44},{title:'S, м²',w:20,align:'end'},{title:'P, мм',w:20,align:'end'},{title:'Высота, мм',w:35,align:'end'}],[[room.number||1,room.name,fmt(areaM2,2),Math.round((room.metrics?.perimeter??room.edges.reduce((a,e)=>a+e.len,0))*1000),hs.min+'–'+hs.max]],{title:'Экспликация помещений',grid:true,size:2.6,rowH:5.2}));
     if(opRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Тип',w:15},{title:'Ш × В',w:24,align:'end'},{title:'Подок., мм',w:22,align:'end'},{title:'Откр.',w:18}],opRows,{title:'Ведомость проёмов',grid:true,size:2.6,rowH:5.2}));
-    if(ptRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Наименование',w:54},{title:'Стена',w:15},{title:'От угла, мм',w:27,align:'end'},{title:'От пола, мм',w:29,align:'end'}],ptRows,{title:'Экспликация инженерных точек',grid:true,size:2.6,rowH:5.2}));
-    const lg=legend(tx0,ty,room),stampTop=PH-M-36; if(ty+lg.h<stampTop-4)append(lg);else{side.push(...legend(M+4,PH-M-34,room).items);}
-    side.push(...stamp(tx0,stampTop,tableW-2,{project:input.project?.name,room:room.name,date:input.project?.date,master:input.project?.master,scale:'1:'+sc,sheetNo:input.sheetNo,total:input.totalSheets}).items);
+    if(ptRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Наименование',w:54},{title:'Стена',w:15},{title:engineering?'От угла / X,Y, мм':'От угла, мм',w:27,align:'end'},{title:'От пола, мм',w:29,align:'end'}],ptRows,{title:'Экспликация инженерных точек',grid:true,size:2.6,rowH:5.2}));
+    const legendRoom=engineering?{...room,diagonals:[]}:room;
+    const lg=legend(tx0,ty,legendRoom),stampTop=PH-M-36; if(ty+lg.h<stampTop-4)append(lg);else{side.push(...legend(M+4,PH-M-34,legendRoom).items);}
+    side.push(...stamp(tx0,stampTop,tableW-2,{project:input.project?.name,room:room.name,discipline:input.sheetTitle,date:input.project?.date,master:input.project?.master,scale:'1:'+sc,sheetNo:input.sheetNo,total:input.totalSheets}).items);
     declash(items,[{x:tx0-2,y:10,w:tableW+4,h:PH-20}],{w:PW,h:PH,bounds:region});
     side.push({t:'rect',x:8,y:8,w:PW-16,h:PH-16,sw:.5,line:INK.wall});
-    if(room.diagonals?.some(d=>d.conflict))side.push({t:'text',x:16,y:17,s:'КОНТРОЛЬ: невязка диагонали '+Math.round(Math.max(...room.diagonals.map(d=>d.residual))*1000)+' мм',size:2.5,color:'#a22',layer:LAYER.TEXT});
+    if(input.sheetTitle)side.push({t:'text',x:16,y:14,s:input.sheetTitle,size:3.2,color:INK.wall,layer:LAYER.TEXT});
+    if(engineering)side.push({t:'text',x:16,y:PH-15,s:'X/Y — локальные координаты помещения; высоты — от чистого пола.',size:2,color:INK.note,layer:LAYER.TEXT});
+    if(room.diagonals?.some(d=>d.conflict))side.push({t:'text',x:16,y:20,s:'КОНТРОЛЬ: невязка диагонали '+Math.round(Math.max(...room.diagonals.map(d=>d.residual))*1000)+' мм',size:2.5,color:'#a22',layer:LAYER.TEXT});
     if(room.edges.some(e=>!e.measured))side.push({t:'text',x:16,y:PH-10,s:'Толщина незамеренных стен условная (120/200 мм)',size:2,color:INK.note,layer:LAYER.TEXT});
     if(Number.isFinite(room.floorZmm)&&room.floorZmm!==0)side.push({t:'text',x:tx0,y:stampTop-4,s:'Отметка пола: '+(room.floorZmm/1000).toFixed(3)+' м',size:2.3,color:INK.note,layer:LAYER.H});
-    const all=items.concat(side);return{w:PW,h:PH,items:all,meta:{kind:'plan',room:room.name,roomId:room.id,area:areaM2,heights:hs,scale:sc}};
+    const all=items.concat(side);return{w:PW,h:PH,items:all,meta:{kind:engineering?'engineering':'plan',discipline:input.discipline||'survey',title:input.sheetTitle||'План помещения',room:room.name,roomId:room.id,area:areaM2,heights:hs,scale:sc}};
   }
   function drawPointMarks(marks,items,region,scale){
     const occupied=[];

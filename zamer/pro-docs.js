@@ -177,17 +177,33 @@
     }return{warnings,errors};
   }
   function assertExport(p){const q=diagnostics(p);if(q.errors.length)throw Error(q.errors.join('; '));return q}
+  // Legacy room.points have type; project.engineering has a discipline group.
+  function pointDiscipline(pt){
+    const electrical=/^(power|data|electric|electrical|socket[2-4]?|socket_power|output|thermostat|switch|switch_pass|chandelier|light|spot|walllamp|panel|lan|tv)$/i;
+    return electrical.test(pt.group||pt.type||'')?'electric':'utilities';
+  }
   function proPages(p){
     const rooms=proRooms(p),project=proProject(p),groups=floorModels(p);if(!rooms.length)return [];
-    const total=1+groups.length+rooms.length+rooms.reduce((sum,r)=>sum+Math.ceil(r.walls.length/4),0),pages=[titlePage(project,rooms,groups.length,total,diagnostics(p))];
+    const models=rooms.map(r=>{const room=proRoomInput(r,p),a=groups.flatMap(g=>g.entries).find(a=>a.r.id===r.id);if(a)room.edges.forEach((e,i)=>e.thickness=a.room.edges[i].thickness);return room;});
+    const disciplines=[{id:'electric',title:'План электрики и освещения'},{id:'utilities',title:'План инженерных коммуникаций'}];
+    const sections=disciplines.map(d=>({...d,sheets:models.flatMap(room=>{
+      const points=room.points.filter(pt=>pointDiscipline(pt)===d.id),chunks=[];
+      // Keep space for the point schedule, legend and stamp even on dense plans.
+      for(let i=0;i<points.length;i+=12)chunks.push({...room,points:points.slice(i,i+12)});
+      return chunks.map((r,j)=>({room:r,part:j+1,parts:chunks.length}));
+    })}));
+    const elevationCount=rooms.reduce((sum,r)=>sum+Math.ceil(r.walls.length/4),0);
+    const total=1+groups.length+rooms.length+elevationCount+sections.reduce((n,d)=>n+d.sheets.length,0);
+    const pages=[titlePage(project,rooms,groups.length,total,diagnostics(p),elevationCount,sections)];
     for(const g of groups)pages.push(objectSheet(g,project,pages.length+1,total));
-    const input=r=>{const room=proRoomInput(r,p),a=groups.flatMap(g=>g.entries).find(a=>a.r.id===r.id);if(a)room.edges.forEach((e,i)=>e.thickness=a.room.edges[i].thickness);return {project,room,sheet:'A3',sheetNo:pages.length+1,totalSheets:total}};
-    rooms.forEach(r=>pages.push(ProSheets.planSheet(input(r))));
-    rooms.forEach(r=>{for(let i=0;i<r.walls.length;i+=4)pages.push(ProSheets.elevSheet({...input(r),wallIndices:Array.from({length:Math.min(4,r.walls.length-i)},(_,j)=>i+j)}));});
+    const input=room=>({project,room,sheet:'A3',sheetNo:pages.length+1,totalSheets:total});
+    models.forEach(room=>pages.push(ProSheets.planSheet({...input({...room,points:[]}),discipline:'survey',sheetTitle:'Обмерный план помещения'})));
+    models.forEach(room=>{for(let i=0;i<room.edges.length;i+=4)pages.push(ProSheets.elevSheet({...input(room),wallIndices:Array.from({length:Math.min(4,room.edges.length-i)},(_,j)=>i+j)}));});
+    for(const d of sections)for(const sh of d.sheets)pages.push(ProSheets.planSheet({...input(sh.room),discipline:d.id,sheetTitle:d.title+(sh.parts>1?' ('+sh.part+'/'+sh.parts+')':'')}));
     pages.forEach((pg,i)=>{pg.total=pages.length;pg.no=i+1});return pages;
   }
 
-  function titlePage(project, rooms, floors, total, qa) {
+  function titlePage(project, rooms, floors, total, qa, elevationCount, sections) {
     const items = [], PW = 420, PH = 297;
     items.push({ t: 'rect', x: 5, y: 5, w: PW - 10, h: PH - 10, sw: 0.7, line: '#111', layer: 'WALLS' });
     items.push({ t: 'text', x: PW / 2, y: 70, s: 'ОБМЕРНЫЙ ЧЕРТЁЖ', size: 12, anchor: 'middle', color: '#111', layer: 'TEXT' });
@@ -201,8 +217,11 @@
       rows, { title: 'Сводная экспликация по объекту', grid: true, size: 3, rowH: 6.4 });
     items.push(...t.items);
     items.push({t:'text',x:30,y:110,s:'Общая площадь: '+rooms.reduce((a,r)=>a+doGeo(r).floor,0).toFixed(2).replace('.',',')+' м²',size:4,color:'#111'});
-    if (120+t.h+18<230) items.push({t:'text',x:30,y:120+t.h+12,s:'Содержание: титул — 1; общие планы — 2–'+(1+floors)+'; помещения — '+(2+floors)+'–'+(1+floors+rooms.length)+'; развёртки — '+(2+floors+rooms.length)+'–'+total,size:3.2,color:'#111'});
-    items.push({ t: 'text', x: 30, y: 250, s: 'Состав: планы помещений, развёртки стен, экспликации, ведомости проёмов и инженерных точек.', size: 3.2, color: '#333', layer: 'TEXT' });
+    let start=1;const range=n=>{const a=start;start+=n;return n===1?String(a):a+'–'+(start-1);};
+    const contents=[['Титульный лист',1],['Общие обмерные планы',floors],['Обмерные планы помещений',rooms.length],['Развёртки стен',elevationCount],...sections.map(d=>[d.title,d.sheets.length])].filter(x=>x[1]).map(([label,n])=>label+' — '+range(n));
+    const cy=120+t.h+8;
+    if(cy+16<230){items.push({t:'text',x:30,y:cy,s:contents.slice(0,3).join('; '),size:2.9,color:'#111'});items.push({t:'text',x:30,y:cy+6,s:contents.slice(3).join('; '),size:2.9,color:'#111'});}
+    items.push({ t: 'text', x: 30, y: 250, s: 'Состав: обмеры, развёртки, отдельные планы электрики и других инженерных коммуникаций (при наличии).', size: 3.2, color: '#333', layer: 'TEXT' });
     items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб указан на листах', size: 3.2, color: '#333', layer: 'TEXT' });
     if(qa.warnings.length||qa.errors.length){items.push({t:'text',x:30,y:233,s:'КОНТРОЛЬНЫЙ ЭКЗЕМПЛЯР: '+(qa.errors.length?'ошибки — экспорт заблокирован':'есть замечания, требуется проверка'),size:3.2,color:'#a22',layer:'TEXT'});items.push({t:'text',x:30,y:239,s:(qa.errors[0]||qa.warnings[0]).slice(0,115),size:2.7,color:'#a22',layer:'TEXT'});}
     items.push({ t: 'text', x: 30, y: 272, s: 'Расчёт стоимости работ и материалов в документ не входит.', size: 3, color: '#555', layer: 'TEXT' });
@@ -259,12 +278,12 @@
     U.docsRoom = idx;
     const r = rooms[idx];
     const project = proProject(p), room = proRoomInput(r, p);
-    const pages=proPages(p),plan=pages.find(pg=>pg.meta.kind==='plan'&&pg.meta.roomId===r.id),elevs=pages.filter(pg=>pg.meta.kind==='elev'&&pg.meta.roomId===r.id);
+    const pages=proPages(p),plan=pages.find(pg=>pg.meta.kind==='plan'&&pg.meta.roomId===r.id),elevs=pages.filter(pg=>pg.meta.kind==='elev'&&pg.meta.roomId===r.id),engineering=pages.filter(pg=>pg.meta.kind==='engineering'&&pg.meta.roomId===r.id);
     const geo = proGeometry(r), st = ProSheets.heightStats(proHeights(r));
     const warn = geo.ok ? '' : '<p class="small" style="color:#c0392b;margin:6px 0 0">⚠ Диагонали расходятся на ' + geo.gap + ' мм — проверьте углы (допуск 10 мм).</p>';
     const chips = rooms.map((x, i) => '<button class="chip" data-a="docsroom" data-i="' + i + '" aria-pressed="' + (i === idx) + '">' + doEsc(x.name || ('Помещение ' + (i + 1))) + '</button>').join('');
     return '<div class="card"><h3>Документация объекта</h3>' +
-      '<p class="small muted" style="margin:0 0 8px">Обмерные листы: план помещения и развёртки стен. Высоты по углам: ' + st.min + '–' + st.max + ' мм (средняя ' + st.avg + ' мм).</p>' +
+      '<p class="small muted" style="margin:0 0 8px">Обмерный план, развёртки стен и отдельные инженерные листы при наличии замеров. Высоты по углам: ' + st.min + '–' + st.max + ' мм (средняя ' + st.avg + ' мм).</p>' +
       '<div class="chips">' + chips + '</div>' + warn +
       '<div class="grid2" style="margin-top:10px"><button class="btn" data-a="docs" data-m="zip">Скачать весь пакет (ZIP)</button>' +
       '<button class="btn sec" data-a="docs" data-m="pdf">PDF</button>' +
@@ -274,8 +293,9 @@
       '<button class="btn sec" data-a="docs" data-m="csv">CSV (экспликация)</button></div>' +
       '<p class="hint" id="docsmsg"></p>' +
       '<p class="small muted">DWG не выгружается: открытого генератора DWG не существует — берите DXF, он открывается в AutoCAD и ArchiCAD. Формат PLA закрыт Graphisoft; для ArchiCAD выгружается IFC (открывается через «Открыть IFC»).</p></div>' +
-      pages.filter(pg=>pg.meta.kind==='overall').map(pg=>'<div class="card"><h3>Общий план</h3><div class="sheet">'+ProSheets.svg(pg)+'</div></div>').join('') + '<div class="card"><h3>Лист · План помещения</h3><div class="sheet">' + ProSheets.svg(plan) + '</div></div>' +
-      elevs.map(elev=>'<div class="card"><h3>Лист · Развёртки стен</h3><div class="sheet">' + ProSheets.svg(elev) + '</div></div>').join('');
+      pages.filter(pg=>pg.meta.kind==='overall').map(pg=>'<div class="card"><h3>Общий план</h3><div class="sheet">'+ProSheets.svg(pg)+'</div></div>').join('') + '<div class="card"><h3>Лист · Обмерный план помещения</h3><div class="sheet">' + ProSheets.svg(plan) + '</div></div>' +
+      elevs.map(elev=>'<div class="card"><h3>Лист · Развёртки стен</h3><div class="sheet">' + ProSheets.svg(elev) + '</div></div>').join('') +
+      engineering.map(pg=>'<div class="card"><h3>Лист · '+doEsc(pg.meta.title)+'</h3><div class="sheet">'+ProSheets.svg(pg)+'</div></div>').join('');
   }
 
   function heightsCard(r) {
