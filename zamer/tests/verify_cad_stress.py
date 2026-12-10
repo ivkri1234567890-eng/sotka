@@ -1,5 +1,6 @@
 """Independent output validation: python -m pip install ezdxf pymupdf; run after cad_stress.cjs."""
-import sys, json, zipfile, hashlib, collections
+import sys, json, zipfile, hashlib, collections, csv, io
+from decimal import Decimal
 from pathlib import Path
 from xml.etree import ElementTree as ET
 import ezdxf
@@ -40,4 +41,28 @@ with zipfile.ZipFile(root/'package.zip') as z:
     assert len([n for n in z.namelist() if n.startswith('documents/drawings/sheet-') and n.endswith('.svg')])==len(pdf)
     for n in z.namelist():
         if n.endswith('.svg'): ET.fromstring(z.read(n))
-print('PDF (23 vector A3 sheets), SVG, DXF and ZIP SHA-256 PASS')
+estimate=fitz.open(root/'estimate.pdf')
+combined=fitz.open(root/'combined.pdf')
+assert len(estimate)==6 and len(combined)==len(pdf)+len(estimate)
+assert all(not p.get_images() and '\ufffd' not in p.get_text() for p in estimate)
+assert all(combined[i].get_text()==pdf[i].get_text() for i in range(len(pdf)))
+assert all(combined[len(pdf)+i].get_text()==p.get_text() for i,p in enumerate(estimate))
+assert 'СМЕТА' in estimate[0].get_text() and 'ПРЕДВАРИТЕЛЬНО' in estimate[0].get_text()
+data=json.loads((root/'estimate-totals.json').read_text())
+rows=list(csv.reader(io.StringIO((root/'estimate.csv').read_text(encoding='utf-8-sig')),delimiter=';'))
+dec=lambda v: Decimal(v.replace(',','.'))
+line_rows=[r for r in rows[1:] if r[1]!='Объект' and r[2] in ('Работы','Материалы')]
+assert len(line_rows)==data['lines']
+assert sum(dec(r[-1]) for r in line_rows)==Decimal(str(data['sub']))
+for label,value in [('ИТОГО',data['total']),('Работы',data['w']),('Материалы',data['m'])]:
+    r=next(r for r in rows if r[1]=='Объект' and r[2]==label)
+    assert dec(r[-1])==Decimal(str(value))
+    assert f'{value:.2f}'.replace('.',',') in estimate[0].get_text()
+with zipfile.ZipFile(root/'estimate-package.zip') as z:
+    assert z.testzip() is None
+    m=json.loads(z.read('manifest.json'))
+    assert all(hashlib.sha256(z.read(n)).hexdigest()==v['sha256'] for n,v in m['files'].items())
+    assert z.read('documents/estimate.csv')==(root/'estimate.csv').read_bytes()
+    assert z.read('documents/estimate.pdf')==(root/'estimate.pdf').read_bytes()
+    assert len(fitz.open(stream=z.read('documents/drawings.pdf'),filetype='pdf'))==23
+print('PDF (23 drawings + 6 estimate sheets), CSV totals, SVG, DXF and ZIP SHA-256 PASS')

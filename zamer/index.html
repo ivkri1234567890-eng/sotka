@@ -165,7 +165,8 @@ const $=s=>document.querySelector(s);
 const uid=()=>Math.random().toString(36).slice(2,9);
 const num=s=>{const v=parseFloat(String(s==null?'':s).replace(',','.').replace(/\s/g,''));return isFinite(v)?v:0};
 const fmt=(n,d=2)=>(+n||0).toLocaleString('ru-RU',{maximumFractionDigits:d});
-const rub=n=>Math.round(+n||0).toLocaleString('ru-RU')+' ₽';
+const money=n=>Math.round((Number(n)+Number.EPSILON)*100)/100;
+const rub=n=>money(+n||0).toLocaleString('ru-RU',{maximumFractionDigits:2})+' ₽';
 const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
 const today=()=>new Date().toLocaleDateString('ru-RU');
 function toast(m){const t=$('#toast');t.textContent=m;t.hidden=false;clearTimeout(toast.h);toast.h=setTimeout(()=>t.hidden=true,2200)}
@@ -183,7 +184,7 @@ function loadDB(){
     return db;
   }catch(error){dbReadError=error;return null}
 }
-let DB=loadDB()||{projects:[],settings:{company:'',master:'',phone:'',note:'Обмерный чертёж фиксирует геометрию и высоты; стоимость работ не рассчитывается.',prices:{},variant:'s'}};
+let DB=loadDB()||{projects:[],settings:{company:'',master:'',phone:'',note:'Обмерный чертёж фиксирует геометрию и высоты. Смета формируется отдельно из выбранных работ и материалов.',prices:{},variant:'s'}};
 function storageStatus(error){
   let status=document.getElementById('storage-error');
   if(!status&&error){
@@ -309,11 +310,11 @@ function geo(room){
 function roomItems(room){const f=room.fin||{},ids=[];for(const k of ['floor','walls','ceiling'])ids.push(...FIN[k].opts[f[k]||'none'].items);
  for(const x of EXTRA)if(f[x.id])ids.push(...x.items);for(const c of COUNTS)if(num((room.cnt||{})[c.id])>0)ids.push(c.item);return [...new Set(ids)]}
 function roomLines(room,v){const g=geo(room),L=[];
- for(const id of roomItems(room)){const it=CAT[id];let q=(g[it.b]||0)*it.k;q=it.c?Math.ceil(q-1e-9):Math.round(q*100)/100;if(q<=0)continue;const ov=(room.rates||{})[id]||{};const pr=Object.prototype.hasOwnProperty.call(ov,v)?ov[v]:priceOf(id,v);L.push({id,g:it.g,n:it.n,u:it.u,q,pr,sum:q*pr})}
- (room.custom||[]).forEach((c,ci)=>{const q=num(c.q),pr=c.rates&&Object.prototype.hasOwnProperty.call(c.rates,v)?c.rates[v]:num(c.p);if(q&&c.n)L.push({g:c.g||'w',n:c.n,u:c.u||'шт',q,pr,sum:q*pr,custom:1,ci})});
+ for(const id of roomItems(room)){const it=CAT[id];let q=(g[it.b]||0)*it.k;q=it.c?Math.ceil(q-1e-9):Math.round(q*100)/100;if(q<=0)continue;const ov=(room.rates||{})[id]||{};const pr=Object.prototype.hasOwnProperty.call(ov,v)?ov[v]:priceOf(id,v);L.push({id,g:it.g,n:it.n,u:it.u,q,pr,sum:money(q*pr)})}
+ (room.custom||[]).forEach((c,ci)=>{const q=num(c.q),pr=c.rates&&Object.prototype.hasOwnProperty.call(c.rates,v)?c.rates[v]:num(c.p);if(q&&c.n)L.push({g:c.g||'w',n:c.n,u:c.u||'шт',q,pr,sum:money(q*pr),custom:1,ci})});
  return L}
-function projTotals(p,v){let w=0,m=0;const rooms=(p.rooms||[]).map(r=>{const L=roomLines(r,v),rw=L.filter(l=>l.g==='w').reduce((s,l)=>s+l.sum,0),rm=L.filter(l=>l.g==='m').reduce((s,l)=>s+l.sum,0);w+=rw;m+=rm;return{r,L,rw,rm,g:geo(r)}});
- const sub=w+m,disc=sub*num(p.disc)/100,total=sub-disc,adv=total*num(p.adv)/100;return{rooms,w,m,sub,disc,total,adv}}
+function projTotals(p,v){let w=0,m=0;const rooms=(p.rooms||[]).map(r=>{const L=roomLines(r,v),rw=money(L.filter(l=>l.g==='w').reduce((s,l)=>s+l.sum,0)),rm=money(L.filter(l=>l.g==='m').reduce((s,l)=>s+l.sum,0));w=money(w+rw);m=money(m+rm);return{r,L,rw,rm,g:geo(r)}});
+ const sub=money(w+m),disc=money(sub*num(p.disc)/100),total=money(sub-disc),adv=money(total*num(p.adv)/100);return{rooms,w,m,sub,disc,total,adv}}
 
 /* =================== plan drawing (shared by screen and PDF) =================== */
 function openingPrims(o,pts,scale,sign=1){const a=pts[num(o.wall)-1],b=pts[num(o.wall)];if(!a||!b)return null;const dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy);if(L<1e-6)return null;const width=Math.min(num(o.w)*scale,L),offset=o.offset==null?(L-width)/2:Math.max(0,Math.min(num(o.offset)*scale,L-width)),ux=dx/L,uy=dy/L;return{type:o.type,a:[a[0]+ux*offset,a[1]+uy*offset],b:[a[0]+ux*(offset+width),a[1]+uy*(offset+width)],nx:uy*sign,ny:-ux*sign,len:width,sign}}
@@ -531,7 +532,8 @@ async function projectDocuments(project){
   Eng.items(project);
   const documents=[];
   const add=(path,bytes)=>documents.push({path:'documents/'+path,bytes});
-  add('estimate.pdf',makePdf(buildPdfPages(project)));
+  add('estimate.pdf',await ProDocs.estimatePdfBytes(project));
+  add('estimate.csv',utf8(ProDocs.estimateCSV(project)));
   add('survey-tz.txt',utf8('\ufeff'+surveyText(project)));
   add('designer/project.json',studioJSON(project));
     // CAD files are provided by the shared documentation pipeline below.
@@ -3171,11 +3173,11 @@ function doneCard28(p,r){const g=geo(r),its=items28(r),cnt=k=>its.filter(x=>x.ca
  return`<div class="card"><h3>${esc(r.name)}: замер готов</h3><div class="stat"><div><b>${fmt(g.floor,2)}</b><span>пол, м²</span></div><div><b>${fmt(g.perim,2)}</b><span>периметр, м</span></div><div><b>${mm(num(r.h))}</b><span>высота${st&&st.d>.005?' (перепад '+mm(st.d)+')':''}</span></div><div><b>${fmt(g.wall,2)}</b><span>стены, м²</span></div></div>
  <p class="small" style="margin:10px 0 0">Окон ${cnt('window')} · дверей ${cnt('door')} · балконных блоков ${cnt('balcony')} · радиаторов ${cnt('radiator')} · розеток ${cnt('socket')} · выключателей ${cnt('switch')} · светильников ${cnt('light')} · кондиционеров ${cnt('ac')} · инженерных элементов ${Eng.inRoom(p,r).length}</p></div>
  <details class="card"><summary><b>Комментарий к помещению</b>${r.comment?' ✓':''}</summary><textarea data-f="r.comment" style="margin-top:8px" placeholder="Пожелания клиента, особенности">${esc(r.comment||'')}</textarea></details>
- <div class="card"><button class="btn wide" data-a="roomfull">Отделка и смета помещения →</button><button class="btn sec wide" style="margin-top:8px" data-a="pdfshare">PDF клиенту</button></div>`}
+ <div class="card"><button class="btn wide" data-a="roomest">Отделка и смета помещения →</button><button class="btn sec wide" style="margin-top:8px" data-a="pdfshare">PDF клиенту</button></div>`}
 
 /* old detailed screen stays available («Отделка и смета») */
 const oldVRoom28=vRoom;
-vRoom=function(){const r=RM();if(!r)return oldVRoom28();if(UI.roomFull||UI.forceFull){const h=oldVRoom28();return h.replace(/(<div class="bar">[\s\S]*?<\/div>)/,'$1<div class="card" style="padding:10px"><button class="btn sec wide" data-a="roomwiz">← Пошаговый замер</button></div>')}return vWizard28()};
+vRoom=function(){const r=RM();if(!r||UI.roomEst)return oldVRoom28();if(UI.roomFull||UI.forceFull){const h=oldVRoom28();return h.replace(/(<div class="bar">[\s\S]*?<\/div>)/,'$1<div class="card" style="padding:10px"><button class="btn sec wide" data-a="roomwiz">← Пошаговый замер</button></div>')}return vWizard28()};
 
 /* ---------- apartment plan: same items, draggable ---------- */
 apartmentSVG=function(p){const m=apartmentPrims(p,420,420),sel=UI.sel28;let out='<svg class="apartment" id="apt" data-view="apt" viewBox="0 0 420 420" data-scale="'+m.scale+'" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Общий план">';const T={};
