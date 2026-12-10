@@ -1,0 +1,43 @@
+"""Independent output validation: python -m pip install ezdxf pymupdf; run after cad_stress.cjs."""
+import sys, json, zipfile, hashlib, collections
+from pathlib import Path
+from xml.etree import ElementTree as ET
+import ezdxf
+import fitz
+
+root=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).parent/'cad-out'
+pdf=fitz.open(root/'pro.pdf')
+assert len(pdf)==23
+assert all('Обмерный план помещения' in pdf[i].get_text() and 'Экспликация инженерных точек' not in pdf[i].get_text() for i in range(2,7))
+assert all('План электрики и освещения' in pdf[i].get_text() for i in range(15,20))
+assert all('План инженерных коммуникаций' in pdf[i].get_text() for i in range(20,23))
+assert all(abs(p.rect.width-420*72/25.4)<.1 and abs(p.rect.height-297*72/25.4)<.1 for p in pdf)
+assert all(not p.get_images() and '\ufffd' not in p.get_text() for p in pdf)
+assert '25.64' in pdf[0].get_text() and '25,64' in pdf[2].get_text()
+assert '15 мм' in pdf[1].get_text() or '15 мм' in pdf[0].get_text()
+required={'WALLS_INNER','WALLS_HATCH','DIMENSIONS','HEIGHTS','OPENINGS','ENGINEERING','TEXT'}
+for name in ['plan.dxf','living.dxf','living-elev.dxf']:
+    d=ezdxf.readfile(root/name)
+    a=d.audit()
+    assert not a.errors and not a.fixes
+    assert required<=set(x.dxf.name for x in d.layers)
+    assert d.units==4 and d.dxfversion=='AC1021'
+    assert d.layers.get('WALLS_INNER').dxf.lineweight==50
+    assert d.styles.has_entry('STANDARD')
+    lines=d.modelspace().query('LINE')
+    assert all(not e.dxf.start.isclose(e.dxf.end) and e.dxf.start.z==e.dxf.end.z==0 for e in lines)
+    c=collections.Counter((e.dxf.layer,tuple(sorted([tuple(e.dxf.start),tuple(e.dxf.end)]))) for e in lines)
+    assert max(c.values(),default=1)==1
+    print(name,len(d.modelspace()),'entities, CRC-independent DXF audit PASS')
+ET.parse(root/'multi.svg')
+with zipfile.ZipFile(root/'package.zip') as z:
+    assert z.testzip() is None
+    m=json.loads(z.read('manifest.json'))
+    assert all(hashlib.sha256(z.read(n)).hexdigest()==v['sha256'] for n,v in m['files'].items())
+    assert len(json.loads(z.read('project.json'))['projects'][0]['rooms'])==5
+    assert json.loads(z.read('documents/qa.json'))['status']=='draft'
+    assert z.read('documents/drawings.pdf')[:4]==b'%PDF'
+    assert len([n for n in z.namelist() if n.startswith('documents/drawings/sheet-') and n.endswith('.svg')])==len(pdf)
+    for n in z.namelist():
+        if n.endswith('.svg'): ET.fromstring(z.read(n))
+print('PDF (23 vector A3 sheets), SVG, DXF and ZIP SHA-256 PASS')

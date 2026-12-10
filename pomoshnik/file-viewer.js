@@ -254,58 +254,17 @@ class FileViewer {
     }
 
     async showDXF(file) {
-        const preview = document.getElementById('filePreview');
-        try {
-            if (typeof ThreeDxf === 'undefined') {
-                throw new Error('ThreeDxf library not loaded');
-            }
-            
-            const text = new TextDecoder().decode(file.data);
-            
-            // Создаем контейнер для 3D просмотра
-            preview.innerHTML = `
-                <div style="text-align:center;padding:20px;">
-                    <h4>Просмотр DXF чертежа</h4>
-                    <div id="dxf-viewer" style="width:100%; height:400px; border:1px solid var(--line); border-radius:8px;"></div>
-                    <div style="margin-top:16px;">
-                        <button id="dxf-fit" class="chip muted" style="margin-right:8px;">Вписать в экран</button>
-                        <button id="dxf-zoom-in" class="chip muted" style="margin-right:8px;">+</button>
-                        <button id="dxf-zoom-out" class="chip muted">-</button>
-                    </div>
-                    <p style="color:var(--muted);margin-top:12px;">
-                        Файл: ${this.escapeHtml(file.name)} • ${this.formatFileSize(file.size)}
-                    </p>
-                </div>
-            `;
-            
-            // Инициализация ThreeDxf
-            const dxfViewer = new ThreeDxf.Viewer(
-                document.getElementById('dxf-viewer'),
-                text,
-                {
-                    width: '100%',
-                    height: '400px',
-                    clearColor: 0xFFFFFF,
-                    fontFamily: 'Arial, sans-serif'
-                }
-            );
-            
-            // Обработчики кнопок
-            document.getElementById('dxf-fit').addEventListener('click', () => dxfViewer.zoomToExtents());
-            document.getElementById('dxf-zoom-in').addEventListener('click', () => dxfViewer.zoomIn());
-            document.getElementById('dxf-zoom-out').addEventListener('click', () => dxfViewer.zoomOut());
-            
-        } catch (error) {
-            console.error('DXF rendering error:', error);
-            preview.innerHTML = `
-                <div style="text-align:center;padding:40px;">
-                    <p style="color:var(--bad);">Ошибка отображения DXF: ${this.escapeHtml(error.message)}</p>
-                    <p style="color:var(--muted);margin-top:12px;">
-                        Файл: ${this.escapeHtml(file.name)} • ${this.formatFileSize(file.size)}
-                    </p>
-                </div>
-            `;
-        }
+        const preview=document.getElementById('filePreview');
+        const result=DxfPreview.render(file.data);
+        preview.innerHTML='<h4>DXF · предварительный 2D-просмотр</h4>'+result.svg+
+          '<p>Отображено элементов: '+result.rendered+(result.unsupported.length?' · Не поддерживаются: '+this.escapeHtml(result.unsupported.join(', ')):'')+'</p>'+
+          '<div><button id="dxf-fit">Вписать</button> <button id="dxf-zoom-in">+</button> <button id="dxf-zoom-out">−</button></div>';
+        const svg=preview.querySelector('svg');let view=result.view.slice();
+        const update=()=>svg.setAttribute('viewBox',view.join(' '));
+        const zoom=k=>{view=[view[0]+view[2]*(1-k)/2,view[1]+view[3]*(1-k)/2,view[2]*k,view[3]*k];update()};
+        document.getElementById('dxf-fit').onclick=()=>{view=result.view.slice();update()};
+        document.getElementById('dxf-zoom-in').onclick=()=>zoom(.8);
+        document.getElementById('dxf-zoom-out').onclick=()=>zoom(1.25);
     }
 
     showExcel(file) {
@@ -363,7 +322,7 @@ class FileViewer {
             
             preview.innerHTML = `
                 <div style="text-align:center;">
-                    <img src="${url}" style="max-width:100%; max-height:500px; border-radius:8px;" alt="${this.escapeHtml(file.name)}" onload="URL.revokeObjectURL(this.src)">
+                    <img src="${url}" style="max-width:100%; max-height:500px; border-radius:8px;" alt="${this.escapeHtml(file.name)}" onload="URL.revokeObjectURL(this.src)" onerror="URL.revokeObjectURL(this.src);this.replaceWith(document.createTextNode('Не удалось декодировать изображение'))">
                     <div style="margin-top:12px; color:var(--muted);">${this.escapeHtml(file.name)}</div>
                 </div>
             `;
@@ -437,6 +396,8 @@ class FileViewer {
     }
 
     showError(message) {
+        document.getElementById('filePreviewPanel').hidden=false;
+        document.getElementById('fileConvertPanel').hidden=true;
         const preview = document.getElementById('filePreview');
         preview.innerHTML = `<p style="color:var(--bad);padding:20px;">${this.escapeHtml(message)}</p>`;
     }
