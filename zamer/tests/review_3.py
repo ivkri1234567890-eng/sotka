@@ -344,8 +344,8 @@ def run(page, url):
         assert designer['engineering']==saved['engineering']
         assert designer['rooms'][0]['ops'][0]['doorPurpose']=='entry'
         assert any('И-002' in z.read(n).decode() for n in z.namelist() if n.endswith('.svg'))
-        assert 'И-002' in z.read('documents/designer/plan.dxf').decode('cp1251')
-        assert 'И-002' in z.read('documents/rooms/room-1.dxf').decode('cp1251')
+        assert 'И-002' in z.read('documents/designer/plan.dxf').decode('utf-8')
+        assert 'И-002' in z.read('documents/rooms/room-1.dxf').decode('utf-8')
         assert next(r for r in saved['rooms'] if r['name']=='Мансарда')['surveyTZ']['walls'] == {
             'status': 'measured', 'notes': 'Стена 2: 180 мм с отделкой'}
         assert z.read('source/drawing.pdf')==pdf_fixture()
