@@ -1,0 +1,887 @@
+{
+  "app": "Замер 3.0",
+  "settings": {
+    "variant": "s",
+    "prices": {},
+    "company": "QA",
+    "master": "Тест"
+  },
+  "projects": [
+    {
+      "id": "stress-20261210",
+      "name": "QA — квартира 5 помещений",
+      "date": "10.12.2026",
+      "client": "QA",
+      "v": "s",
+      "rooms": [
+        {
+          "id": "living",
+          "name": "Гостиная-кухня (эркер)",
+          "walls": [
+            {
+              "len": 5.0,
+              "t": 0,
+              "uid": "living-w1",
+              "engKey": "living-w1",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 2.366202,
+              "t": 65.000001,
+              "uid": "living-w2",
+              "engKey": "living-w2",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.855493,
+              "t": 24.999999,
+              "uid": "living-w3",
+              "engKey": "living-w3",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with",
+              "curve": -0.25
+            },
+            {
+              "len": 2.0,
+              "t": 90.0,
+              "uid": "living-w4",
+              "engKey": "living-w4",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 0.6,
+              "t": -90.0,
+              "uid": "living-w5",
+              "engKey": "living-w5",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 4.0,
+              "t": 90.0,
+              "uid": "living-w6",
+              "engKey": "living-w6",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 4.6,
+              "t": 90.0,
+              "uid": "living-w7",
+              "engKey": "living-w7",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            }
+          ],
+          "drawingHeading": 0.0,
+          "h": 2.711,
+          "hv": [
+            2701,
+            2720,
+            2739,
+            2692,
+            2711,
+            2730,
+            2683
+          ],
+          "hpts": {
+            "c1": 2.701,
+            "c2": 2.72,
+            "c3": 2.739,
+            "c4": 2.692,
+            "c5": 2.711,
+            "c6": 2.73,
+            "c7": 2.683
+          },
+          "ops": [
+            {
+              "type": "door",
+              "wall": 6,
+              "offset": 2.4,
+              "w": 0.9,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "living-o1"
+            },
+            {
+              "type": "door",
+              "wall": 1,
+              "offset": 1.1,
+              "w": 0.9,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "living-o2"
+            },
+            {
+              "type": "window",
+              "wall": 2,
+              "offset": 0.2,
+              "w": 1.65,
+              "h": 1.4,
+              "sill": 0.85,
+              "uid": "living-o3"
+            },
+            {
+              "type": "window",
+              "wall": 3,
+              "offset": 0.15,
+              "w": 1.2,
+              "h": 1.5,
+              "sill": 0.75,
+              "uid": "living-o4"
+            }
+          ],
+          "diag": {
+            "1-3": 6.372,
+            "1-4": 7.211,
+            "1-5": 5.657,
+            "1-6": 6.096
+          },
+          "fin": {
+            "floor": "none",
+            "walls": "none",
+            "ceiling": "none"
+          },
+          "cnt": {},
+          "closed": true,
+          "points": [
+            {
+              "id": "living-socket",
+              "type": "socket",
+              "wall": 1,
+              "offset": 0.2,
+              "height": 0.3,
+              "label": ""
+            },
+            {
+              "id": "living-switch",
+              "type": "switch",
+              "wall": 1,
+              "offset": 0.26,
+              "height": 0.9,
+              "label": ""
+            }
+          ],
+          "surveyTZ": {
+            "floor": {
+              "status": "measured",
+              "notes": "Отметка чистого пола +0 мм относительно коридора"
+            }
+          },
+          "auditFloorZmm": 0,
+          "floorZmm": 0
+        },
+        {
+          "id": "corridor",
+          "name": "Узкий Г-образный коридор",
+          "walls": [
+            {
+              "len": 4.0,
+              "t": 0,
+              "uid": "corridor-w1",
+              "engKey": "corridor-w1",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.18,
+              "t": 90.0,
+              "uid": "corridor-w2",
+              "engKey": "corridor-w2",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 2.8,
+              "t": 90.0,
+              "uid": "corridor-w3",
+              "engKey": "corridor-w3",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 2.1,
+              "t": -90.0,
+              "uid": "corridor-w4",
+              "engKey": "corridor-w4",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.2,
+              "t": 90.0,
+              "uid": "corridor-w5",
+              "engKey": "corridor-w5",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 3.28,
+              "t": 90.0,
+              "uid": "corridor-w6",
+              "engKey": "corridor-w6",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            }
+          ],
+          "drawingHeading": 0.0,
+          "h": 2.712,
+          "hv": [
+            2698,
+            2717,
+            2736,
+            2689,
+            2708,
+            2727
+          ],
+          "hpts": {
+            "c1": 2.698,
+            "c2": 2.717,
+            "c3": 2.736,
+            "c4": 2.689,
+            "c5": 2.708,
+            "c6": 2.727
+          },
+          "ops": [
+            {
+              "type": "door",
+              "wall": 1,
+              "offset": 0.7,
+              "w": 0.9,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "corridor-o1"
+            },
+            {
+              "type": "door",
+              "wall": 3,
+              "offset": 0.6,
+              "w": 0.8,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "corridor-o2"
+            },
+            {
+              "type": "door",
+              "wall": 6,
+              "offset": 0.5,
+              "w": 0.75,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "corridor-o3"
+            }
+          ],
+          "diag": {
+            "1-3": 4.17,
+            "1-4": 1.683,
+            "1-5": 3.493
+          },
+          "fin": {
+            "floor": "none",
+            "walls": "none",
+            "ceiling": "none"
+          },
+          "cnt": {},
+          "closed": true,
+          "points": [
+            {
+              "id": "corridor-socket",
+              "type": "socket",
+              "wall": 1,
+              "offset": 0.2,
+              "height": 0.3,
+              "label": ""
+            },
+            {
+              "id": "corridor-switch",
+              "type": "switch",
+              "wall": 1,
+              "offset": 0.26,
+              "height": 0.9,
+              "label": ""
+            }
+          ],
+          "surveyTZ": {
+            "floor": {
+              "status": "measured",
+              "notes": "Отметка чистого пола +0 мм относительно коридора"
+            }
+          },
+          "auditFloorZmm": 0,
+          "floorZmm": 0
+        },
+        {
+          "id": "bath",
+          "name": "Санузел с коробом",
+          "walls": [
+            {
+              "len": 2.48,
+              "t": 0,
+              "uid": "bath-w1",
+              "engKey": "bath-w1",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.38,
+              "t": 90.0,
+              "uid": "bath-w2",
+              "engKey": "bath-w2",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 0.4,
+              "t": 90.0,
+              "uid": "bath-w3",
+              "engKey": "bath-w3",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 0.6,
+              "t": -90.0,
+              "uid": "bath-w4",
+              "engKey": "bath-w4",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 2.08,
+              "t": 90.0,
+              "uid": "bath-w5",
+              "engKey": "bath-w5",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.98,
+              "t": 90.0,
+              "uid": "bath-w6",
+              "engKey": "bath-w6",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            }
+          ],
+          "drawingHeading": 0.0,
+          "h": 2.712,
+          "hv": [
+            2698,
+            2717,
+            2736,
+            2689,
+            2708,
+            2727
+          ],
+          "hpts": {
+            "c1": 2.698,
+            "c2": 2.717,
+            "c3": 2.736,
+            "c4": 2.689,
+            "c5": 2.708,
+            "c6": 2.727
+          },
+          "ops": [
+            {
+              "type": "door",
+              "wall": 1,
+              "offset": 1.28,
+              "w": 0.8,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "bath-o1"
+            }
+          ],
+          "diag": {
+            "1-3": 2.838,
+            "1-4": 2.496,
+            "1-5": 2.872
+          },
+          "fin": {
+            "floor": "none",
+            "walls": "none",
+            "ceiling": "none"
+          },
+          "cnt": {},
+          "closed": true,
+          "points": [
+            {
+              "id": "bath-socket",
+              "type": "socket",
+              "wall": 1,
+              "offset": 0.2,
+              "height": 0.3,
+              "label": ""
+            },
+            {
+              "id": "bath-switch",
+              "type": "switch",
+              "wall": 1,
+              "offset": 0.26,
+              "height": 0.9,
+              "label": ""
+            }
+          ],
+          "surveyTZ": {
+            "floor": {
+              "status": "measured",
+              "notes": "Отметка чистого пола -35 мм относительно коридора"
+            }
+          },
+          "auditFloorZmm": -35,
+          "floorZmm": -35
+        },
+        {
+          "id": "loggia",
+          "name": "Лоджия, панорамное остекление",
+          "walls": [
+            {
+              "len": 5.0,
+              "t": 0,
+              "uid": "loggia-w1",
+              "engKey": "loggia-w1",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.5,
+              "t": 90.0,
+              "uid": "loggia-w2",
+              "engKey": "loggia-w2",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 5.0,
+              "t": 90.0,
+              "uid": "loggia-w3",
+              "engKey": "loggia-w3",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.5,
+              "t": 90.0,
+              "uid": "loggia-w4",
+              "engKey": "loggia-w4",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            }
+          ],
+          "drawingHeading": 0.0,
+          "h": 2.704,
+          "hv": [
+            2692,
+            2711,
+            2730,
+            2683
+          ],
+          "hpts": {
+            "c1": 2.692,
+            "c2": 2.711,
+            "c3": 2.73,
+            "c4": 2.683
+          },
+          "ops": [
+            {
+              "type": "door",
+              "wall": 3,
+              "offset": 3,
+              "w": 0.9,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "loggia-o1"
+            },
+            {
+              "type": "window",
+              "wall": 1,
+              "offset": 0.15,
+              "w": 4.7,
+              "h": 2.5,
+              "sill": 0.1,
+              "uid": "loggia-o2"
+            }
+          ],
+          "diag": {
+            "1-3": 5.22,
+            "2-4": 5.234999999999999
+          },
+          "fin": {
+            "floor": "none",
+            "walls": "none",
+            "ceiling": "none"
+          },
+          "cnt": {},
+          "closed": true,
+          "points": [
+            {
+              "id": "loggia-socket",
+              "type": "socket",
+              "wall": 1,
+              "offset": 0.2,
+              "height": 0.3,
+              "label": ""
+            },
+            {
+              "id": "loggia-switch",
+              "type": "switch",
+              "wall": 1,
+              "offset": 0.26,
+              "height": 0.9,
+              "label": ""
+            }
+          ],
+          "surveyTZ": {
+            "floor": {
+              "status": "measured",
+              "notes": "Отметка чистого пола +0 мм относительно коридора"
+            }
+          },
+          "auditFloorZmm": 0,
+          "floorZmm": 0
+        },
+        {
+          "id": "pantry",
+          "name": "Кладовая с нишей",
+          "walls": [
+            {
+              "len": 1.48,
+              "t": 0,
+              "uid": "pantry-w1",
+              "engKey": "pantry-w1",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.98,
+              "t": 90.0,
+              "uid": "pantry-w2",
+              "engKey": "pantry-w2",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.48,
+              "t": 90.0,
+              "uid": "pantry-w3",
+              "engKey": "pantry-w3",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            },
+            {
+              "len": 1.98,
+              "t": 90.0,
+              "uid": "pantry-w4",
+              "engKey": "pantry-w4",
+              "thk": 120,
+              "thkSrc": "measured",
+              "thkFinish": "with"
+            }
+          ],
+          "drawingHeading": 0.0,
+          "h": 2.704,
+          "hv": [
+            2692,
+            2711,
+            2730,
+            2683
+          ],
+          "hpts": {
+            "c1": 2.692,
+            "c2": 2.711,
+            "c3": 2.73,
+            "c4": 2.683
+          },
+          "ops": [
+            {
+              "type": "door",
+              "wall": 2,
+              "offset": 0.73,
+              "w": 0.75,
+              "h": 2.05,
+              "hinge": "a",
+              "swing": "in",
+              "uid": "pantry-o1"
+            }
+          ],
+          "diag": {
+            "1-3": 2.472
+          },
+          "fin": {
+            "floor": "none",
+            "walls": "none",
+            "ceiling": "none"
+          },
+          "cnt": {},
+          "closed": true,
+          "points": [
+            {
+              "id": "pantry-socket",
+              "type": "socket",
+              "wall": 1,
+              "offset": 0.2,
+              "height": 0.3,
+              "label": ""
+            },
+            {
+              "id": "pantry-switch",
+              "type": "switch",
+              "wall": 1,
+              "offset": 0.26,
+              "height": 0.9,
+              "label": ""
+            }
+          ],
+          "surveyTZ": {
+            "floor": {
+              "status": "measured",
+              "notes": "Отметка чистого пола +0 мм относительно коридора"
+            }
+          },
+          "auditFloorZmm": 0,
+          "floorZmm": 0
+        }
+      ],
+      "layout": {
+        "living": {
+          "x": 0,
+          "y": 0,
+          "rot": 0,
+          "status": "confirmed"
+        },
+        "corridor": {
+          "x": 0,
+          "y": 4.72,
+          "rot": 0,
+          "status": "confirmed"
+        },
+        "bath": {
+          "x": 1.32,
+          "y": 6.02,
+          "rot": 0,
+          "status": "confirmed"
+        },
+        "loggia": {
+          "x": 0,
+          "y": -1.62,
+          "rot": 0,
+          "status": "confirmed"
+        },
+        "pantry": {
+          "x": -1.6,
+          "y": 6.02,
+          "rot": 0,
+          "status": "confirmed"
+        }
+      },
+      "links": [
+        {
+          "id": "link0",
+          "type": "door",
+          "a": {
+            "room": "living",
+            "i": 0,
+            "kind": "door"
+          },
+          "b": {
+            "room": "corridor",
+            "i": 0,
+            "kind": "door"
+          },
+          "gap": 120
+        },
+        {
+          "id": "link1",
+          "type": "door",
+          "a": {
+            "room": "living",
+            "i": 1,
+            "kind": "door"
+          },
+          "b": {
+            "room": "loggia",
+            "i": 0,
+            "kind": "door"
+          },
+          "gap": 120
+        },
+        {
+          "id": "link2",
+          "type": "door",
+          "a": {
+            "room": "corridor",
+            "i": 1,
+            "kind": "door"
+          },
+          "b": {
+            "room": "bath",
+            "i": 0,
+            "kind": "door"
+          },
+          "gap": 120
+        },
+        {
+          "id": "link3",
+          "type": "door",
+          "a": {
+            "room": "corridor",
+            "i": 2,
+            "kind": "door"
+          },
+          "b": {
+            "room": "pantry",
+            "i": 0,
+            "kind": "door"
+          },
+          "gap": 120
+        }
+      ],
+      "engineering": [
+        {
+          "id": "eng1",
+          "markNo": 1,
+          "group": "air",
+          "type": "Шахта",
+          "room": "bath",
+          "surface": "Стена",
+          "wallKey": "bath-w3",
+          "offset": 0.15,
+          "height": 2.4,
+          "accuracy": "Измерено",
+          "width": 0.4,
+          "depth": 0.6
+        },
+        {
+          "id": "eng2",
+          "markNo": 2,
+          "group": "waste",
+          "type": "Стояк",
+          "room": "bath",
+          "surface": "Стена",
+          "wallKey": "bath-w5",
+          "offset": 0.2,
+          "height": 0.15,
+          "accuracy": "Измерено",
+          "diameter": 0.11
+        },
+        {
+          "id": "eng3",
+          "markNo": 3,
+          "group": "water",
+          "type": "ХВС",
+          "room": "bath",
+          "surface": "Стена",
+          "wallKey": "bath-w5",
+          "offset": 0.24,
+          "height": 0.15,
+          "accuracy": "Измерено",
+          "diameter": 0.025
+        },
+        {
+          "id": "eng4",
+          "markNo": 4,
+          "group": "water",
+          "type": "ГВС",
+          "room": "bath",
+          "surface": "Стена",
+          "wallKey": "bath-w5",
+          "offset": 0.29,
+          "height": 0.15,
+          "accuracy": "Измерено",
+          "diameter": 0.025
+        },
+        {
+          "id": "eng5",
+          "markNo": 5,
+          "group": "other",
+          "type": "Ниша",
+          "room": "pantry",
+          "surface": "Стена",
+          "wallKey": "pantry-w1",
+          "offset": 0.3,
+          "height": 0.8,
+          "accuracy": "Измерено",
+          "width": 0.5,
+          "depth": 0.22,
+          "sizeH": 1.2
+        },
+        {
+          "id": "eng6",
+          "markNo": 6,
+          "group": "heat",
+          "type": "Радиатор",
+          "room": "living",
+          "surface": "Стена",
+          "wallKey": "living-w2",
+          "offset": 0.35,
+          "height": 0.2,
+          "accuracy": "Измерено",
+          "width": 1.1,
+          "sizeH": 0.5
+        },
+        {
+          "id": "eng7",
+          "markNo": 7,
+          "group": "power",
+          "type": "Розетка",
+          "room": "living",
+          "surface": "Стена",
+          "wallKey": "living-w1",
+          "offset": 0.35,
+          "height": 0.3,
+          "accuracy": "Измерено"
+        },
+        {
+          "id": "eng8",
+          "markNo": 8,
+          "group": "air",
+          "type": "Отверстие",
+          "room": "bath",
+          "surface": "Стена",
+          "wallKey": "bath-w5",
+          "offset": 0.35,
+          "height": 2.4,
+          "accuracy": "Измерено",
+          "diameter": 0.15
+        }
+      ],
+      "engineeringNextMark": 9
+    }
+  ]
+}
