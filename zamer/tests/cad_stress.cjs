@@ -2,9 +2,9 @@ const fs=require('fs'),vm=require('vm'),path=require('path'),crypto=require('cry
 const root=process.env.ZAMER_REPO||path.resolve(__dirname,'../..'),out=process.env.ZAMER_QA_OUT||path.join(__dirname,'cad-out');
 const fixture=JSON.parse(fs.readFileSync(path.join(__dirname,'examples/cad-stress.json')));
 const stub=()=>({addEventListener(){},removeEventListener(){},appendChild(){},prepend(){},remove(){},querySelector(){return null},querySelectorAll(){return []},style:{},dataset:{},classList:{add(){},remove(){}},getBoundingClientRect(){return {width:390,height:844}},focus(){},click(){},setAttribute(){},getAttribute(){return null}});
-const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,stub());return elements.get(id)};
+const onReady=[];const elements=new Map();const get=id=>{if(!elements.has(id))elements.set(id,stub());return elements.get(id)};
 const store=new Map();const storage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,String(v)),removeItem:k=>store.delete(k)};
-const ctx=vm.createContext({console,TextEncoder,TextDecoder,Uint8Array,ArrayBuffer,Blob,URL, crypto:crypto.webcrypto,atob,btoa,fetch:async p=>{let b=fs.readFileSync(path.join(root,'zamer',p));return {ok:true,arrayBuffer:async()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)}},location:{protocol:'http:'},navigator:{},localStorage:storage,sessionStorage:storage,confirm:()=>true,alert:console.log,setTimeout,clearTimeout,document:{readyState:'loading',addEventListener(){},getElementById:get,querySelector:get,querySelectorAll:()=>[],createElement:stub,body:stub(),head:stub(),activeElement:null},addEventListener(){},removeEventListener(){},fixture});
+const ctx=vm.createContext({console,TextEncoder,TextDecoder,Uint8Array,ArrayBuffer,Blob,URL, crypto:crypto.webcrypto,atob,btoa,fetch:async p=>{let b=fs.readFileSync(path.join(root,'zamer',p));return {ok:true,arrayBuffer:async()=>b.buffer.slice(b.byteOffset,b.byteOffset+b.byteLength)}},location:{protocol:'http:'},navigator:{},localStorage:storage,sessionStorage:storage,confirm:()=>true,alert:console.log,setTimeout,clearTimeout,document:{readyState:'loading',addEventListener(type,cb){if(type==='DOMContentLoaded')onReady.push(cb)},getElementById:get,querySelector:get,querySelectorAll:()=>[],createElement:stub,body:stub(),head:stub(),activeElement:null},addEventListener(){},removeEventListener(){},fixture});
 ctx.window=ctx;ctx.self=ctx;
 const run=s=>vm.runInContext(s,ctx);
 for(const f of ['jszip.min.js','media-zip.js','engineering.js','door-link.js','wall-thickness.js','eng-views.js','drawing-reader.js','drawing-project.js','drawing-dialog.js','pro-pdf.js','pro-sheets.js','pro-docs.js']){try{run(fs.readFileSync(path.join(root,'zamer',f),'utf8'))}catch(e){console.error('module',f,e);throw e}}
@@ -62,6 +62,33 @@ const assert=require('node:assert/strict');
   check('actual ZIP roundtrip all five rooms',decoded.backup.projects[0].rooms.length===5);
   check('no mutation of measurements by exporters',initial===run('JSON.stringify(P())'));
   check('zip roundtrip project matches original',JSON.stringify(decoded.backup.projects[0])===initial);
+  // Real-world estimate case, original survey fixture unchanged.
+  check('unselected estimate is clearly labelled',run("ProDocs.estimatePages(P())[0].items.some(x=>x.s?.includes('не является готовой сметой'))"));
+  run("var estimateFixture=JSON.parse(JSON.stringify(P()));estimateFixture.disc=7.5;estimateFixture.adv=30;estimateFixture.rooms.forEach((r,i)=>{r.fin={floor:i===2?'tile':'laminate',walls:i===2?'tile':'paint',ceiling:'stretch'};r.cnt={el:3,pl:i===2?2:0,doorsN:1};r.custom=[{n:'Ручная работа',g:'w',q:1.125,u:'час',p:123.45},{n:'Доп. материал',g:'m',q:2.5,u:'шт',p:10.01}];});estimateFixture.rooms[0].rates={lam_w:{s:0,p:999}};");
+  const estimateBefore=run('JSON.stringify(estimateFixture)');
+  const et=run('ProDocs.estimateModel(estimateFixture).T');
+  check('estimate reuses existing calculator',run('JSON.stringify(ProDocs.estimateModel(estimateFixture).T)===JSON.stringify(projTotals(estimateFixture,estimateFixture.v))'));
+  check('custom rates and zero override preserved',et.rooms[0].L.some(x=>x.id==='lam_w'&&x.pr===0)&&et.rooms[0].L.some(x=>x.n==='Ручная работа'&&x.q===1.125&&x.sum===138.88));
+  check('works and materials reconcile to cents',Math.round(et.rooms.flatMap(x=>x.L).reduce((a,l)=>a+l.sum,0)*100)===Math.round(et.sub*100));
+  check('discount and advance reconcile',et.total===Math.round((et.sub-et.disc)*100)/100&&et.adv===Math.round(et.total*.3*100)/100);
+  check('variant changes recalculate price',run("(()=>{const q=JSON.parse(JSON.stringify(estimateFixture));q.v='p';return ProDocs.estimateModel(q).T.total!==ProDocs.estimateModel(estimateFixture).T.total})()"));
+  const estimatePages=run('ProDocs.estimatePages(estimateFixture)');
+  check('estimate includes summary and every room',estimatePages.length===6&&estimatePages[0].meta.section==='summary'&&estimatePages.slice(1).length===5);
+  check('long estimate paginates safely',run("(()=>{const q=JSON.parse(JSON.stringify(estimateFixture));q.rooms[0].custom=Array.from({length:60},(_,i)=>({n:'Работа '+i,g:'w',u:'шт',q:1,p:100}));return ProDocs.estimatePages(q).filter(x=>x.meta.roomId===q.rooms[0].id).length>=3})()"));
+  check('estimate flags diagonal conflict',estimatePages[0].items.some(x=>x.s?.includes('ПРЕДВАРИТЕЛЬНО')));
+  save('estimate.pdf',await run('ProDocs.estimatePdfBytes(estimateFixture)'));
+  save('estimate.csv',run('ProDocs.estimateCSV(estimateFixture)'));
+  save('combined.pdf',await run('ProDocs.combinedPdfBytes(estimateFixture)'));
+  save('estimate-package.zip',await run('ProDocs.documentZip(estimateFixture)'));
+  save('estimate-totals.json',JSON.stringify({w:et.w,m:et.m,sub:et.sub,disc:et.disc,total:et.total,adv:et.adv,lines:et.rooms.flatMap(x=>x.L).length},null,2));
+  check('estimate export preserves all original values',estimateBefore===run('JSON.stringify(estimateFixture)'));
+  // Run the actual documentation startup wrapper, then check rendered screens.
+  const start=onReady.find(cb=>String(cb).includes('repairHeights'));
+  check('documentation startup hook registered',!!start);start();
+  check('web estimate tab restored',run("MAIN_TABS27.some(x=>x[0]==='est')&&MAIN_TABS27.some(x=>x[0]==='docs')"));
+  check('estimate editor and PDF button present',run("(()=>{R.tab='est';const h=vProject();return h.includes('data-a=\"setv\"')&&h.includes('data-a=\"roomest\"')&&h.includes('estimate-pdf')})()"));
+  check('documentation contains combined and separate estimate downloads',run("ProDocs.vDocs(P()).includes('combined-pdf')&&ProDocs.vDocs(P()).includes('estimate-csv')"));
+  check('room estimate bypasses wizard',run("(()=>{R.view='room';R.rid=P().rooms[0].id;UI.roomEst=true;const h=vRoom();return h.includes('data-a=\"addcustom\"')&&h.includes('data-a=\"backest\"')})()"));
   save('results.json',JSON.stringify({checks,metrics,geos,pages:pages.map(p=>p.meta)},null,2));
   console.log(checks.map(s=>'PASS '+s).join('\n'));console.log(checks.length+' checks passed');
 })().catch(e=>{console.error(e);process.exit(1)});
