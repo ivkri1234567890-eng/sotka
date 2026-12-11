@@ -3,8 +3,8 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.7-web-20261211.1</title>
-<meta name="zamer-release" content="3.7-web-20261211.1">
+<title>Замер — WEB 3.7.1-web-20261211.2</title>
+<meta name="zamer-release" content="3.7.1-web-20261211.2">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
 <script src="engineering.js"></script>
@@ -15,8 +15,8 @@
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="pro-sheets.js?v=3.7-web-20261211.1"></script>
-<script src="pro-docs.js?v=3.7-web-20261211.1"></script>
+<script src="pro-sheets.js?v=3.7.1-web-20261211.2"></script>
+<script src="pro-docs.js?v=3.7.1-web-20261211.2"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -416,7 +416,7 @@ function foot(html){return `<div class="foot"><div class="in">${html}</div></div
 
 function vHome(){
  const ps=DB.projects.slice().sort((a,b)=>b.ts-a.ts);
- return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+'<p class="small muted" id="web-release">WEB 3.7 · 11.12.2026 · <a href="../zamer-update.html">Проверить обновление</a></p>'+bleCard()+
+ return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+'<p class="small muted" id="web-release">WEB 3.7.1 · 11.12.2026 · <a href="../zamer-update.html">Проверить обновление</a></p>'+bleCard()+
  `<div class="list">${ps.length?ps.map(p=>{const t=projTotals(p,p.v||DB.settings.variant||'s');const r0=p.rooms[0];
   return `<button class="item" data-a="open" data-id="${p.id}">${r0?planSVG(r0,64,64,{small:1,cls:'thumb'}):'<div class="thumb"></div>'}<div class="grow"><div class="t">${esc(p.name||'Объект')}</div><div class="small muted">${esc(p.client||'Клиент не указан')} · ${p.rooms.length} пом. · ${esc(p.date||'')}</div></div><div class="small" style="font-weight:700">${rub(t.total)}</div></button>`}).join(''):
   '<div class="card"><h3>Как это работает</h3><p class="small muted" style="margin:0">1. Создайте объект и помещение.<br>2. Подключите дальномер Bosch GLM и мерьте стены по кругу — план рисуется сразу.<br>3. Выберите отделку: смета считается автоматически.<br>4. Сравните варианты и отправьте клиенту PDF.</p></div>'}</div>`+
@@ -3517,7 +3517,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.7-web-20261211.1',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.7.1-web-20261211.2',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
