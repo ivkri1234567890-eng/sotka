@@ -13,6 +13,7 @@
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
+  const RELEASE='3.7-web-20261211.1';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */
@@ -261,6 +262,7 @@
       const d=dist(A,B);if(d>.01){const n=[(B[1]-A[1])/d,-(B[0]-A[0])/d],q=[(A[0]+B[0])/2,(A[1]+B[1])/2],sg=String(Math.round(b*1000)-Math.round(a*1000))+(curved?' д.':'');labelAt(items,sg,shift(q,n,2.1),LAYER.DIM,q,n,1.9,region);}
     }
   }
+  const diagonalLabel=d=>Math.round(d.value*1000)+(d.calculated?' расч.':d.conflict?' !':'');
   function planSheet(input){
     const room=input.room,engineering=['electric','utilities'].includes(input.discipline),hv=heights(room),n=room.pts.length,[PW,PH]=SIZES[input.sheet||'A3'],M=16,tableW=140,tx0=PW-M-tableW+2;
     const drawW=PW-2*M-tableW-8,drawH=PH-2*M-24,rb=bbox(contourOf(room));
@@ -280,7 +282,7 @@
       const chain=chainSegments(room,i);
       if(chain.length){const P=d=>T(edgeAt(room,i,d/L)),offset=d=>shift(P(d),outward(room,i,d/L),off+8);chainDraw(items,chain,P,offset,L,region,!!e.curve);}
     }
-    if(!engineering&&input.diagonals!==false)for(const d of room.diagonals||[]){const a=T(room.pts[d.a]),b=T(room.pts[d.b]);segLine(items,a,b,LAYER.DIM,.12,INK.faint,'1.2 1.2');const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];labelAt(items,Math.round(d.value*1000)+(d.conflict?' !':''),shift(mid,[0,-1],2.5),LAYER.DIM,null,[0,-1],1.9,region)}
+    if(!engineering&&input.diagonals!==false)for(const d of room.diagonals||[]){const a=T(room.pts[d.a]),b=T(room.pts[d.b]);segLine(items,a,b,LAYER.DIM,.16,'#777','1.2 1.2');const mid=[a[0]+(b[0]-a[0])*.34,a[1]+(b[1]-a[1])*.34];labelAt(items,diagonalLabel(d),shift(mid,[0,-1],2.5),LAYER.DIM,null,[0,-1],1.9,region)}
     const opRows=[],opCount={door:0,window:0};
     if(!engineering)for(const o of room.openings||[]){const mark=(o.type==='door'?'Д-':'О-')+(++opCount[o.type==='door'?'door':'window']),L=room.edges[o.edge]?.len;
       if(L>0&&o.offset>=0&&o.offset+o.w<=L+.001){const v=T(edgeAt(room,o.edge,(o.offset+o.w/2)/L)),d=outward(room,o.edge,.5);labelAt(items,mark,shift(v,d,5),LAYER.OPEN,v,d,2.2,region);}
@@ -325,7 +327,8 @@
     const items=[],types=new Map();
     for(const p of room?.points||[])types.set(pointName(p),p.group||p.type);
     const rows=[['Внутренний контур','wall'],['Тело стены (серый)','body'],['Размеры и выноски','dim']];
-    if(room?.diagonals?.length)rows.push(['Диагональ проверки','diag']);
+    if(room?.diagonals?.some(d=>!d.calculated))rows.push(['Диагональ замерена','diag']);
+    if(room?.diagonals?.some(d=>d.calculated))rows.push(['Диагональ расчётная (расч.)','diag']);
     if(room?.openings?.some(o=>o.type==='door'))rows.push(['Дверь','door']);
     if(room?.openings?.some(o=>o.type==='window'))rows.push(['Окно','window']);
     for(const [name,group] of types)rows.push([name,group||'point']);
@@ -564,6 +567,6 @@
 
   const sub = d => String(d).replace(/[0-9]/g, ch => '₀₁₂₃₄₅₆₇₈₉'[+ch]);
 
-  window.ProSheets = { pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
+  window.ProSheets = { RELEASE, diagonalLabel, pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
 })();
 

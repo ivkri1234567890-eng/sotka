@@ -4,6 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
+  const RELEASE='3.7-web-20261211.1';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -43,6 +44,18 @@
     }
     const gap=Math.round(Math.max(0,...diagonals.map(d=>d.residual))*1000);return {ok:!diagonals.some(d=>d.conflict),gap,diagonals};
   }
+  // Derived lengths are not observations and must never be written to r.diag.
+  function drawingDiagonals(r) {
+    const measured=proGeometry(r).diagonals, pts=corners(r).pts;
+    if(!doGeo(r).closed)return measured;
+    const plan=diagPlan(r);
+    for(const [a1,b1] of [...plan.need,...plan.check]){
+      const a=a1-1,b=b1-1;
+      if(!pts[a]||!pts[b]||measured.some(d=>d.a===a&&d.b===b||d.a===b&&d.b===a))continue;
+      measured.push({a,b,value:Math.hypot(pts[a][0]-pts[b][0],pts[a][1]-pts[b][1]),calculated:true,conflict:false,residual:0});
+    }
+    return measured;
+  }
   function proRoomInput(r,p) {
     const m=calculateRoomMetrics(r),shape=corners(r),pts=shape.pts;
     const measured=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);
@@ -55,7 +68,7 @@
       else if(e.x!=null&&e.y!=null)points.push({...e,mark:'И-'+String(e.markNo||e.id).padStart(3,'0'),edge:null,x:Number(e.x),y:Number(e.y),height:measured(e.height)});
     }
     return {id:r.id,name:r.name||'Помещение',number:(p?.rooms||[]).indexOf(r)+1,pts,edges,sign:Math.sign(m.signedArea)||1,metrics:{area:m.area,perimeter:m.perimeter},heights:proHeights(r),hM:Number(r.h)||2.7,floorZmm:r.floorZmm,
-      diagonals:proGeometry(r).diagonals,openings:(r.ops||[]).map((o,i)=>{const edge=Number(o.wall)-1,w=measured(o.w),L=edges[edge]?.len;return {...o,index:i,edge,w,h:measured(o.h),offset:measured(o.offset)??(L-w)/2,sill:measured(o.sill)}}),points};
+      diagonals:drawingDiagonals(r),openings:(r.ops||[]).map((o,i)=>{const edge=Number(o.wall)-1,w=measured(o.w),L=edges[edge]?.len;return {...o,index:i,edge,w,h:measured(o.h),offset:measured(o.offset)??(L-w)/2,sill:measured(o.sill)}}),points};
   }
   const proProject = p => ({
     name: p.name || 'Объект', client: p.client || '', date: p.date || '',
@@ -97,12 +110,22 @@
     for(const a of group.entries){
       const r=a.room,P=q=>T(a.G(q));S.roomLabel(r,P,items,unit);
       if(unit===1){
+        // Overall sheet: show diagonals in a compact annotation; room sheets carry full dimensions.
+        const ds=r.diagonals||[];
+        for(const [j,d] of ds.entries()){
+          const a=P(r.pts[d.a]),b=P(r.pts[d.b]);
+          if(!a||!b)continue;
+          S.segLine(items,a,b,S.LAYER.DIM,.16,'#777','1.2 1.2');
+          const t=.28+(j%3)*.10;
+          const label={t:'text',x:a[0]+(b[0]-a[0])*t,y:a[1]+(b[1]-a[1])*t-1.6,s:S.diagonalLabel(d),size:2,anchor:'middle',layer:S.LAYER.DIM,color:'#555'};
+          items.push(label);
+        }
         if(Number.isFinite(r.floorZmm)&&r.floorZmm!==0){const c=S.bbox(S.contourOf(r).map(P));items.push({t:'text',x:(c.x0+c.x1)/2,y:c.y1-3,s:'Ур. пола '+(r.floorZmm/1000).toFixed(3),size:2,anchor:'middle',layer:S.LAYER.H});}
         continue;
       }
       r.heights.forEach((h,i)=>{const q=P(r.pts[i]);items.push({t:'text',x:q[0]+70,y:q[1]-70,s:'h'+(i+1)+'='+h,size:80,layer:S.LAYER.H});});
       r.points.forEach((pt,i)=>{const e=r.edges[pt.edge],q=e&&pt.offset!=null&&pt.offset>=0&&pt.offset<=e.len?P(e.at(pt.offset/e.len)):pt.edge==null&&pt.x!=null&&pt.y!=null?P([pt.x,pt.y]):null;if(!q)return;items.push({t:'circle',cx:q[0],cy:q[1],r:25,sw:.18,layer:S.LAYER.MEP});if(pt.group)items.push({t:'circle',cx:q[0],cy:q[1],r:17,sw:.18,layer:'ENG_'+pt.group.toUpperCase()});items.push({t:'text',x:q[0]+40,y:q[1]-40,s:pt.mark+' '+S.pointName(pt),size:70,layer:S.LAYER.MEP});});
-      for(const d of r.diagonals){const a=P(r.pts[d.a]),b=P(r.pts[d.b]);S.segLine(items,a,b,S.LAYER.DIM,.14,'#888','1.2 1.2');items.push({t:'text',x:(a[0]+b[0])/2+50,y:(a[1]+b[1])/2-50,s:String(Math.round(d.value*1000))+(d.conflict?' !':''),size:75,layer:S.LAYER.DIM});}
+      for(const d of r.diagonals){const a=P(r.pts[d.a]),b=P(r.pts[d.b]);S.segLine(items,a,b,S.LAYER.DIM,.14,'#888','1.2 1.2');items.push({t:'text',x:(a[0]+b[0])/2+50,y:(a[1]+b[1])/2-50,s:S.diagonalLabel(d),size:75,layer:S.LAYER.DIM});}
       r.edges.forEach((e,i)=>{const A=P(e.at(0)),B=P(e.at(1)),len=Math.hypot(B[0]-A[0],B[1]-A[1]);if(!len)return;const n=[(B[1]-A[1])/len*r.sign,-(B[0]-A[0])/len*r.sign],d=350,Z=q=>[q[0]+n[0]*d,q[1]+n[1]*d],a=Z(A),b=Z(B);S.segLine(items,a,b);S.segLine(items,A,a);S.segLine(items,B,b);items.push({t:'text',x:(a[0]+b[0])/2,y:(a[1]+b[1])/2-35,s:(e.curve?'L=':'')+Math.round(e.len*1000),size:90,anchor:'middle',layer:S.LAYER.DIM});
         for(const [a0,b0] of S.chainSegments(r,i)){const a=P(e.at(a0/e.len)),b=P(e.at(b0/e.len)),q=z=>[z[0]+n[0]*550,z[1]+n[1]*550],c=q(a),d=q(b);S.segLine(items,c,d);S.segLine(items,a,c);S.segLine(items,b,d);items.push({t:'text',x:(c[0]+d[0])/2,y:(c[1]+d[1])/2-35,s:String(Math.round(b0*1000)-Math.round(a0*1000)),size:70,anchor:'middle',layer:S.LAYER.DIM});}
       });
@@ -129,7 +152,7 @@
     }
     items.push({t:'text',x:16,y:20,s:'Общий обмерный план объекта — '+group.name,size:4,layer:'TEXT'});
     items.push(...S.table(284,40,[{title:'№',w:10},{title:'Помещение',w:77},{title:'S, м²',w:26}],group.entries.map(a=>[a.room.number,a.room.name,a.room.metrics.area.toFixed(2)]),{title:'Экспликация помещений',grid:true,size:2.6,rowH:6}).items);
-    items.push(...S.legend(284,90,{openings:group.entries.flatMap(a=>a.room.openings),points:[]}).items);
+    items.push(...S.legend(284,90,{openings:group.entries.flatMap(a=>a.room.openings),points:[],diagonals:group.entries.flatMap(a=>a.room.diagonals)}).items);
     items.push(...S.stamp(269,245,135,{project:project.name,room:group.name,date:project.date,master:project.master,scale:'1:'+sc,sheetNo:no,total}).items);
     items.push({t:'text',x:16,y:272,s:'Толщины без замера условные. '+(group.draft?'Размещение предварительное, требуется привязка.':'Привязки помещений сохранены.'),size:2.5,layer:'TEXT'});
     const conflicts=group.entries.filter(a=>a.room.diagonals.some(d=>d.conflict));if(conflicts.length)items.push({t:'text',x:16,y:278,s:'ВНИМАНИЕ: конфликт контрольных диагоналей — '+conflicts.map(a=>a.room.name).join(', '),size:2.5,color:'#a22',layer:'TEXT'});
@@ -224,7 +247,7 @@
     items.push({ t: 'text', x: 30, y: 250, s: 'Состав: обмеры, развёртки, отдельные планы электрики и других инженерных коммуникаций (при наличии).', size: 3.2, color: '#333', layer: 'TEXT' });
     items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб указан на листах', size: 3.2, color: '#333', layer: 'TEXT' });
     if(qa.warnings.length||qa.errors.length){items.push({t:'text',x:30,y:233,s:'КОНТРОЛЬНЫЙ ЭКЗЕМПЛЯР: '+(qa.errors.length?'ошибки — экспорт заблокирован':'есть замечания, требуется проверка'),size:3.2,color:'#a22',layer:'TEXT'});items.push({t:'text',x:30,y:239,s:(qa.errors[0]||qa.warnings[0]).slice(0,115),size:2.7,color:'#a22',layer:'TEXT'});}
-    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит.', size: 3, color: '#555', layer: 'TEXT' });
+    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит. WEB 3.7 · 11.12.2026', size: 3, color: '#555', layer: 'TEXT' });
     return { w: PW, h: PH, items, meta: { kind: 'title' } };
   }
 
@@ -571,6 +594,6 @@
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
-  window.ProDocs = { proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, estimateModel, estimatePages, estimateCSV, estimatePdfBytes, combinedPdfBytes, documentFiles, documentZip, diagnostics, assertExport };
+  window.ProDocs = { RELEASE, drawingDiagonals, proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, estimateModel, estimatePages, estimateCSV, estimatePdfBytes, combinedPdfBytes, documentFiles, documentZip, diagnostics, assertExport };
 })();
 
