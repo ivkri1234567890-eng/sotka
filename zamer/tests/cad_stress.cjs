@@ -47,7 +47,7 @@ const assert=require('node:assert/strict');
   const simplePages=run('ProDocs.proPages(rect)');
   check('rectangle overview and survey have two calculated diagonals',simplePages.filter(p=>['overall','plan'].includes(p.meta.kind)).every(p=>p.items.filter(i=>i.t==='text'&&i.s==='6708 расч.').length===2));
   check('rectangle survey has actual wall body and line hierarchy',simplePages.filter(p=>['overall','plan'].includes(p.meta.kind)).every(p=>p.items.some(i=>i.layer==='WALLS_HATCH'&&i.fill==='#E6E6E6')&&p.items.some(i=>i.layer==='WALLS_INNER'&&i.w===.95)));
-  check('release stamp in PDF',simplePages[0].items.some(i=>i.s?.includes('WEB 3.7')));
+  check('release stamp in PDF',simplePages[0].items.some(i=>i.s?.includes('WEB 3.8')));
   save('rect-combined.pdf',await run('ProDocs.combinedPdfBytes(rect)'));
   // Legacy wall objects do not appear in room.points. Verify real saved radiator geometry.
   run("var radFixture=JSON.parse(JSON.stringify(rect));radFixture.name='Тест — радиаторы';radFixture.rooms[0].ops=[{type:'window',wall:1,offset:1,w:1.2,h:1.4,sill:.85}];radFixture.rooms[0].rads=[{id:'rad1',wall:1,offset:1.2,w:.8,h:.55,y:.15},{id:'rad2',wall:3,offset:2,w:1.1,h:.6,y:.1,depth:.12}];");
@@ -63,6 +63,47 @@ const assert=require('node:assert/strict');
   check('radiator CSV included in ZIP',Buffer.from(radZip).includes(Buffer.from('designer/radiators.csv')));
   save('radiators.pdf',await run('ProDocs.combinedPdfBytes(radFixture)'));
   save('radiators.dxf',run('planDXF(radFixture)'));save('radiators.csv',run('ProDocs.radiatorCSV(radFixture)'));
+  // New bathroom, kitchen and loggia: measurements stored in metres, all export paths.
+  run(`var san=JSON.parse(JSON.stringify(rect));san.name='Контроль — сантехника, кухня, лоджия';san.rooms=[
+    {...san.rooms[0],id:'bath',name:'Санузел',walls:[{len:4,t:90,engKey:'b1'},{len:3,t:90,engKey:'b2'},{len:4,t:90,engKey:'b3'},{len:3,t:90,engKey:'b4'}],points:[{id:'floor-heat',type:'thermostat',label:'',wall:4,offset:.7,height:.9}],h:2.7},
+    {...san.rooms[0],id:'kitchen',name:'Кухня',walls:[{len:4,t:90,engKey:'k1'},{len:3,t:90},{len:4,t:90},{len:3,t:90}]},
+    {...san.rooms[0],id:'loggia',name:'Лоджия',walls:[{len:4,t:90},{len:1.4,t:90},{len:4,t:90},{len:1.4,t:90}],ops:[{type:'window',wall:1,offset:.1,w:3.8,h:2.3,sill:.2}]}
+  ];san.layout={bath:{x:0,y:0,rot:0,status:'confirmed'},kitchen:{x:4.2,y:0,rot:0,status:'confirmed'},loggia:{x:4.2,y:3.2,rot:0,status:'confirmed'}};
+  var addSan=(group,type,wallKey,offset,extra={})=>{const n=san.engineering.length+1;san.engineering.push({id:'s'+n,markNo:n,group,type,room:wallKey==='k1'?'kitchen':'bath',surface:'Стена',wallKey,offset,height:0,...extra})};
+  addSan('sanitary','Ванна','b1',1,{width:1.7,depth:.75,sizeH:.55});
+  addSan('sanitary','Душевая кабина','b1',3.3,{width:.9,depth:.9,sizeH:2.1});
+  addSan('sanitary','Унитаз','b2',1.65,{width:.38,depth:.65,sizeH:.42});
+  addSan('sanitary','Инсталляция','b2',2.5,{width:.5,depth:.18,sizeH:1.12});
+  addSan('heat','Полотенцесушитель','b3',1,{width:.5,depth:.12,sizeH:.8,height:.9,diameter:.025,route:'vertical',riserOffset:1.35,pipeAxis:.05});
+  addSan('heat','Полотенцесушитель','b3',2.4,{width:.5,depth:.12,sizeH:.8,height:.9,route:'concealed'});
+  addSan('waste','Слив стиральной машины','b4',1.5,{height:.55,diameter:.05});
+  addSan('water','Кран подачи воды на унитаз','b2',1.3,{height:.25,diameter:.015});
+  addSan('gas','Труба','k1',2,{height:null,diameter:.032});
+  san.engineeringNextMark=10;`);
+  const sp=run('ProDocs.proPages(san)');
+  check('new sanitary project validates',run('validateBackup({projects:[san],settings:DB.settings});true'));
+  check('all bathroom presets available',run("Eng.pipeButtons.filter(b=>['Ванна','Душевая кабина','Унитаз','Инсталляция','Полотенцесушитель','Слив стиральной машины','Кран подачи воды на унитаз'].includes(b.type)).length===7"));
+  check('warm floor available on sockets and balcony/loggia available in survey',run("CAT28.socket.types.includes('thermostat')&&catCard28(san.rooms[0],'socket').includes('Тёплый пол')&&FLAT_ROOMS.includes('Лоджия')&&FLAT_ROOMS.includes('Балкон')"));
+  const sanBefore=run('JSON.stringify(san)');
+  const util=sp.find(p=>p.meta.roomId==='bath'&&p.meta.discipline==='utilities'),be=sp.find(p=>p.meta.roomId==='bath'&&p.meta.kind==='elev'),ke=sp.find(p=>p.meta.roomId==='kitchen'&&p.meta.kind==='elev');
+  check('all sanitary fixtures drawn with actual footprint',Array.from({length:6},(_,i)=>'И-00'+(i+1)).every(m=>util.items.some(x=>x.equipment===m&&x.t==='poly')));
+  check('visible towel riser spans wall but concealed one does not',be.items.filter(x=>x.equipment==='И-005'&&x.vertical).length===2&&!be.items.some(x=>x.equipment==='И-006'&&x.vertical));
+  check('towel riser has independent measured wall offset',(()=>{const l=be.items.filter(x=>x.equipment==='И-005'&&x.vertical),f=be.items.find(x=>x.equipment==='И-005'&&x.t==='rect');return l.length===2&&f&&Math.abs((l[0].x1+l[1].x1)/2-(f.x+f.w/2)-.35*1000*f.w/500)<1e-6})());
+  const kp=sp.find(p=>p.meta.roomId==='kitchen'&&p.meta.discipline==='utilities');
+  const riser='И-005 Ø25 Стояк полотенцесушителя',towel='И-005 Полотенцесушитель',concealed='И-006 Полотенцесушитель (стояк в стене)',gas='И-009 Ø32 Газовая труба (0–потолок)';
+  check('towel and its riser separately named on plan and elevation',[util,be].every(p=>[riser,towel,concealed].every(t=>p.items.some(i=>i.s===t))));
+  check('riser callout anchored exactly at independent measured pipe',(()=>{const pl=util.items.find(i=>i.s===riser),pc=util.items.find(i=>i.equipment==='И-005'&&i.vertical),el=be.items.find(i=>i.s===riser),lines=be.items.filter(i=>i.equipment==='И-005'&&i.vertical);return pl&&pc&&Math.hypot(pl.source[0]-pc.cx,pl.source[1]-pc.cy)<1e-8&&el&&Math.abs(el.source[0]-(lines[0].x1+lines[1].x1)/2)<1e-8})());
+  check('gas clearly named on plan and elevation',[kp,ke].every(p=>p.items.some(i=>i.s===gas)));
+  check('named equipment labels have actual leader lines connected to source',[util,be,kp,ke].every(p=>p.items.filter(i=>[riser,towel,concealed,gas].includes(i.s)).every(i=>p.items.some(l=>l.calloutFor===i.s&&l.x1===i.source[0]&&l.y1===i.source[1]&&Math.hypot(l.x2-l.x1,l.y2-l.y1)>0))));
+  check('named pipes and fixtures have no callout layout warnings',[util,be,kp,ke].every(p=>p.items.filter(i=>[riser,towel,concealed,gas].includes(i.s)).every(i=>!i.layoutWarning)));
+  check('named pipe labels also exported to DXF and SVG',run("new TextDecoder().decode(planDXF(san)).includes('Стояк полотенцесушителя')&&new TextDecoder().decode(elevDXF(san,san.rooms[1])).includes('Газовая труба (0–потолок)')&&ProSheets.svgAll(ProDocs.proPages(san)).includes('Стояк полотенцесушителя')"));
+  check('gas legacy pipe vertical from floor to ceiling with measured diameter',(()=>{const l=ke.items.filter(x=>x.equipment==='И-009'&&x.vertical);return l.length===2&&Math.abs(Math.abs(l[0].y2-l[0].y1)/Math.abs(l[1].x1-l[0].x1)-2700/32)<1e-6})());
+  check('drain and toilet valve labelled with diameters',util.items.some(x=>x.s?.includes('И-007 Ø50'))&&util.items.some(x=>x.s?.includes('И-008 Ø15')));
+  check('warm-floor thermostat on electrical plan',sp.some(p=>p.meta.discipline==='electric'&&p.items.some(x=>x.s?.includes('Терморегулятор тёплого пола'))));
+  check('loggia label on overall and room plans',sp.filter(p=>p.meta.kind==='overall'||p.meta.roomId==='loggia'&&p.meta.kind==='plan').every(p=>p.items.some(i=>i.s==='Лоджия')));
+  check('diameters and routing in DXF and CSV',run("new TextDecoder().decode(planDXF(san)).includes('И-009 Ø32')&&new TextDecoder().decode(elevDXF(san,san.rooms[1])).includes('И-009 Ø32')&&ProDocs.engineeringCSV(san).includes('Стояк от пола до потолка')"));
+  check('sanitary measurements unchanged by export',(run('ProDocs.proPages(san);planDXF(san);elevDXF(san,san.rooms[1]);ProDocs.engineeringCSV(san);JSON.stringify(san)'))===sanBefore);
+  save('sanitary.pdf',await run('ProDocs.combinedPdfBytes(san)'));save('sanitary.dxf',run('planDXF(san)'));save('sanitary-elev.dxf',run('elevDXF(san,san.rooms[0])'));save('sanitary.svg',run('ProSheets.svgAll(ProDocs.proPages(san))'));save('sanitary.json',run('JSON.stringify({projects:[san],settings:DB.settings},null,2)'));save('sanitary.zip',await run('ProDocs.documentZip(san)'));
   check('room page area equals exact metric',Math.abs(pages[2].meta.area-metrics[0])<1e-10);
   check('measured labels placed',pages.every(p=>!p.items.some(i=>i.layoutWarning)));
   check('all wall elevations',pages.flatMap(p=>p.items).filter(i=>i.t==='text'&&i.s.startsWith('Развёртка стены №')).length===27);
