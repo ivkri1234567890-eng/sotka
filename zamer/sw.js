@@ -1,21 +1,41 @@
+const RELEASE = '3.7-web-20261211.1';
 const scope = self.registration.scope;
 const cachePrefix = 'zamer-media-export:' + scope + ':';
-const cacheName = cachePrefix + '3.6-estimate-20261210.1';
+const cacheName = cachePrefix + RELEASE;
 const shell = [
   './', 'index.html', 'three.min.js', 'jszip.min.js', 'media-zip.js',
-  'engineering.js', 'door-link.js', 'wall-thickness.js', 'eng-views.js', 'drawing-reader.js', 'drawing-project.js', 'drawing-dialog.js', 'pro-pdf.js', 'pro-sheets.js', 'pro-docs.js', 'assets/Roboto-Regular.ttf', 'pdf-local.js', 'pdf-worker.js',
+  'engineering.js', 'door-link.js', 'wall-thickness.js', 'eng-views.js', 'drawing-reader.js',
+  'drawing-project.js', 'drawing-dialog.js', 'pro-pdf.js', 'pro-sheets.js', 'pro-docs.js',
+  'assets/Roboto-Regular.ttf', 'pdf-local.js', 'pdf-worker.js',
   'ocr/tesseract.min.js', 'ocr/worker.min.js', 'ocr/tesseract-core-lstm.wasm.js', 'ocr/eng.traineddata.gz',
-  'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
-  '../gate.js', '../hub.js'
+  'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', '../gate.js', '../hub.js'
 ];
 const shellUrls = new Set(shell.map(path => new URL(path, scope).href));
-
+const critical = new Set(['./','index.html','pro-sheets.js','pro-docs.js']);
 self.addEventListener('install', event => {
-  // Keep the active release until all files are available and its clients close.
-  const requests = [...shellUrls].map(url => new Request(url, {cache: 'reload'}));
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(requests)));
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName);
+    try {
+      // Verify release markers before activating; never install a mixed CDN release.
+      const installed=await Promise.allSettled(shell.map(async path => {
+        const bare = new URL(path, scope);
+        const fresh = new URL(bare);
+        if(critical.has(path)) fresh.searchParams.set('v', RELEASE);
+        const res = await fetch(fresh.href, {cache: 'reload'});
+        if(!res.ok) throw Error('HTTP '+res.status+' '+path);
+        if(critical.has(path) && !(await res.clone().text()).includes(RELEASE)) throw Error('Old release '+path);
+        await cache.put(bare.href, res.clone());
+        if(fresh.href!==bare.href) await cache.put(fresh.href,res);
+      }));
+      const failed=installed.find(x=>x.status==='rejected');
+      if(failed)throw failed.reason;
+      await self.skipWaiting();
+    } catch (e) {
+      await caches.delete(cacheName);
+      throw e;
+    }
+  })());
 });
-
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const canonical = new URL(scope).pathname === '/sotka/zamer/';
@@ -26,14 +46,18 @@ self.addEventListener('activate', event => {
     await self.clients.claim();
   })());
 });
-
+self.addEventListener('message', event => {
+  if(event.data==='zamer-release' && event.ports[0])event.ports[0].postMessage(RELEASE);
+});
 self.addEventListener('fetch', event => {
   const request = event.request;
   if (request.method !== 'GET') return;
-  const url = new URL(request.url);
-  url.search = '';
-  if (!shellUrls.has(url.href)) return;
+  const url = new URL(request.url), bare = new URL(url);
+  bare.search = '';
+  if (!shellUrls.has(bare.href)) return;
+  // Versioned requests must never silently get a different cached release.
   event.respondWith(caches.open(cacheName).then(async cache => {
+    if(request.mode==='navigate') return (await cache.match(bare.href)) || fetch(request);
     const cached = await cache.match(url.href);
     return cached || fetch(request);
   }));

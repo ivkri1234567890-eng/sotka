@@ -3,7 +3,8 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер 3.0</title>
+<title>Замер — WEB 3.7-web-20261211.1</title>
+<meta name="zamer-release" content="3.7-web-20261211.1">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
 <script src="engineering.js"></script>
@@ -14,8 +15,8 @@
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="pro-sheets.js"></script>
-<script src="pro-docs.js"></script>
+<script src="pro-sheets.js?v=3.7-web-20261211.1"></script>
+<script src="pro-docs.js?v=3.7-web-20261211.1"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -415,7 +416,7 @@ function foot(html){return `<div class="foot"><div class="in">${html}</div></div
 
 function vHome(){
  const ps=DB.projects.slice().sort((a,b)=>b.ts-a.ts);
- return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+bleCard()+
+ return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+'<p class="small muted" id="web-release">WEB 3.7 · 11.12.2026 · <a href="../zamer-update.html">Проверить обновление</a></p>'+bleCard()+
  `<div class="list">${ps.length?ps.map(p=>{const t=projTotals(p,p.v||DB.settings.variant||'s');const r0=p.rooms[0];
   return `<button class="item" data-a="open" data-id="${p.id}">${r0?planSVG(r0,64,64,{small:1,cls:'thumb'}):'<div class="thumb"></div>'}<div class="grow"><div class="t">${esc(p.name||'Объект')}</div><div class="small muted">${esc(p.client||'Клиент не указан')} · ${p.rooms.length} пом. · ${esc(p.date||'')}</div></div><div class="small" style="font-weight:700">${rub(t.total)}</div></button>`}).join(''):
   '<div class="card"><h3>Как это работает</h3><p class="small muted" style="margin:0">1. Создайте объект и помещение.<br>2. Подключите дальномер Bosch GLM и мерьте стены по кругу — план рисуется сразу.<br>3. Выберите отделку: смета считается автоматически.<br>4. Сравните варианты и отправьте клиенту PDF.</p></div>'}</div>`+
@@ -2752,12 +2753,12 @@ function allSheets27(p){
  const out=views.map((view,i)=>{const s=sheetPlan27(view,i+1,count);if(view.sheetFloor)s.title+=' · '+view.sheetFloor;return s});
  for(const r of rooms)out.push(...sheetsRoom27(p,r,out.length+1,count));return out.concat(schedules);
 }
-function documentSheets27(p){return ProDocs.proPages(p).map(pg=>({svg:ProSheets.svg(pg),title:pg.meta.kind==='title'?'Титул':pg.meta.kind==='overall'?'Общий план':pg.meta.kind==='plan'?'План — '+pg.meta.room:'Развёртки — '+pg.meta.room}))}
+function documentSheets27(p){return ProDocs.proPages(p).map(pg=>({svg:ProSheets.svg(pg),title:pg.meta.kind==='title'?'Титул':pg.meta.kind==='overall'?'Общий план':pg.meta.kind==='plan'?'План — '+pg.meta.room:pg.meta.kind==='engineering'?pg.meta.title+' — '+pg.meta.room:'Развёртки — '+pg.meta.room}))}
 function vDraw27(p){const sh=documentSheets27(p);if(!sh.length)return '<p class="small muted">Нет замкнутых помещений.</p>';UI.sheetI=Math.min(UI.sheetI||0,sh.length-1);const cur=sh[UI.sheetI];
  return`<div class="card"><h3>Рабочий чертёж (обмерный)</h3><p class="small muted">Формат А3, рамка и штамп, размеры в мм: цепочки до проёмов и радиаторов, габаритные размеры, развёртки стен с высотами подоконников, радиаторов и электроточек. Реквизиты для штампа — в настройках.</p>
  <div class="chips">${sh.map((x,i)=>`<button class="chip" data-a="sheet" data-i="${i}" aria-pressed="${i===UI.sheetI}">${i+1}. ${esc(x.title)}</button>`).join('')}</div></div>
  <div class="sheetbox">${cur.svg}</div>
- <div class="card"><div class="row wrap"><button class="btn" data-a="drawpdf" data-m="save">PDF — сохранить</button><button class="btn sec" data-a="drawpdf" data-m="share">PDF — отправить</button><button class="btn sec" data-a="drawsvg">SVG листа</button></div><p class="small muted" style="margin:8px 0 0">Для AutoCAD и ArchiCAD — DXF и IFC во вкладке «Дизайнеру».</p></div>`}
+ <div class="card"><div class="row wrap"><button class="btn" data-a="drawpdf" data-m="save">PDF — сохранить</button><button class="btn sec" data-a="drawpdf" data-m="share">PDF — отправить</button><button class="btn sec" data-a="drawsvg">SVG листа</button><button class="btn sec" data-a="docs" data-m="combined-pdf">PDF чертежи + смета</button></div><p class="small muted" style="margin:8px 0 0">Для AutoCAD и ArchiCAD — DXF и IFC во вкладке «Документация». Смета — отдельный раздел.</p><p class="hint" id="docsmsg"></p></div>`}
 async function sheetCanvas27(svg,pxW=2480){const im=new Image(),url='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg.replace(/width="420mm" height="297mm"/,`width="${pxW}" height="${Math.round(pxW*SH.H/SH.W)}"`));await new Promise((res,rej)=>{im.onload=res;im.onerror=()=>rej(Error('svg'));im.src=url});const c=document.createElement('canvas');c.width=pxW;c.height=Math.round(pxW*SH.H/SH.W);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(im,0,0,c.width,c.height);return c}
 async function sheetJpeg27(svg){const cv=await sheetCanvas27(svg);try{return {width:cv.width,height:cv.height,jpeg:b64bytes(cv.toDataURL('image/jpeg',.9).split(',')[1])}}finally{cv.width=1;cv.height=1}}
 function pdfLandscape27(cvs,Wpt=1190.55,Hpt=841.89){const enc=new TextEncoder(),parts=[],offs=[];let len=0;const push=x=>{const b=typeof x==='string'?enc.encode(x):x;parts.push(b);len+=b.length};
@@ -3516,7 +3517,8 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js',{scope:'./'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.7-web-20261211.1',{scope:'./',updateViaCache:'none'}).then(reg=>{
+    reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
       if(worker)worker.addEventListener('statechange',()=>{
