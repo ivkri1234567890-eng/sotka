@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 from media_roundtrip import QuietHandler, enter_app, project
 
 repo=Path(__file__).resolve().parents[2]
-release='3.7-web-20261211.1'
+release='3.7.1-web-20261211.2'
 
 class Handler(QuietHandler):
     def do_GET(self):
