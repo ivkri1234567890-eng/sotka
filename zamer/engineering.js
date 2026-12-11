@@ -1,32 +1,44 @@
+/* 3.8-web-20261211.2 */
 /* Engineering survey. Coordinates and dimensions are stored in metres. */
 const Eng = (() => {
   const groups = {
-    water:['Водоснабжение','ХВС, ГВС, Водорозетка, Стояк, Коллектор, Кран, Счётчик, Фильтр, Насос, Ввод, Подключение техники, Скважина'],
-    waste:['Канализация','Вывод, Стояк, Ревизия, Трап, Инсталляция, Септик, Наружная сеть'],
+    water:['Водоснабжение','ХВС, ГВС, Водорозетка, Стояк, Коллектор, Кран, Счётчик, Фильтр, Насос, Ввод, Подключение техники, Кран подачи воды на унитаз, Скважина'],
+    waste:['Канализация','Вывод, Стояк, Ревизия, Трап, Слив стиральной машины, Инсталляция, Септик, Наружная сеть'],
     power:['Электрика','Розетка, Выключатель, Световой вывод, Силовой вывод, Щит, Коробка, Кабель, Канал, Заземление, Ввод'],
     data:['Слаботочные сети','Интернет, ТВ, Домофон, Сигнализация, Камера, Умный дом'],
-    heat:['Отопление','Радиатор, Труба, Котёл, Коллектор, Тёплый пол, Терморегулятор, Котельная'],
+    heat:['Отопление','Радиатор, Полотенцесушитель, Труба, Котёл, Коллектор, Тёплый пол, Терморегулятор, Котельная'],
     air:['Вентиляция','Шахта, Отверстие, Воздуховод, Вытяжка, Кондиционер, Трасса, Дренаж, Дымоход'],
     gas:['Газ','Труба, Кран, Счётчик, Вывод, Оборудование, Ввод'],
+    sanitary:['Сантехника','Ванна, Душевая кабина, Унитаз, Инсталляция'],
     other:['Прочее','Люк, Короб, Ниша, Проходка, Отверстие, Неизвестный, Пользовательский']
   };
-  const colors=['#137ab7','#855031','#de7914','#7855a3','#b94a40','#258675','#805c19','#586775'];
+  const colors=['#137ab7','#855031','#de7914','#7855a3','#b94a40','#258675','#805c19','#2580a0','#586775'];
   const statuses=['Существующий','Планируемый','Демонтаж'];
   const accuracy=['Требует проверки','Измерено','Приблизительно','Расчётное'];
   const surfaces=['Стена','Пол','Потолок','Фасад','Фундамент','Участок','Без привязки'];
-  const fields={offset:'От угла',height:'Высота от пола',x:'X от начала комнаты',y:'Y от начала комнаты',width:'Ширина',depth:'Глубина',sizeH:'Высота элемента',diameter:'Диаметр',projection:'Выступ'};
+  const fields={offset:'От угла',height:'Высота от пола',x:'X от начала комнаты',y:'Y от начала комнаты',width:'Ширина',depth:'Глубина',sizeH:'Высота элемента',diameter:'Диаметр',projection:'Выступ',riserOffset:'От угла до оси стояка',pipeAxis:'От стены до оси трубы'};
   const pipeButtons=[
     {group:'water',type:'ХВС',title:'Холодная вода'},
     {group:'water',type:'ГВС',title:'Горячая вода'},
     {group:'waste',type:'Вывод',title:'Канализация'},
-    {group:'heat',type:'Труба',title:'Труба отопления'}
+    {group:'heat',type:'Труба',title:'Труба отопления'},
+    {group:'heat',type:'Полотенцесушитель',title:'Полотенцесушитель'},
+    {group:'sanitary',type:'Ванна',title:'Ванна'},
+    {group:'sanitary',type:'Душевая кабина',title:'Душевая кабина'},
+    {group:'sanitary',type:'Унитаз',title:'Унитаз'},
+    {group:'sanitary',type:'Инсталляция',title:'Инсталляция'},
+    {group:'waste',type:'Слив стиральной машины',title:'Слив стиральной машины'},
+    {group:'water',type:'Кран подачи воды на унитаз',title:'Кран подачи воды на унитаз'},
+    {group:'gas',type:'Труба',title:'Газовая труба (стояк)'}
   ];
   const pipeTypes={
-    water:['ХВС','ГВС','Водорозетка','Стояк','Ввод','Подключение техники'],
-    waste:['Вывод','Стояк','Наружная сеть'], heat:['Труба'], gas:['Труба','Ввод','Вывод'],
+    water:['ХВС','ГВС','Водорозетка','Стояк','Ввод','Подключение техники','Кран','Кран подачи воды на унитаз'],
+    waste:['Вывод','Стояк','Наружная сеть','Слив стиральной машины'], heat:['Труба'], gas:['Труба','Ввод','Вывод'],
     air:['Воздуховод','Дренаж','Дымоход']
   };
   const isPipe=e=>pipeTypes[e.group]?.includes(e.type);
+  const isFixture=e=>e.group==='sanitary'||e.type==='Полотенцесушитель'||(e.group==='waste'&&e.type==='Инсталляция');
+  const route=e=>e.route||((e.group==='gas'&&e.type==='Труба'||e.type==='Стояк')?'vertical':e.type==='Полотенцесушитель'?'concealed':'outlet');
   const typeTitle=e=>pipeButtons.find(b=>b.group===e.group&&b.type===e.type)?.title||e.type;
   const millimetres=v=>Number((v*1000).toFixed(6));
   const formatMm=v=>String(millimetres(v)).replace('.',',');
@@ -115,9 +127,14 @@ const Eng = (() => {
     return entries.map(e=>{
       const a=anchor(p,e);
       const dimensions=[];
-      if(isPipe(e)){
+      if(isPipe(e)||isFixture(e)){
         if(a?.i!=null)dimensions.push('от угла '+(e.end?(a.i+1)%a.r.walls.length+1:a.i+1)+' — '+formatMm(e.offset)+' мм');
         if(e.height!=null)dimensions.push('от пола '+formatMm(e.height)+' мм');
+        if(route(e)==='vertical')dimensions.push('стояк от пола до потолка');
+        if(e.type==='Полотенцесушитель'&&route(e)==='concealed')dimensions.push('стояк в стене / не виден');
+        if(e.width!=null)dimensions.push('Ш '+formatMm(e.width)+' мм');
+        if(e.depth!=null)dimensions.push('Г '+formatMm(e.depth)+' мм');
+        if(e.sizeH!=null)dimensions.push('В '+formatMm(e.sizeH)+' мм');
         if(e.diameter!=null)dimensions.push('Ø '+formatMm(e.diameter)+' мм');
       }
       return '<div class="card"><b>'+esc(marker(p,e)+' · '+(e.name||typeTitle(e)))+'</b><p>'+esc([roomOf(p,e)?.name,e.zone,a?.i!=null?'стена '+(a.i+1):a?e.surface:'без определённой привязки',e.accuracy].filter(Boolean).join(' · '))+'</p>'+(dimensions.length?'<p class="small">'+esc(dimensions.join(' · '))+'</p>':'')+['edit','copy','photo','camera','delete'].map((k,i)=>'<button class="btn ghost" data-id="'+esc(e.id)+'" data-eng="'+k+'">'+['Изменить','Копировать','Фото из галереи','Снять фото','Удалить'][i]+'</button>').join('')+ thumbnails(p,e)+'</div>';
@@ -179,7 +196,8 @@ const Eng = (() => {
       const sel=(k,t,v)=>'<label class="f">'+t+'<select name="'+k+'">'+v+'</select></label>';
       const category=sel('group','Категория',Object.entries(groups).map(([k,v])=>opt(k,v[0],e.group)).join(''))+sel('type','Тип',opts(types,e.type));
       const room=sel('room','Помещение',opt('','Внешняя зона / не назначено',e.room)+p.rooms.map(r=>opt(r.id,r.name,e.room)).join(''));
-      const wall=e.surface==='Стена', pipe=isPipe(e);
+      const wall=e.surface==='Стена', pipe=isPipe(e),fixture=isFixture(e),towel=e.type==='Полотенцесушитель',vertical=route(e)==='vertical';
+      const routeField=(pipe||towel)?sel('route','Тип прокладки',towel?opt('vertical','Видимый стояк от пола до потолка',route(e))+opt('concealed','Стояк скрыт в стене / без видимой трубы',route(e)):opt('outlet','Выход из стены / локальный вывод',route(e))+opt('vertical','Вертикальная труба от пола до потолка',route(e))):'';
       let position='';
       if(wall){
         const wi=Number(e.wallIndex),corners=e.wallIndex!==''&&r?.walls[wi]?corners27(r,wi):null;
@@ -190,26 +208,28 @@ const Eng = (() => {
       }else{
         position=['x','y'].map(k=>size(k,e.room?fields[k]:k.toUpperCase()+' от начала общего плана')).join('');
       }
-      const extraDiameter=!pipe&&(e.diameter!=null||['water','waste','heat','gas','air'].includes(e.group));
+      const extraDiameter=!pipe&&!towel&&(e.diameter!=null||['water','waste','heat','gas','air'].includes(e.group));
       form.querySelector('h3').textContent=chooseType?'Инженерная коммуникация':(e.name||typeTitle(e));
       form.querySelector('.eng-fields').innerHTML=(chooseType?category:'')+(chooseRoom?room:'')+position+
-        size('height',pipe?'От пола до центра трубы':'Высота от пола')+(pipe?size('diameter','Диаметр трубы'):'')+
+        routeField+(!vertical||fixture?size('height',fixture?'От пола до низа элемента':pipe?'От пола до центра трубы':'Высота от пола'):'')+((pipe||towel&&vertical)?size('diameter','Диаметр трубы'):'')+(towel&&vertical?size('riserOffset'):'')+(vertical?size('pipeAxis'):'')+(fixture?size('width','Ширина вдоль стены')+size('depth','Глубина от стены')+size('sizeH','Высота элемента'):'')+
         '<details'+(expanded?' open':'')+'><summary>Дополнительно</summary><div class="eng-fields">'+
         (chooseType?'':category)+input('name','Название',e.name)+(chooseRoom?'':room)+sel('surface','Поверхность',opts(surfaces,e.surface))+
         input('zone',p.kind==='house'?'Зона дома или участка':'Зона',e.zone)+sel('floor','Этаж зоны',opt('',e.room?'По помещению':'Первый этаж / общий уровень',e.floor)+(p.floors||[]).map(f=>opt(f.id,f.name,e.floor)).join(''))+
-        ['width','sizeH','depth','projection'].map(k=>size(k)).join('')+(extraDiameter?size('diameter'):'')+
+        (fixture?['projection']:['width','sizeH','depth','projection']).map(k=>size(k)).join('')+(extraDiameter?size('diameter'):'')+
         sel('base','Уровень отсчёта',opts(['Чистовой','Черновой'],e.base))+input('direction','Направление',e.direction)+(e.group==='waste'?size('slope','Измеренный уклон'):'')+
         sel('accuracy','Точность',opts(accuracy,e.accuracy))+sel('status','Состояние',opts(statuses,e.status))+input('comment','Комментарий',e.comment)+'<label class="eng-check"><input type="checkbox" name="visible" '+(e.visible?'checked':'')+'> Показывать на чертежах</label></div></details>';
     }
     form.onchange=ev=>{
       const key=ev.target.name;
-      if(!['group','type','room','surface','wallIndex','ref'].includes(key))return;
+      if(!['group','type','room','surface','wallIndex','ref','route'].includes(key))return;
       read();
       if(key==='group')e.type=groups[e.group][1].split(', ')[0];
+      if(key==='group'||key==='type')delete e.route;
       if(key==='room'){e.wallIndex='';delete e.wallKey}
       if(key==='ref'&&e.wallIndex!==''&&roomOf(p,e)){
         const distance=parseNumber(draft.offset),length=millimetres(wlen(roomOf(p,e),Number(e.wallIndex)));
         if(Number.isFinite(distance)&&distance>=0&&distance<=length)draft.offset=String(Number((length-distance).toFixed(6)));
+        const riser=parseNumber(draft.riserOffset??originalNumber('riserOffset'));if(Number.isFinite(riser)&&riser>=0&&riser<=length)draft.riserOffset=String(Number((length-riser).toFixed(6)));
       }
       draw();
     };
@@ -217,6 +237,7 @@ const Eng = (() => {
     form.onsubmit=ev=>{
       ev.preventDefault();read();
       const record={...e};
+      if(isPipe(record)||record.type==='Полотенцесушитель')record.route=route(record);
       for(const [k,v] of Object.entries(draft)){
         if(v===originalNumber(k))continue;
         const n=parseNumber(v);
@@ -224,6 +245,9 @@ const Eng = (() => {
       }
       if([...Object.keys(fields),'slope'].some(k=>record[k]!=null&&(!Number.isFinite(record[k])||Math.abs(record[k])>10000||(!['x','y','slope','height'].includes(k)&&record[k]<0)))){alert('Проверьте числовые поля');return}
       const r=roomOf(p,e),wall=e.wallIndex!==''&&e.wallIndex!=null?r?.walls[Number(e.wallIndex)]:null;
+      if(isFixture(record)&&(record.width!=null&&record.width<=0||record.depth!=null&&record.depth<=0||record.sizeH!=null&&record.sizeH<=0)){alert('Размеры элемента должны быть больше нуля');return}
+      if(record.diameter!=null&&record.diameter<=0){alert('Диаметр должен быть больше нуля');return}
+      if(e.surface==='Стена'&&wall&&record.riserOffset!=null&&record.riserOffset>wlen(r,Number(e.wallIndex))){alert('Привязка стояка превышает длину стены');return}
       if(e.surface==='Стена'&&wall&&record.offset>wlen(r,Number(e.wallIndex))){alert('Расстояние превышает длину стены');return}
       const previousKey=wall?.engKey;
       if(e.surface==='Стена'&&wall){wall.engKey=previousKey||id();record.wallKey=wall.engKey}else delete record.wallKey;
@@ -273,5 +297,5 @@ const Eng = (() => {
     else toast('Выберите поле размера в миллиметрах');
     return true;
   }
-  return {groups,items,inRoom,anchor,outside,visible,label,marker,tone,formatMm,list,roomStep,editor,measure,validate};
+  return {groups,pipeButtons,isPipe,isFixture,route,items,inRoom,anchor,outside,visible,label,marker,tone,formatMm,list,roomStep,editor,measure,validate};
 })();

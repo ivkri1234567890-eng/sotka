@@ -1,10 +1,11 @@
+/* 3.8-web-20261211.2 */
 function engMarkers(p,r,map,size){
  if(!p)return '';
  return Eng.items(p).map((e,n)=>{
   const a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r?.id||!Eng.visible(p,e))return '';
   const [x,y]=map(a.xy);
-  return '<g data-eng-marker="'+esc(e.id)+'"><circle cx="'+x+'" cy="'+y+'" r="'+size+'" fill="'+Eng.tone(e)+'"/>'+tx27(x,y+size*.36,Eng.marker(p,e),{s:size*.7,c:'#fff',mid:1})+'</g>';
+  return '<g data-eng-marker="'+esc(e.id)+'"><circle cx="'+x+'" cy="'+y+'" r="'+size+'" fill="'+Eng.tone(e)+'"/>'+tx27(x,y+size*.36,Eng.marker(p,e)+(e.diameter?' Ø'+Eng.formatMm(e.diameter):''),{s:size*.7,c:'#fff',mid:1})+'</g>';
  }).join('');
 }
 function engElev(p,r,i,X,Y,k){
@@ -12,7 +13,17 @@ function engElev(p,r,i,X,Y,k){
  if(!p)return '';
  return Eng.items(p).map((e,n)=>{
   const a=Eng.anchor(p,e);
-  if(!a||a.r?.id!==r.id||a.i!==i||e.height==null||!Eng.visible(p,e))return '';
+  if(!a||a.r?.id!==r.id||a.i!==i||e.height==null&&Eng.route(e)!=='vertical'||!Eng.visible(p,e))return '';
+  const vertical=Eng.route(e)==='vertical',fixture=Eng.isFixture(e),hv=measuredCornerHeights(r),t=a.offset/physicalWallLength(r,i),H=(hv[i]+(hv[(i+1)%hv.length]-hv[i])*t)/1000;
+  if(vertical||fixture){
+   const x=X(a.offset),off=e.riserOffset==null?a.offset:e.end?physicalWallLength(r,i)-e.riserOffset:e.riserOffset,rx=X(off),rt=off/physicalWallLength(r,i),col=Eng.tone(e),w=(e.diameter||0)*k,top=Y((hv[i]+(hv[(i+1)%hv.length]-hv[i])*rt)/1000),base=Y(0),text=Eng.marker(p,e)+(e.diameter?' Ø'+Eng.formatMm(e.diameter):'');
+   let svg=vertical?(w>0?'<rect x="'+(rx-w/2)+'" y="'+top+'" width="'+w+'" height="'+(base-top)+'" fill="none" stroke="'+col+'" stroke-width=".25"/>':'<path d="M '+rx+' '+base+' V '+top+'" stroke="'+col+'" stroke-width=".3"/>'):'';
+   if(fixture&&e.width>0&&e.sizeH>0&&e.height!=null){const fw=e.width*k,fh=e.sizeH*k,fy=Y(e.height+e.sizeH);svg+='<rect x="'+(x-fw/2)+'" y="'+fy+'" width="'+fw+'" height="'+fh+'" fill="none" stroke="'+col+'" stroke-width=".25"/>';if(e.type==='Полотенцесушитель')for(let j=1;j<6;j++)svg+='<path d="M '+(x-fw/2)+' '+(fy+fh*j/6)+' h '+fw+'" stroke="'+col+'" stroke-width=".2"/>';}
+   const pt={...e,mark:Eng.marker(p,e)};
+   if(vertical){const yy=top+(base-top)*.25;svg+='<path d="M '+rx+' '+yy+' l 3 -3" fill="none" stroke="'+col+'" stroke-width=".15"/>'+tx27(rx+3,yy-3,ProSheets.riserMark(pt),{s:1.9,a:'start',c:col});}
+   if(fixture){const yy=Y((e.height||0)+(e.sizeH||0)/2);svg+='<path d="M '+x+' '+yy+' l -3 -3" fill="none" stroke="'+col+'" stroke-width=".15"/>'+tx27(x-3,yy-3,ProSheets.fixtureMark(pt),{s:1.9,a:'end',c:col});}
+   return svg;
+  }
   const x=X(a.offset),y=Y(e.height),w=(e.width||e.diameter||0)*k,h=(e.sizeH||e.diameter||0)*k;
   const start=e.end?physicalWallLength(r,i):0,baseX=X(start),baseY=Y(0),col=Eng.tone(e);
   let labelX=x+2,labelY=y-2;
@@ -68,11 +79,12 @@ function eng3d(T,p,grp){
  if(p.engineering3d===false)return;
  for(const e of Eng.items(p)){
   const a=Eng.anchor(p,e);
-  if(!a||!Eng.visible(p,e)||e.height==null)continue;
+  if(!a||!Eng.visible(p,e)||e.height==null&&Eng.route(e)!=='vertical')continue;
   const q=a.r?roomGlobal(p,a.r)(a.xy):a.xy;
-  const mesh=new T.Mesh(new T.BoxGeometry(e.width||e.diameter||.09,e.sizeH||e.diameter||.09,e.depth||.09),new T.MeshBasicMaterial({color:Eng.tone(e)}));
+  const vertical=Eng.route(e)==='vertical',fixture=Eng.isFixture(e),hv=a.r?measuredCornerHeights(a.r):[],t=a.i!=null?a.offset/physicalWallLength(a.r,a.i):0,H=a.i!=null?(hv[a.i]+(hv[(a.i+1)%hv.length]-hv[a.i])*t)/1000:(a.r?.h||2.7);
+  const mesh=new T.Mesh(new T.BoxGeometry(vertical?(e.diameter||.03):(e.width||e.diameter||.09),vertical?H:(e.sizeH||e.diameter||.09),vertical?(e.diameter||.03):(e.depth||.09)),new T.MeshBasicMaterial({color:Eng.tone(e)}));
   if(a.i!=null){const t=geo(a.r).segments[a.i].tangent(.5),g=roomGlobal(p,a.r),u=g(t),o=g([0,0]);mesh.rotation.y=-Math.atan2(u[1]-o[1],u[0]-o[0])}
-  mesh.position.set(q[0],e.height,q[1]);grp.add(mesh);
+  mesh.position.set(q[0],vertical?H/2:fixture?(e.height||0)+(e.sizeH||0)/2:e.height,q[1]);grp.add(mesh);
  }
 }
 document.addEventListener('change',ev=>{if(ev.target.id==='scene-floor3'){UI.viewFloor3=ev.target.value;render()}if(ev.target.id==='eng-show3d'){const p=P(),old=p.engineering3d;p.engineering3d=ev.target.checked;if(!save())p.engineering3d=old;render()}});

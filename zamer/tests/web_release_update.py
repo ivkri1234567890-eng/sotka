@@ -7,7 +7,7 @@ from playwright.sync_api import sync_playwright
 from media_roundtrip import QuietHandler, enter_app, project
 
 repo=Path(__file__).resolve().parents[2]
-release='3.7.1-web-20261211.2'
+release='3.8-web-20261211.2'
 
 class Handler(QuietHandler):
     def do_GET(self):
@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert old and not page.locator('#web-release').count()
         print('PASS old cached release reproduced',flush=True)
         # Publish latest web files into the same server origin.
-        for f in ('index.html','sw.js','pro-docs.js','pro-sheets.js','pro-pdf.js'):
+        for f in ('index.html','sw.js','pro-docs.js','pro-sheets.js','pro-pdf.js','engineering.js','eng-views.js'):
             shutil.copyfile(repo/'zamer'/f,root/'zamer'/f)
         shutil.copyfile(repo/'zamer-update.html',root/'zamer-update.html')
         server.fail=True

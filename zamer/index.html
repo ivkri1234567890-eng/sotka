@@ -3,20 +3,20 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.7.1-web-20261211.2</title>
-<meta name="zamer-release" content="3.7.1-web-20261211.2">
+<title>Замер — WEB 3.8-web-20261211.2</title>
+<meta name="zamer-release" content="3.8-web-20261211.2">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="engineering.js"></script>
+<script src="engineering.js?v=3.8-web-20261211.2"></script>
 <script src="door-link.js"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js"></script>
+<script src="eng-views.js?v=3.8-web-20261211.2"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="pro-sheets.js?v=3.7.1-web-20261211.2"></script>
-<script src="pro-docs.js?v=3.7.1-web-20261211.2"></script>
+<script src="pro-sheets.js?v=3.8-web-20261211.2"></script>
+<script src="pro-docs.js?v=3.8-web-20261211.2"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -295,7 +295,7 @@ const VARS=[['e','Эконом'],['s','Стандарт'],['p','Премиум']
 const VI={e:0,s:1,p:2};
 const vName=v=>VARS[VI[v]][1];
 const priceOf=(id,v)=>((DB.settings.prices||{})[id]||CAT[id].p)[VI[v]];
-const ROOM_NAMES=['Комната','Кухня','Спальня','Гостиная','Ванная','Санузел','Коридор','Балкон'];
+const ROOM_NAMES=['Комната','Кухня','Спальня','Гостиная','Ванная','Санузел','Коридор','Балкон','Лоджия'];
 
 /* =================== geometry =================== */
 function planPts(room){const pts=[[0,0]];let h=room.drawingHeading||0;(room.walls||[]).forEach((w,i)=>{if(i>0)h+=num(w.t);const r=h*Math.PI/180,[x,y]=pts[pts.length-1];pts.push([x+num(w.len)*Math.cos(r),y+num(w.len)*Math.sin(r)])});return{pts,heading:h}}
@@ -416,7 +416,7 @@ function foot(html){return `<div class="foot"><div class="in">${html}</div></div
 
 function vHome(){
  const ps=DB.projects.slice().sort((a,b)=>b.ts-a.ts);
- return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+'<p class="small muted" id="web-release">WEB 3.7.1 · 11.12.2026 · <a href="../zamer-update.html">Проверить обновление</a></p>'+bleCard()+
+ return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+'<p class="small muted" id="web-release">WEB 3.8 · 11.12.2026 · <a href="../zamer-update.html">Проверить обновление</a></p>'+bleCard()+
  `<div class="list">${ps.length?ps.map(p=>{const t=projTotals(p,p.v||DB.settings.variant||'s');const r0=p.rooms[0];
   return `<button class="item" data-a="open" data-id="${p.id}">${r0?planSVG(r0,64,64,{small:1,cls:'thumb'}):'<div class="thumb"></div>'}<div class="grow"><div class="t">${esc(p.name||'Объект')}</div><div class="small muted">${esc(p.client||'Клиент не указан')} · ${p.rooms.length} пом. · ${esc(p.date||'')}</div></div><div class="small" style="font-weight:700">${rub(t.total)}</div></button>`}).join(''):
   '<div class="card"><h3>Как это работает</h3><p class="small muted" style="margin:0">1. Создайте объект и помещение.<br>2. Подключите дальномер Bosch GLM и мерьте стены по кругу — план рисуется сразу.<br>3. Выберите отделку: смета считается автоматически.<br>4. Сравните варианты и отправьте клиенту PDF.</p></div>'}</div>`+
@@ -1461,7 +1461,7 @@ function rfSettings24(){const rf=rfS(),f=BLE.lastFrame,pref=BLE2?(()=>{try{retur
 const FLAT_ROOMS=ROOM_NAMES.slice();
 const KINDS={
  flat:{n:'Квартира',plan:'План квартиры',of:'квартиры',floors:false,rooms:FLAT_ROOMS},
- house:{n:'Частный дом',plan:'План дома',of:'дома',floors:true,rooms:['Гостиная','Кухня','Спальня','Детская','Кабинет','Ванная','Санузел','Прихожая','Холл','Коридор','Лестница','Гардеробная','Котельная','Прачечная','Кладовая','Тамбур','Терраса','Веранда','Гараж','Мансарда','Подвал','Баня','Балкон']},
+ house:{n:'Частный дом',plan:'План дома',of:'дома',floors:true,rooms:['Гостиная','Кухня','Спальня','Детская','Кабинет','Ванная','Санузел','Прихожая','Холл','Коридор','Лестница','Гардеробная','Котельная','Прачечная','Кладовая','Тамбур','Терраса','Веранда','Гараж','Мансарда','Подвал','Баня','Балкон','Лоджия']},
  office:{n:'Офис',plan:'План офиса',of:'офиса',floors:true,seats:true,rooms:['Кабинет','Опенспейс','Переговорная','Ресепшн','Приёмная','Кухня','Санузел','Коридор','Серверная','Архив','Склад','Гардероб','Тамбур','Комната отдыха']},
  shop:{n:'Коммерческое помещение',plan:'План помещения',of:'помещения',floors:true,rooms:['Торговый зал','Зал','Склад','Подсобка','Кабинет','Санузел','Коридор','Тамбур','Кухня']}};
 const kindOf=p=>KINDS[p&&p.kind]||KINDS.flat;
@@ -2901,7 +2901,7 @@ const hasBle28=()=>!!(window.Ble||window.Ble2||navigator.bluetooth);
 const SOCK28=[['socket','1'],['socket2','2'],['socket3','3'],['socket4','4']];
 const CAT28={
  window:{n:'Окна',one:'Окно',i:'🪟'},balcony:{n:'Балконный блок',one:'Балконный блок',i:'🚪'},door:{n:'Двери',one:'Дверь',i:'🚪'},
- radiator:{n:'Радиаторы',one:'Радиатор',i:'♨️'},socket:{n:'Розетки',one:'Розетка',i:'🔌',types:['socket','socket2','socket3','socket4','socket_power','lan','tv','output','panel']},
+ radiator:{n:'Радиаторы',one:'Радиатор',i:'♨️'},socket:{n:'Розетки',one:'Розетка',i:'🔌',types:['socket','socket2','socket3','socket4','socket_power','lan','tv','output','panel','thermostat']},
  switch:{n:'Выключатели',one:'Выключатель',i:'🔘',types:['switch','switch_pass']},light:{n:'Свет',one:'Светильник',i:'💡',types:['chandelier','light','spot','walllamp']},
  ac:{n:'Кондиционер',one:'Кондиционер',i:'❄️'}};
 const typeCat28=t=>Object.keys(CAT28).find(k=>(CAT28[k].types||[]).includes(t))||'other';
@@ -3086,7 +3086,7 @@ function wallMove28(r,sel,wall){const p=pos28(r,sel.src,sel.i);if(!p||p.x!=null)
 function panel28(r,sel,asSheet){const o=obj28(r,sel.src,sel.i);if(!o){UI.sel28=null;return''}const p=pos28(r,sel.src,sel.i),ble=hasBle28(),act=UI.peAct;
  const inp=(k,lab)=>{const v=val28(r,sel,k),on=act===k;return`<label class="f pl-f ${on?'on':''}"><span>${lab}, мм</span><span class="row" style="gap:6px;flex-wrap:nowrap"><input inputmode="numeric" data-pe="${k}" value="${v!=null?mm(v):''}" placeholder="${on?'← замер':''}">${ble?`<button type="button" class="btn ${on?'':'sec'} sm" data-a="peact" data-k="${k}" aria-label="Замер дальномером">📏</button>`:''}</span></label>`};
  let h=`<div class="row" style="justify-content:space-between"><h3 style="margin:0">${CAT28[catOf28(r,sel)]?.i||'•'} ${esc(name28(r,sel.src,sel.i))} <span class="small muted">${esc(tag28(r,sel.src,sel.i))}</span></h3><button class="icon" data-a="peclose" aria-label="Закрыть">×</button></div>`;
- if(sel.src==='pt'){const cat=typeCat28(o.type),T=cat==='socket'?SOCK28.map(([t,n])=>[t,n+'-я']).concat([['socket_power','силовая'],['lan','интернет'],['tv','ТВ'],['output','вывод']]):(CAT28[cat]?.types||[]).map(t=>[t,ELECTRICAL[t].name]);
+ if(sel.src==='pt'){const cat=typeCat28(o.type),T=cat==='socket'?SOCK28.map(([t,n])=>[t,n+'-я']).concat([['socket_power','силовая'],['lan','интернет'],['tv','ТВ'],['output','вывод'],['thermostat','тёплый пол']]):(CAT28[cat]?.types||[]).map(t=>[t,ELECTRICAL[t].name]);
   if(T.length>1)h+=`<div class="chips" style="margin-top:8px">${cat==='socket'?'<span class="small muted" style="align-self:center">Постов:</span>':''}${T.map(([t,n])=>`<button class="chip" data-a="petype" data-t="${t}" aria-pressed="${o.type===t}">${esc(n)}</button>`).join('')}</div>`}
  if(p.x==null){const c=corners27(r,p.wall-1);h+=`<div class="small muted" style="margin:10px 0 4px">Стена (нажмите, чтобы перенести)</div><div class="chips">${r.walls.map((w,k)=>`<button class="chip" data-a="pewall" data-i="${k+1}" aria-pressed="${p.wall===k+1}">${k+1}</button>`).join('')}</div>
   <p class="small" style="margin:8px 0 2px">Стоя в комнате лицом к стене ${p.wall}: слева угол ${c.left}, справа угол ${c.right}. Меряйте от любого — второе посчитается само.</p>`}
@@ -3163,7 +3163,7 @@ function heightCard28(r){const F=hFields28(r),H=r.hpts||{},act=UI.hAct||F[0][0],
  ${st?`<div class="stat" style="margin-top:10px"><div><b>${mm(num(r.h))}</b><span>средняя, мм</span></div><div><b>${mm(st.mn)}</b><span>минимум</span></div><div><b>${mm(st.mx)}</b><span>максимум</span></div><div><b class="${st.d>.01?'bad28':''}">${mm(st.d)}</b><span>перепад, мм</span></div></div>${st.d>.01?'<p class="warn" style="margin-top:8px">Перепад больше 10 мм — учтите при натяжном потолке и выравнивании.</p>':''}`:`<p class="small muted">Сейчас в расчётах: ${mm(num(r.h)||2.7)} мм.</p>`}
  <p class="small muted" style="margin:6px 0 0">Номера углов — на плане (у1, у2…). Угол N — начало стены N.</p></div>`}
 function catCard28(r,cat){const C=CAT28[cat],its=items28(r).filter(x=>x.cat===cat);let add='';
- if(cat==='socket')add=`<div class="pl-grid">${SOCK28.map(([t,n])=>`<button class="pl-btn" data-a="add28" data-k="socket" data-t="${t}"><span>🔌</span>${n}-постовая</button>`).join('')}<button class="pl-btn" data-a="add28" data-k="socket" data-t="socket_power"><span>⚡</span>Силовая</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="lan"><span>🌐</span>Интернет</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="tv"><span>📺</span>ТВ</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="panel"><span>🧰</span>Электрощит</button></div>`;
+ if(cat==='socket')add=`<div class="pl-grid">${SOCK28.map(([t,n])=>`<button class="pl-btn" data-a="add28" data-k="socket" data-t="${t}"><span>🔌</span>${n}-постовая</button>`).join('')}<button class="pl-btn" data-a="add28" data-k="socket" data-t="socket_power"><span>⚡</span>Силовая</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="lan"><span>🌐</span>Интернет</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="tv"><span>📺</span>ТВ</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="panel"><span>🧰</span>Электрощит</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="thermostat"><span>♨️</span>Тёплый пол (терморегулятор)</button></div>`;
  else if(cat==='switch')add=`<div class="pl-grid"><button class="pl-btn" data-a="add28" data-k="switch" data-t="switch"><span>🔘</span>Выключатель</button><button class="pl-btn" data-a="add28" data-k="switch" data-t="switch_pass"><span>🔁</span>Проходной</button></div>`;
  else if(cat==='light')add=`<div class="pl-grid"><button class="pl-btn" data-a="add28" data-k="light" data-t="chandelier"><span>💡</span>Люстра</button><button class="pl-btn" data-a="add28" data-k="light" data-t="light"><span>⭕</span>Светильник</button><button class="pl-btn" data-a="add28" data-k="light" data-t="spot"><span>•</span>Спот</button><button class="pl-btn" data-a="add28" data-k="light" data-t="walllamp"><span>🕯️</span>Бра</button></div>`;
  else add=`<button class="btn wide" data-a="add28" data-k="${cat}">+ ${C.one}</button>`;
@@ -3517,7 +3517,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.7.1-web-20261211.2',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8-web-20261211.2',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
