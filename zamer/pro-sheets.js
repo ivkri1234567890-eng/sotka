@@ -13,7 +13,7 @@
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
-  const RELEASE='3.7-web-20261211.1';
+  const RELEASE='3.7.1-web-20261211.2';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */
@@ -251,6 +251,36 @@
   function labelAt(items,s,p,layer,source,dir,size=2.1,region){
     items.push({t:'text',x:p[0],y:p[1],s,size,anchor:'middle',color:INK.wall,layer,box:box(s,p[0],p[1],size,'middle'),out:dir,source,region});
   }
+  // Radiator plan footprint follows the measured wall, with symbolic depth if absent.
+  function radiatorPlan(room,T,items,opt={}){
+    const unit=opt.unit||1,region=opt.region;
+    for(const rd of room.radiators||[]){
+      if(!rd.valid)continue;
+      const e=room.edges[rd.edge],a=rd.offset/e.len,b=(rd.offset+rd.w)/e.len;
+      const at=(t,d)=>T(shift(edgeAt(room,rd.edge,t),outward(room,rd.edge,t),-d));
+      const gap=.02,far=gap+rd.depth;
+      const n=e.curve?Math.max(3,Math.ceil(Math.abs(e.sweep||1)*(b-a)*40)):1;
+      const ts=Array.from({length:n+1},(_,j)=>a+(b-a)*j/n);
+      const outline=ts.map(t=>at(t,gap)).concat(ts.slice().reverse().map(t=>at(t,far)));
+      items.push({t:'poly',pts:outline,close:true,w:.28,color:'#111',layer:LAYER.MEP,radiator:rd.mark});
+      const fins=Math.min(40,Math.max(2,Math.round(rd.w/.10)));
+      for(let j=1;j<fins;j++){const t=a+(b-a)*j/fins;segLine(items,at(t,gap),at(t,far),LAYER.MEP,.16);}
+      const mid=(a+b)/2,source=at(mid,far),p=at(mid,far+.15),d=[p[0]-source[0],p[1]-source[1]],l=Math.hypot(...d)||1;
+      const label=rd.mark+' '+mm(rd.w)+(rd.depthMeasured?'':'*');
+      if(region)labelAt(items,label,p,LAYER.MEP,source,d.map(x=>x/l),2.1,region);
+      else items.push({t:'text',x:p[0],y:p[1],s:label,size:2.1*unit,anchor:'middle',layer:LAYER.MEP,color:INK.wall});
+    }
+  }
+  function radiatorElevation(rd,ax,baseY,k,items,opt={}){
+    if(!rd.topOk)return;
+    const x=ax+rd.offset*1000*k,y=baseY-(rd.bottom+rd.h)*1000*k,w=rd.w*1000*k,h=rd.h*1000*k,unit=opt.unit||1;
+    items.push({t:'rect',x,y,w,h,sw:.28,line:'#111',fill:'#fff',layer:LAYER.MEP,radiator:rd.mark});
+    const fins=Math.min(40,Math.max(2,Math.round(rd.w/.10)));
+    for(let i=1;i<fins;i++)segLine(items,[x+w*i/fins,y],[x+w*i/fins,y+h],LAYER.MEP,.16);
+    const s=rd.mark+' '+mm(rd.w)+'×'+mm(rd.h)+'; низ '+mm(rd.bottom),q=[x+w/2,y-2*unit];
+    if(opt.region)labelAt(items,s,q,LAYER.MEP,[x+w/2,y],[0,-1],2.1,opt.region);
+    else items.push({t:'text',x:q[0],y:q[1],s,size:2.1*unit,anchor:'middle',layer:LAYER.MEP});
+  }
   function chainSegments(room,i){
     const L=room.edges[i]?.len||dist(edgeAt(room,i,0),edgeAt(room,i,1)),ops=openingIntervals(room,i);
     if(!ops.length)return[];
@@ -293,12 +323,16 @@
     }
     const ptRows=[],marks=[];
     (room.points||[]).forEach((p,i)=>{const mark=p.mark||'Т-'+(i+1),local=pointPosition(room,p);ptRows.push([mark,pointName(p),p.edge==null?'—':p.edge+1,p.edge==null&&local?mm(local[0])+' / '+mm(local[1]):mm(p.offset),mm(p.height)]);if(local)marks.push({p,mark,v:T(local)});});
+    radiatorPlan(room,T,items,{region});
     drawPointMarks(marks,items,region,sc);
     const hs=heightStats(hv);let ty=M;
     const append=t=>{side.push(...t.items);ty+=t.h+6;};
     if(!engineering)append(table(tx0,ty,[{title:'№',w:9},{title:'Наименование',w:44},{title:'S, м²',w:20,align:'end'},{title:'P, мм',w:20,align:'end'},{title:'Высота, мм',w:35,align:'end'}],[[room.number||1,room.name,fmt(areaM2,2),Math.round((room.metrics?.perimeter??room.edges.reduce((a,e)=>a+e.len,0))*1000),hs.min+'–'+hs.max]],{title:'Экспликация помещений',grid:true,size:2.6,rowH:5.2}));
     if(opRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Тип',w:15},{title:'Ш × В',w:24,align:'end'},{title:'Подок., мм',w:22,align:'end'},{title:'Откр.',w:18}],opRows,{title:'Ведомость проёмов',grid:true,size:2.6,rowH:5.2}));
     if(ptRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Наименование',w:54},{title:'Стена',w:15},{title:engineering?'От угла / X,Y, мм':'От угла, мм',w:27,align:'end'},{title:'От пола, мм',w:29,align:'end'}],ptRows,{title:'Экспликация инженерных точек',grid:true,size:2.6,rowH:5.2}));
+    if(room.radiators?.length&&engineering)append(table(tx0,ty,[{title:'Марка',w:16},{title:'Ст.',w:12},{title:'От угла',w:24},{title:'Ш × В',w:36},{title:'Низ от пола',w:28}],room.radiators.map(rd=>[rd.mark,rd.edge+1,mm(rd.offset),mm(rd.w)+' × '+mm(rd.h),mm(rd.bottom)]),{title:'Ведомость радиаторов, мм',grid:true,size:2.6,rowH:5.2}));
+    if(room.radiators?.some(rd=>!rd.valid||!rd.topOk))side.push({t:'text',x:16,y:25,s:'Радиаторы: уточните отсутствующие или противоречивые замеры',size:2.2,color:'#a22',layer:LAYER.TEXT});
+    if(room.radiators?.some(rd=>!rd.depthMeasured))side.push({t:'text',x:16,y:PH-20,s:'* Глубина радиатора на плане условная, длина по замеру.',size:2,color:INK.note,layer:LAYER.TEXT});
     const legendRoom=engineering?{...room,diagonals:[]}:room;
     const lg=legend(tx0,ty,legendRoom),stampTop=PH-M-36; if(ty+lg.h<stampTop-4)append(lg);else{side.push(...legend(M+4,PH-M-34,legendRoom).items);}
     side.push(...stamp(tx0,stampTop,tableW-2,{project:input.project?.name,room:room.name,discipline:input.sheetTitle,date:input.project?.date,master:input.project?.master,scale:'1:'+sc,sheetNo:input.sheetNo,total:input.totalSheets}).items);
@@ -329,13 +363,15 @@
     const rows=[['Внутренний контур','wall'],['Тело стены (серый)','body'],['Размеры и выноски','dim']];
     if(room?.diagonals?.some(d=>!d.calculated))rows.push(['Диагональ замерена','diag']);
     if(room?.diagonals?.some(d=>d.calculated))rows.push(['Диагональ расчётная (расч.)','diag']);
+    if(room?.radiators?.length)rows.push(['Радиатор (Р-1, Р-2…)','radiatorBody']);
     if(room?.openings?.some(o=>o.type==='door'))rows.push(['Дверь','door']);
     if(room?.openings?.some(o=>o.type==='window'))rows.push(['Окно','window']);
     for(const [name,group] of types)rows.push([name,group||'point']);
     items.push({t:'text',x,y:y-1.4,s:'Условные обозначения',size:2.8,color:INK.wall,layer:LAYER.TEXT});
     let cy=y+2.4;const start=x;for(const [j,[name,kind]] of rows.entries()){
       x=start+Math.floor(j/maxRows)*104;cy=y+2.4+j%maxRows*5;const a=[x,cy+1.2],b=[x+10,cy+1.2];
-      if(kind==='body')items.push({t:'rect',x,y:cy-.3,w:10,h:3,sw:.15,line:INK.wall,fill:'#E6E6E6'});
+      if(kind==='radiatorBody'){items.push({t:'rect',x,y:cy-.3,w:10,h:3,sw:.28,line:INK.wall,fill:'#fff'});for(let z=2;z<10;z+=2)segLine(items,[x+z,cy-.3],[x+z,cy+2.7],LAYER.TEXT,.16);}
+      else if(kind==='body')items.push({t:'rect',x,y:cy-.3,w:10,h:3,sw:.15,line:INK.wall,fill:'#E6E6E6'});
       else if(['wall','dim','diag','door','window'].includes(kind))segLine(items,a,b,LAYER.TEXT,kind==='wall'?W_WALL:W_THIN,INK.wall,kind==='diag'?'1.2 1.2':null);
       else mepSymbol(kind,x+5,cy+1.2,items,LAYER.TEXT);
       items.push({t:'text',x:x+13,y:cy+2,s:name,size:2.1,color:INK.note,layer:LAYER.TEXT});cy+=5;
@@ -402,10 +438,11 @@
         const label=Math.round((o.w || 0)*1000)+'×'+Math.round((o.h || 2.1)*1000); const lx=rx+ow/2,ly=ry-2; items.push({t:'text',x:lx,y:ly,s:label,size:2.1,anchor:'middle',color:INK.note,layer:LAYER.OPEN,box:box(label,lx,ly,2.1,'middle'),out:[0,-1],region,source:[lx,ry]});
       });
       const chain=chainSegments(room,i);if(chain.length){const P=d=>[ax+d*1000*kx,baseY],off=d=>[ax+d*1000*kx,baseY+8];chainDraw(items,chain,P,off,edge.len,region);}
+      for(const rd of (room.radiators||[]).filter(rd=>rd.edge===i))radiatorElevation(rd,ax,baseY,kx,items,{region});
       (room.points || []).forEach((p,j)=>{if(p.edge!==i || p.height==null || p.offset==null) return; const x=ax+p.offset*1000*kx,y=baseY-p.height*1000*ky; if(x<ax||x>bx||y<baseY-Math.max(hLd,hRd)||y>baseY)return; mepSymbol(p.group||p.type,x,y,items); const mark=p.mark||'Т-'+(j+1); items.push({t:'text',x:x+2,y:y-2,s:mark,size:1.9,color:INK.wall,layer:LAYER.MEP,box:box(mark,x+2,y-2,1.9),out:[1,-1],region,source:[x,y]});});
     }
 
-    const types={...room,points:room.points.filter(p=>indices.includes(p.edge)),openings:room.openings.filter(o=>indices.includes(o.edge)),diagonals:[]};
+    const types={...room,points:room.points.filter(p=>indices.includes(p.edge)),openings:room.openings.filter(o=>indices.includes(o.edge)),diagonals:[],radiators:(room.radiators||[]).filter(rd=>indices.includes(rd.edge))};
     const lg=legend(83,18,types,8);items.push(...lg.items);
     /* штамп и рамка */
     const st = stamp(PW - M - 150, PH - M - 36, 148, {
@@ -567,6 +604,6 @@
 
   const sub = d => String(d).replace(/[0-9]/g, ch => '₀₁₂₃₄₅₆₇₈₉'[+ch]);
 
-  window.ProSheets = { RELEASE, diagonalLabel, pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
+  window.ProSheets = { RELEASE, diagonalLabel, radiatorPlan, radiatorElevation, pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
 })();
 

@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.7-web-20261211.1';
+  const RELEASE='3.7.1-web-20261211.2';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -60,6 +60,14 @@
     const m=calculateRoomMetrics(r),shape=corners(r),pts=shape.pts;
     const measured=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);
     const edges=shape.segments.map((e,i)=>{const th=WallThickness.read(r,i);return {...e,len:e.length,thickness:th?.mm>0?th.mm/1000:.2,measured:!!(th?.mm>0)}});
+    // Radiators are wall objects in the original schema, not room.points.
+    // Keep actual offset, length, height and floor clearance; unknown depth is schematic.
+    const radiators=(Array.isArray(r.rads)?r.rads:[]).map((rd,i)=>{
+      const edge=Number(rd.wall)-1,w=measured(rd.w),h=measured(rd.h),offset=measured(rd.offset),bottom=measured(rd.y),depth=measured(rd.depth);
+      const e=edges[edge],valid=!!(e&&w>0&&offset!=null&&offset>=0&&offset+w<=e.len+.001);
+      const hv=proHeights(r),hAt=t=>(hv[edge]+(hv[(edge+1)%hv.length]-hv[edge])*t)/1000,topOk=valid&&bottom!=null&&bottom>=0&&h>0&&bottom+h<=Math.min(hAt(offset/e.len),hAt((offset+w)/e.len))+.002;
+      return {id:rd.id,mark:'Р-'+(i+1),edge,w,h,offset,bottom,depth:depth>0?depth:.09,depthMeasured:depth>0,valid,topOk};
+    });
     const points=(r.points||[]).map((pt,i)=>({...pt,mark:'Т-'+(i+1),edge:pt.wall==null?null:Number(pt.wall)-1,x:measured(pt.x),y:measured(pt.y),offset:measured(pt.offset),height:measured(pt.height??pt.h)}));
     for(const e of p?.engineering||[]){
       if(e.room!==r.id)continue;
@@ -68,7 +76,7 @@
       else if(e.x!=null&&e.y!=null)points.push({...e,mark:'И-'+String(e.markNo||e.id).padStart(3,'0'),edge:null,x:Number(e.x),y:Number(e.y),height:measured(e.height)});
     }
     return {id:r.id,name:r.name||'Помещение',number:(p?.rooms||[]).indexOf(r)+1,pts,edges,sign:Math.sign(m.signedArea)||1,metrics:{area:m.area,perimeter:m.perimeter},heights:proHeights(r),hM:Number(r.h)||2.7,floorZmm:r.floorZmm,
-      diagonals:drawingDiagonals(r),openings:(r.ops||[]).map((o,i)=>{const edge=Number(o.wall)-1,w=measured(o.w),L=edges[edge]?.len;return {...o,index:i,edge,w,h:measured(o.h),offset:measured(o.offset)??(L-w)/2,sill:measured(o.sill)}}),points};
+      diagonals:drawingDiagonals(r),radiators,openings:(r.ops||[]).map((o,i)=>{const edge=Number(o.wall)-1,w=measured(o.w),L=edges[edge]?.len;return {...o,index:i,edge,w,h:measured(o.h),offset:measured(o.offset)??(L-w)/2,sill:measured(o.sill)}}),points};
   }
   const proProject = p => ({
     name: p.name || 'Объект', client: p.client || '', date: p.date || '',
@@ -108,7 +116,7 @@
     }
     items.push(...symbols);
     for(const a of group.entries){
-      const r=a.room,P=q=>T(a.G(q));S.roomLabel(r,P,items,unit);
+      const r=a.room,P=q=>T(a.G(q));S.roomLabel(r,P,items,unit);S.radiatorPlan(r,P,items,{unit:unit===1?1:40});
       if(unit===1){
         // Overall sheet: show diagonals in a compact annotation; room sheets carry full dimensions.
         const ds=r.diagonals||[];
@@ -152,8 +160,9 @@
     }
     items.push({t:'text',x:16,y:20,s:'Общий обмерный план объекта — '+group.name,size:4,layer:'TEXT'});
     items.push(...S.table(284,40,[{title:'№',w:10},{title:'Помещение',w:77},{title:'S, м²',w:26}],group.entries.map(a=>[a.room.number,a.room.name,a.room.metrics.area.toFixed(2)]),{title:'Экспликация помещений',grid:true,size:2.6,rowH:6}).items);
-    items.push(...S.legend(284,90,{openings:group.entries.flatMap(a=>a.room.openings),points:[],diagonals:group.entries.flatMap(a=>a.room.diagonals)}).items);
+    items.push(...S.legend(284,90,{openings:group.entries.flatMap(a=>a.room.openings),points:[],radiators:group.entries.flatMap(a=>a.room.radiators),diagonals:group.entries.flatMap(a=>a.room.diagonals)}).items);
     items.push(...S.stamp(269,245,135,{project:project.name,room:group.name,date:project.date,master:project.master,scale:'1:'+sc,sheetNo:no,total}).items);
+    if(group.entries.some(a=>a.room.radiators.some(rd=>!rd.depthMeasured)))items.push({t:'text',x:16,y:266,s:'* Глубина радиаторов условная, длина по замеру.',size:2.5,layer:'TEXT'});
     items.push({t:'text',x:16,y:272,s:'Толщины без замера условные. '+(group.draft?'Размещение предварительное, требуется привязка.':'Привязки помещений сохранены.'),size:2.5,layer:'TEXT'});
     const conflicts=group.entries.filter(a=>a.room.diagonals.some(d=>d.conflict));if(conflicts.length)items.push({t:'text',x:16,y:278,s:'ВНИМАНИЕ: конфликт контрольных диагоналей — '+conflicts.map(a=>a.room.name).join(', '),size:2.5,color:'#a22',layer:'TEXT'});
     items.push({t:'rect',x:8,y:8,w:404,h:281,sw:.5,line:'#111'});return {w:420,h:297,items,meta:{kind:'overall',scale:sc}};
@@ -169,6 +178,9 @@
       txt(-160,h1/2,h1,S.LAYER.H);txt(L+160,h2/2,h2,S.LAYER.H);txt(L/2,-480,Math.round(L),S.LAYER.DIM);
       for(const o of S.openingIntervals(m,i)){const z=o.type==='window'?o.sill:0;if(z==null)continue;items.push({t:'rect',x:x0+o.offset*1000,y:-(z+o.h)*1000,w:o.w*1000,h:o.h*1000,sw:.18,layer:S.LAYER.OPEN});}
       for(const [a,b] of S.chainSegments(m,i)){line(P(a*1000,-220),P(b*1000,-220));line(P(a*1000,0),P(a*1000,-220));line(P(b*1000,0),P(b*1000,-220));txt((a+b)*500,-190,Math.round(b*1000)-Math.round(a*1000),S.LAYER.DIM);}
+      for(const rd of m.radiators.filter(rd=>rd.edge===i&&rd.topOk)){
+        S.radiatorElevation(rd,x0,0,1,items,{unit:40});
+      }
       for(const pt of m.points.filter(pt=>pt.edge===i&&pt.offset!=null&&pt.height!=null)){const q=P(pt.offset*1000,pt.height*1000);items.push({t:'circle',cx:q[0],cy:q[1],r:25,sw:.18,layer:S.LAYER.MEP});txt(pt.offset*1000+60,pt.height*1000+50,pt.mark,S.LAYER.MEP);}
       x0+=L+1500;
     }
@@ -187,6 +199,7 @@
     for(const r of p.rooms||[]){
       if(!doGeo(r).closed){warnings.push(r.name+': незамкнутый контур, не включён в чертёж');continue;}
       const g=doGeo(r),m=proRoomInput(r,p);
+      for(const rd of m.radiators)if(!rd.valid||!rd.topOk)warnings.push(r.name+': радиатор '+rd.mark+' — неполные или недопустимые размеры/привязка; проверьте замеры');
       if(g.gap>.002)warnings.push(r.name+': незамкнутость '+Math.round(g.gap*1000)+' мм, черновой контур');
       if(!closedOk(ProSheets.contourOf(m)))errors.push(r.name+': самопересечение контура');
       for(const [i,e] of m.edges.entries()){const ops=m.openings.filter(o=>o.edge===i).sort((a,b)=>a.offset-b.offset);for(let j=1;j<ops.length;j++)if(ops[j].offset<ops[j-1].offset+ops[j-1].w-.001)errors.push(r.name+': проёмы пересекаются на стене '+(i+1));}
@@ -212,7 +225,8 @@
     const sections=disciplines.map(d=>({...d,sheets:models.flatMap(room=>{
       const points=room.points.filter(pt=>pointDiscipline(pt)===d.id),chunks=[];
       // Keep space for the point schedule, legend and stamp even on dense plans.
-      for(let i=0;i<points.length;i+=12)chunks.push({...room,points:points.slice(i,i+12)});
+      for(let i=0;i<points.length;i+=12)chunks.push({...room,points:points.slice(i,i+12),radiators:[]});
+      if(d.id==='utilities')for(let i=0;i<room.radiators.length;i+=12)chunks.push({...room,points:[],radiators:room.radiators.slice(i,i+12)});
       return chunks.map((r,j)=>({room:r,part:j+1,parts:chunks.length}));
     })}));
     const elevationCount=rooms.reduce((sum,r)=>sum+Math.ceil(r.walls.length/4),0);
@@ -247,7 +261,7 @@
     items.push({ t: 'text', x: 30, y: 250, s: 'Состав: обмеры, развёртки, отдельные планы электрики и других инженерных коммуникаций (при наличии).', size: 3.2, color: '#333', layer: 'TEXT' });
     items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб указан на листах', size: 3.2, color: '#333', layer: 'TEXT' });
     if(qa.warnings.length||qa.errors.length){items.push({t:'text',x:30,y:233,s:'КОНТРОЛЬНЫЙ ЭКЗЕМПЛЯР: '+(qa.errors.length?'ошибки — экспорт заблокирован':'есть замечания, требуется проверка'),size:3.2,color:'#a22',layer:'TEXT'});items.push({t:'text',x:30,y:239,s:(qa.errors[0]||qa.warnings[0]).slice(0,115),size:2.7,color:'#a22',layer:'TEXT'});}
-    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит. WEB 3.7 · 11.12.2026', size: 3, color: '#555', layer: 'TEXT' });
+    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит. WEB 3.7.1 · 11.12.2026', size: 3, color: '#555', layer: 'TEXT' });
     return { w: PW, h: PH, items, meta: { kind: 'title' } };
   }
 
@@ -263,6 +277,11 @@
   function engineeringCSV(p) {
     const rows=[['Марка','Наименование','Помещение','Стена','От угла, мм','От пола, мм','Примечание']];
     proRooms(p).forEach(r=>proRoomInput(r,p).points.forEach((pt,i)=>rows.push([pt.mark||'Т-'+(i+1),ProSheets.pointName(pt),r.name,pt.edge==null?'—':pt.edge+1,ProSheets.mm(pt.offset),ProSheets.mm(pt.height),pt.label||''])));
+    return '\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
+  }
+  function radiatorCSV(p){
+    const rows=[['Марка','Помещение','Стена','От угла, мм','Длина, мм','Высота, мм','Низ от пола, мм','Глубина, мм','Примечание']];
+    for(const r of proRooms(p))for(const rd of proRoomInput(r,p).radiators)rows.push([rd.mark,r.name,rd.edge+1,ProSheets.mm(rd.offset),ProSheets.mm(rd.w),ProSheets.mm(rd.h),ProSheets.mm(rd.bottom),rd.depthMeasured?ProSheets.mm(rd.depth):'—',!rd.valid||!rd.topOk?'Проверить замеры':rd.depthMeasured?'':'Глубина условная на плане']);
     return '\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');
   }
   /* ---------- файлы ---------- */
@@ -344,7 +363,7 @@
     if(!pages.length)throw Error('Нет замкнутых помещений');
     await ProPdf.load('assets/Roboto-Regular.ttf');
     add('drawings.pdf',await ProPdf.make(pages));add('estimate.pdf',await estimatePdfBytes(p));add('estimate.csv',estimateCSV(p));add('designer/plan.dxf',planDXF(p));
-    add('designer/model.ifc',planIFC(p));add('designer/project.json',studioJSON(p));add('designer/explication.csv',proCSV(p));add('designer/engineering.csv',engineeringCSV(p));
+    add('designer/model.ifc',planIFC(p));add('designer/project.json',studioJSON(p));add('designer/explication.csv',proCSV(p));add('designer/engineering.csv',engineeringCSV(p));if(proRooms(p).some(r=>r.rads?.length))add('designer/radiators.csv',radiatorCSV(p));
     add('designer/sheets.svg',ProSheets.svgAll(pages));pages.forEach((pg,i)=>add('drawings/sheet-'+(i+1)+'.svg',ProSheets.svg(pg)));
     add('qa.json',JSON.stringify({status:qa.warnings.length?'draft':'generated',warnings:qa.warnings,pla:'not-produced; import IFC in Archicad',dwg:'not-produced; use DXF'},null,2));
     return files;
@@ -594,6 +613,6 @@
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
-  window.ProDocs = { RELEASE, drawingDiagonals, proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, estimateModel, estimatePages, estimateCSV, estimatePdfBytes, combinedPdfBytes, documentFiles, documentZip, diagnostics, assertExport };
+  window.ProDocs = { RELEASE, drawingDiagonals, proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, radiatorCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, estimateModel, estimatePages, estimateCSV, estimatePdfBytes, combinedPdfBytes, documentFiles, documentZip, diagnostics, assertExport };
 })();
 
