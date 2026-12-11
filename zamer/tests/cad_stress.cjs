@@ -41,6 +41,14 @@ const assert=require('node:assert/strict');
   check('title has actual section ranges',pages[0].items.some(i=>i.t==='text'&&i.s.includes('План электрики и освещения — 16–20')&&i.s.includes('План инженерных коммуникаций — 21–23')));
   check('no empty engineering sheets without measurements',run("(()=>{const p=JSON.parse(JSON.stringify(P()));p.engineering=[];p.rooms.forEach(r=>r.points=[]);return ProDocs.proPages(p).length===15})()"));
   check('dense engineering schedules paginate',run("(()=>{const p=JSON.parse(JSON.stringify(P()));p.rooms[0].points=Array.from({length:25},(_,i)=>({...p.rooms[0].points[0],offset:.1+i*.025}));return ProDocs.proPages(p).filter(x=>x.meta.roomId===p.rooms[0].id&&x.meta.discipline==='electric').length===3})()"));
+  // Reproduce the user's 6 x 3 m rectangle: unmeasured diagonals must be labeled calculated, never stored.
+  run("var rect=JSON.parse(JSON.stringify(P()));rect.rooms=[{id:'rect',name:'Комната',h:2.7,walls:[{len:6,t:90},{len:3,t:90},{len:6,t:90},{len:3,t:90}],ops:[],points:[],fin:{floor:'laminate',walls:'paint',ceiling:'stretch'}}];rect.links=[];rect.engineering=[];rect.layout={rect:{x:0,y:0,rot:0,status:'confirmed'}};");
+  check('rect unmeasured diagonals computed without writing measurements',run("(()=>{const r=rect.rooms[0],before=JSON.stringify(r),d=ProDocs.drawingDiagonals(r);return d.length===2&&d.every(x=>x.calculated&&Math.round(x.value*1000)===6708)&&before===JSON.stringify(r)})()"));
+  const simplePages=run('ProDocs.proPages(rect)');
+  check('rectangle overview and survey have two calculated diagonals',simplePages.filter(p=>['overall','plan'].includes(p.meta.kind)).every(p=>p.items.filter(i=>i.t==='text'&&i.s==='6708 расч.').length===2));
+  check('rectangle survey has actual wall body and line hierarchy',simplePages.filter(p=>['overall','plan'].includes(p.meta.kind)).every(p=>p.items.some(i=>i.layer==='WALLS_HATCH'&&i.fill==='#E6E6E6')&&p.items.some(i=>i.layer==='WALLS_INNER'&&i.w===.95)));
+  check('release stamp in PDF',simplePages[0].items.some(i=>i.s?.includes('WEB 3.7')));
+  save('rect-combined.pdf',await run('ProDocs.combinedPdfBytes(rect)'));
   check('room page area equals exact metric',Math.abs(pages[2].meta.area-metrics[0])<1e-10);
   check('measured labels placed',pages.every(p=>!p.items.some(i=>i.layoutWarning)));
   check('all wall elevations',pages.flatMap(p=>p.items).filter(i=>i.t==='text'&&i.s.startsWith('Развёртка стены №')).length===27);
