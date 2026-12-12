@@ -1,10 +1,12 @@
-/* 3.8.2-web-20261212.1 */
+/* 3.8.4-web-20261212.2 */
 function engMarkers(p,r,map,size){
  if(!p)return '';
  return Eng.items(p).map((e,n)=>{
   const a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r?.id||!Eng.visible(p,e))return '';
-  const box=Eng.boxFootprint(p,e),col=Eng.tone(e);
+  const pipe=Eng.horizontalSegment(p,e),col=Eng.tone(e);
+  if(Eng.isHorizontal(e)){if(!pipe)return '';const A=map(pipe.a),B=map(pipe.b);return '<g data-eng-marker="'+esc(e.id)+'"><path d="M '+A.join(' ')+' L '+B.join(' ')+'" stroke="'+col+'" stroke-width="3" fill="none"/>'+tx27((A[0]+B[0])/2,(A[1]+B[1])/2-5,Eng.marker(p,e)+' Ø'+Eng.formatMm(e.diameter),{s:size*.75,c:col,mid:1})+'</g>';}
+  const box=Eng.boxFootprint(p,e);
   if(box){
    const pts=box.map(map),center=pts.reduce((q,v)=>[q[0]+v[0]/4,q[1]+v[1]/4],[0,0]),n=Eng.normalizeForRoom(e,r);
    return '<g data-eng-marker="'+esc(e.id)+'"><polygon points="'+pts.map(q=>q.join(',')).join(' ')+'" fill="'+col+'" fill-opacity=".24" stroke="'+col+'" stroke-width="2" '+(n.height>0?'stroke-dasharray="6 4"':'')+'/>'+tx27(center[0],center[1],Eng.marker(p,e),{s:size*.85,c:col,mid:1})+'</g>';
@@ -19,6 +21,7 @@ function engElev(p,r,i,X,Y,k){
  return Eng.items(p).map((raw,n)=>{
   const e=Eng.normalizeForRoom(raw,r),a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r.id||a.i!==i||e.height==null&&Eng.route(e)!=='vertical'||!Eng.visible(p,e))return '';
+  if(Eng.isHorizontal(e)){const pipe=Eng.horizontalSegment(p,e);if(!pipe)return '';const x=X(a.offset-e.width/2),yy=Y(e.height+e.diameter/2),w=e.width*k,h=e.diameter*k;return '<rect x="'+x+'" y="'+yy+'" width="'+w+'" height="'+h+'" fill="none" stroke="'+Eng.tone(e)+'" stroke-width=".25"/>'+tx27(x+w/2,yy-2,Eng.marker(p,e)+' Ø'+Eng.formatMm(e.diameter),{s:1.9,c:Eng.tone(e),mid:1});}
   const vertical=Eng.route(e)==='vertical',fixture=Eng.isFixture(e),hv=measuredCornerHeights(r),t=a.offset/physicalWallLength(r,i),H=(hv[i]+(hv[(i+1)%hv.length]-hv[i])*t)/1000;
   if(vertical||fixture){
    const x=X(a.offset),off=e.riserOffset==null?a.offset:e.end?physicalWallLength(r,i)-e.riserOffset:e.riserOffset,rx=X(off),rt=off/physicalWallLength(r,i),col=Eng.tone(e),w=(e.diameter||0)*k,top=Y((hv[i]+(hv[(i+1)%hv.length]-hv[i])*rt)/1000),base=Y(0),text=Eng.marker(p,e)+(e.diameter?' Ø'+Eng.formatMm(e.diameter):'');
@@ -85,6 +88,11 @@ function eng3d(T,p,grp){
  for(const raw of Eng.items(p)){
   const e=Eng.normalizeForRoom(raw,p.rooms.find(r=>r.id===raw.room)),a=Eng.anchor(p,e);
   if(!a||!Eng.visible(p,e)||e.height==null&&Eng.route(e)!=='vertical')continue;
+  if(Eng.isHorizontal(e)){
+    const pipe=Eng.horizontalSegment(p,e);if(!pipe)continue;
+    const G=roomGlobal(p,pipe.r),a=G(pipe.a),b=G(pipe.b),A=new T.Vector3(a[0],pipe.height,a[1]),B=new T.Vector3(b[0],pipe.height,b[1]),v=B.clone().sub(A);
+    const mesh=new T.Mesh(new T.CylinderGeometry(pipe.diameter/2,pipe.diameter/2,v.length(),12),new T.MeshBasicMaterial({color:Eng.tone(e)}));mesh.position.copy(A.clone().add(B).multiplyScalar(.5));mesh.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),v.normalize());mesh.userData.horizontalPipe=e.id;grp.add(mesh);continue;
+  }
   const box=Eng.boxFootprint(p,e),center=box?box.reduce((q,v)=>[q[0]+v[0]/4,q[1]+v[1]/4],[0,0]):a.xy,q=a.r?roomGlobal(p,a.r)(center):center;
   const vertical=Eng.route(e)==='vertical',fixture=Eng.isFixture(e),hv=a.r?measuredCornerHeights(a.r):[],t=a.i!=null?a.offset/physicalWallLength(a.r,a.i):0,H=a.i!=null?(hv[a.i]+(hv[(a.i+1)%hv.length]-hv[a.i])*t)/1000:(a.r?.h||2.7);
   const mesh=new T.Mesh(new T.BoxGeometry(vertical?(e.diameter||.03):(e.width||e.diameter||.09),vertical?H:(e.sizeH||e.diameter||.09),vertical?(e.diameter||.03):(e.depth||.09)),new T.MeshBasicMaterial({color:Eng.tone(e)}));
@@ -102,6 +110,7 @@ document.addEventListener('pointerdown',ev=>{
   clear();if(Math.hypot(event.clientX-origin[0],event.clientY-origin[1])<5){Eng.editor(p,e);return}
   const point=new DOMPoint(event.clientX,event.clientY).matrixTransform(svg.getScreenCTM().inverse());
   const transform=VIEWS28[svg.dataset.view]?.T?.[r?.id||'~site'];if(!transform){Eng.editor(p,e);return}const xy=affInv28(transform)([point.x,point.y]);
+  if(Eng.isHorizontal(e)){Eng.editor(p,e);return;}
   const change={...e,accuracy:'Приблизительно'};
   if(e.surface==='Стена'){
    const wall=nearestWall23(r,xy);if(!wall)return;
