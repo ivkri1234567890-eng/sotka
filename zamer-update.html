@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.2</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.3</title>
 <style>body{font:17px/1.5 system-ui,sans-serif;background:#f4f3f0;color:#222;margin:0;padding:24px}main{max-width:480px;margin:12vh auto;background:white;border-radius:16px;padding:24px}button,a{display:block;padding:12px;margin:12px 0;font:inherit}button{background:#e0620d;color:white;border:0;border-radius:10px;width:100%}a{color:#235a9f}</style></head>
-<body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.2 · 12.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
+<body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.3 · 12.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
 <script>
-const release='3.8.2-web-20261212.1',root=new URL('zamer/',location.href),status=document.getElementById('status'),retry=document.getElementById('retry');
+const release='3.8.3-web-20261212.1',root=new URL('zamer/',location.href),status=document.getElementById('status'),retry=document.getElementById('retry');
 function version(worker){return new Promise(resolve=>{if(!worker||worker.state!=='activated')return resolve(null);const m=new MessageChannel(),timer=setTimeout(()=>{m.port1.close();resolve(null)},700);m.port1.onmessage=e=>{clearTimeout(timer);m.port1.close();resolve(e.data)};worker.postMessage('zamer-release',[m.port2]);})}
 async function update(){
  retry.hidden=true;
@@ -15,7 +15,7 @@ async function update(){
   const deadline=Date.now()+60000;
   while(Date.now()<deadline){
    if(await version(reg.active)===release){
-    status.textContent='WEB 3.8.2 установлена. Открываю приложение…';
+    status.textContent='WEB 3.8.3 установлена. Открываю приложение…';
     location.replace(new URL('?v='+release,root));return;
    }
    await new Promise(resolve=>setTimeout(resolve,300));
