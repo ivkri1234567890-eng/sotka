@@ -1,9 +1,14 @@
-/* 3.8.1-web-20261212.1 */
+/* 3.8.2-web-20261212.1 */
 function engMarkers(p,r,map,size){
  if(!p)return '';
  return Eng.items(p).map((e,n)=>{
   const a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r?.id||!Eng.visible(p,e))return '';
+  const box=Eng.boxFootprint(p,e),col=Eng.tone(e);
+  if(box){
+   const pts=box.map(map),center=pts.reduce((q,v)=>[q[0]+v[0]/4,q[1]+v[1]/4],[0,0]),n=Eng.normalizeForRoom(e,r);
+   return '<g data-eng-marker="'+esc(e.id)+'"><polygon points="'+pts.map(q=>q.join(',')).join(' ')+'" fill="'+col+'" fill-opacity=".24" stroke="'+col+'" stroke-width="2" '+(n.height>0?'stroke-dasharray="6 4"':'')+'/>'+tx27(center[0],center[1],Eng.marker(p,e),{s:size*.85,c:col,mid:1})+'</g>';
+  }
   const [x,y]=map(a.xy);
   return '<g data-eng-marker="'+esc(e.id)+'"><circle cx="'+x+'" cy="'+y+'" r="'+size+'" fill="'+Eng.tone(e)+'"/>'+tx27(x,y+size*.36,Eng.marker(p,e)+(e.diameter?' Ø'+Eng.formatMm(e.diameter):''),{s:size*.7,c:'#fff',mid:1})+'</g>';
  }).join('');
@@ -11,8 +16,8 @@ function engMarkers(p,r,map,size){
 function engElev(p,r,i,X,Y,k){
  const occupied=[];
  if(!p)return '';
- return Eng.items(p).map((e,n)=>{
-  const a=Eng.anchor(p,e);
+ return Eng.items(p).map((raw,n)=>{
+  const e=Eng.normalizeForRoom(raw,r),a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r.id||a.i!==i||e.height==null&&Eng.route(e)!=='vertical'||!Eng.visible(p,e))return '';
   const vertical=Eng.route(e)==='vertical',fixture=Eng.isFixture(e),hv=measuredCornerHeights(r),t=a.offset/physicalWallLength(r,i),H=(hv[i]+(hv[(i+1)%hv.length]-hv[i])*t)/1000;
   if(vertical||fixture){
@@ -77,10 +82,10 @@ function engDxf(p,r,D,M){
 }
 function eng3d(T,p,grp){
  if(p.engineering3d===false)return;
- for(const e of Eng.items(p)){
-  const a=Eng.anchor(p,e);
+ for(const raw of Eng.items(p)){
+  const e=Eng.normalizeForRoom(raw,p.rooms.find(r=>r.id===raw.room)),a=Eng.anchor(p,e);
   if(!a||!Eng.visible(p,e)||e.height==null&&Eng.route(e)!=='vertical')continue;
-  const q=a.r?roomGlobal(p,a.r)(a.xy):a.xy;
+  const box=Eng.boxFootprint(p,e),center=box?box.reduce((q,v)=>[q[0]+v[0]/4,q[1]+v[1]/4],[0,0]):a.xy,q=a.r?roomGlobal(p,a.r)(center):center;
   const vertical=Eng.route(e)==='vertical',fixture=Eng.isFixture(e),hv=a.r?measuredCornerHeights(a.r):[],t=a.i!=null?a.offset/physicalWallLength(a.r,a.i):0,H=a.i!=null?(hv[a.i]+(hv[(a.i+1)%hv.length]-hv[a.i])*t)/1000:(a.r?.h||2.7);
   const mesh=new T.Mesh(new T.BoxGeometry(vertical?(e.diameter||.03):(e.width||e.diameter||.09),vertical?H:(e.sizeH||e.diameter||.09),vertical?(e.diameter||.03):(e.depth||.09)),new T.MeshBasicMaterial({color:Eng.tone(e)}));
   if(a.i!=null){const t=geo(a.r).segments[a.i].tangent(.5),g=roomGlobal(p,a.r),u=g(t),o=g([0,0]);mesh.rotation.y=-Math.atan2(u[1]-o[1],u[0]-o[0])}
@@ -100,8 +105,8 @@ document.addEventListener('pointerdown',ev=>{
   const change={...e,accuracy:'Приблизительно'};
   if(e.surface==='Стена'){
    const wall=nearestWall23(r,xy);if(!wall)return;
-   change.wallIndex=wall.wall-1;change.end=false;change.offset=wall.offset;
-  }else{[change.x,change.y]=xy}
+   change.wallIndex=wall.wall-1;change.end=false;change.offset=wall.offset;if(change.offsetRef==='edge'){const w=Eng.anchorWidth(change);change.edgeOffset=w>0?Math.max(0,wall.offset-w/2):null;if(Eng.isBox(change))change.boxPosition='offset';}
+  }else{[change.x,change.y]=xy;if(change.offsetRef==='edge'){const w=Eng.anchorWidth(change),d=Eng.isPipe(change)?change.diameter:change.depth;change.xEdge=w>0?xy[0]-w/2:null;change.yEdge=d>0?xy[1]-d/2:null;}}
   Eng.editor(p,change);
  };
  const clear=()=>{svg.removeEventListener('pointerup',end);svg.removeEventListener('pointercancel',clear)};

@@ -3,20 +3,20 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.8.1-web-20261212.1</title>
-<meta name="zamer-release" content="3.8.1-web-20261212.1">
+<title>Замер — WEB 3.8.2-web-20261212.1</title>
+<meta name="zamer-release" content="3.8.2-web-20261212.1">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="engineering.js?v=3.8.1-web-20261212.1"></script>
-<script src="door-link.js?v=3.8.1-web-20261212.1"></script>
+<script src="engineering.js?v=3.8.2-web-20261212.1"></script>
+<script src="door-link.js?v=3.8.2-web-20261212.1"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js?v=3.8.1-web-20261212.1"></script>
+<script src="eng-views.js?v=3.8.2-web-20261212.1"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="pro-sheets.js?v=3.8.1-web-20261212.1"></script>
-<script src="pro-docs.js?v=3.8.1-web-20261212.1"></script>
+<script src="pro-sheets.js?v=3.8.2-web-20261212.1"></script>
+<script src="pro-docs.js?v=3.8.2-web-20261212.1"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -165,6 +165,15 @@ svg.gantt27{width:100%;height:auto;display:block;margin:8px 0}
 .eng-dialog input:not([type="checkbox"]),.eng-dialog select{font-size:18px;min-height:48px;min-width:0;width:100%;box-sizing:border-box}
 .eng-dialog .eng-actions{position:sticky;bottom:0;padding:10px 0 max(8px,env(safe-area-inset-bottom));background:var(--surface);z-index:2;display:flex;flex-wrap:wrap}
 .eng-dialog .eng-actions .btn{flex:1 1 100px;min-width:0}
+.eng-editor{overflow:hidden;padding:12px}
+.eng-editor form{display:flex;flex-direction:column;max-height:calc(var(--survey-vv-height,100dvh) - 52px);min-height:0;gap:4px}
+.eng-editor h3{flex:none;margin:0;font-size:clamp(15px,4vw,20px)}
+.eng-editor .eng-plan{flex:none;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:4px 6px}
+.eng-plan-caption{font-size:12px;line-height:1.25;text-align:center;overflow-wrap:anywhere}
+.eng-plan svg{display:block;width:100%;height:clamp(76px,calc(var(--survey-vv-height,100dvh)*.22),172px)}
+.eng-editor .eng-fields-scroll{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scroll-padding-block:8px}
+.eng-editor .eng-actions{position:static;flex:none;margin-top:0;padding:4px 0 max(4px,env(safe-area-inset-bottom))}
+.eng-editor .eng-actions .btn{min-height:44px;padding-block:8px}
 .eng-guide{border:1px solid var(--line);border-radius:10px;padding:10px;margin:4px 0 12px;background:var(--bg)}
 .eng-guide svg{width:100%;height:auto;max-height:190px;display:block}
 .eng-guide p{font-size:13px;line-height:1.45;margin:6px 0}
@@ -433,7 +442,7 @@ function foot(html){return `<div class="foot"><div class="in">${html}</div></div
 
 function vHome(){
  const ps=DB.projects.slice().sort((a,b)=>b.ts-a.ts);
- return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+'<p class="small muted" id="web-release">WEB 3.8.1 · 12.12.2026 · <a href="../zamer-update.html">Проверить обновление</a></p>'+bleCard()+
+ return bar('Замер','<button class="icon" data-a="settings" aria-label="Настройки">⚙</button>')+'<p class="small muted" id="web-release">WEB 3.8.2 · 12.12.2026 · <a href="../zamer-update.html">Проверить обновление</a></p>'+bleCard()+
  `<div class="list">${ps.length?ps.map(p=>{const t=projTotals(p,p.v||DB.settings.variant||'s');const r0=p.rooms[0];
   return `<button class="item" data-a="open" data-id="${p.id}">${r0?planSVG(r0,64,64,{small:1,cls:'thumb'}):'<div class="thumb"></div>'}<div class="grow"><div class="t">${esc(p.name||'Объект')}</div><div class="small muted">${esc(p.client||'Клиент не указан')} · ${p.rooms.length} пом. · ${esc(p.date||'')}</div></div><div class="small" style="font-weight:700">${rub(t.total)}</div></button>`}).join(''):
   '<div class="card"><h3>Как это работает</h3><p class="small muted" style="margin:0">1. Создайте объект и помещение.<br>2. Подключите дальномер Bosch GLM и мерьте стены по кругу — план рисуется сразу.<br>3. Выберите отделку: смета считается автоматически.<br>4. Сравните варианты и отправьте клиенту PDF.</p></div>'}</div>`+
@@ -759,17 +768,37 @@ function autoAssemble(p){
    l.x=r3(mx+1.5);l.y=r3(my);l.status='draft';l.unlinked=1;my+=h+1}}
  else{for(const r of unlinked){const l=placement(p,r);l.unlinked=1}}
  return{placed:placed.size,base:base.name,unlinked:unlinked.map(r=>r.name),links:links.length}}
-/* Пересечение контуров помещений. */
+/* Only overlapping interiors are a conflict. Shared edges/corners are valid.
+   Keep segX (touch counts as intersection) unchanged for contour validation. */
 function polyOverlap(A,B){
  if(!A||!B||A.length<3||B.length<3)return false;
- const inside=(pt,poly)=>{let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){
-  const xi=poly[i][0],yi=poly[i][1],xj=poly[j][0],yj=poly[j][1];
-  if(((yi>pt[1])!==(yj>pt[1]))&&(pt[0]<(xj-xi)*(pt[1]-yi)/(yj-yi)+xi))c=!c}return c};
- for(const q of A)if(inside(q,B))return true;
- for(const q of B)if(inside(q,A))return true;
- for(let i=0;i<A.length;i++)for(let j=0;j<B.length;j++)
-  if(segX(A[i],A[(i+1)%A.length],B[j],B[(j+1)%B.length]))return true;
- return false}
+ const E=1e-6,sub=(a,b)=>[a[0]-b[0],a[1]-b[1]],dot=(a,b)=>a[0]*b[0]+a[1]*b[1],cross=(a,b)=>a[0]*b[1]-a[1]*b[0];
+ const edges=P=>P.map((a,i)=>{const b=P[(i+1)%P.length],v=sub(b,a),L=Math.hypot(...v);return{a,b,L,u:L?[v[0]/L,v[1]/L]:[0,0]}}).filter(e=>e.L>E);
+ const ea=edges(A),eb=edges(B),side=(e,p)=>cross(e.u,sub(p,e.a)),along=(e,p)=>dot(e.u,sub(p,e.a));
+ const sign=P=>Math.sign(P.reduce((sum,a,i)=>sum+cross(a,P[(i+1)%P.length]),0))||1;
+ const inside=(pt,poly,es)=>{
+  if(es.some(e=>Math.abs(side(e,pt))<=E&&along(e,pt)>=-E&&along(e,pt)<=e.L+E))return false;
+  let c=false;for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+   const xi=poly[i][0],yi=poly[i][1],xj=poly[j][0],yj=poly[j][1];
+   if(((yi>pt[1])!==(yj>pt[1]))&&(pt[0]<(xj-xi)*(pt[1]-yi)/(yj-yi)+xi))c=!c;
+  }return c;
+ };
+ if(A.some(q=>inside(q,B,eb))||B.some(q=>inside(q,A,ea)))return true;
+ const sa=sign(A),sb=sign(B);
+ const opposite=(a,b)=>a>E&&b< -E||b>E&&a< -E;
+ for(const a of ea)for(const b of eb){
+  const d0=side(a,b.a),d1=side(a,b.b);
+  if(opposite(d0,d1)&&opposite(side(b,a.a),side(b,a.b)))return true;
+  // Collinear overlap is valid only when the two interior half-planes oppose.
+  // Same interior side covers duplicate rooms or aligned overlapping rectangles,
+  // even when every vertex lies on an edge.
+  if(Math.abs(d0)<=E&&Math.abs(d1)<=E&&dot(a.u,b.u)*sa*sb>0.999999){
+   const x=along(a,b.a),y=along(a,b.b);
+   if(Math.min(a.L,Math.max(x,y))-Math.max(0,Math.min(x,y))>E)return true;
+  }
+ }
+ return false;
+}
 /* Проверка собранного плана: наложения, несовпадения дверей, расхождение общей стены, комнаты без связи. */
 function layoutReport(p){
  const out=[],rooms=p.rooms.filter(r=>geo(r).closed);
@@ -794,9 +823,20 @@ function layoutReport(p){
   if(l.type==='door'&&ad>2)out.push({kind:'angle',msg:nameA+' и '+nameB+': угол между осями '+Math.round(ad)+'°.'})}
  const linked=new Set();
  for(const l of linksOf(p)){linked.add(l.a.room);linked.add(l.b.room)}
- for(const r of rooms)if(!linked.has(r.id))
-  out.push({kind:'unlinked',msg:'Помещение «'+r.name+'» не связано с остальными. Добавьте связь через дверь или стену.'});
- for(const r of rooms)if(placement(p,r).unlinked&&linked.has(r.id))delete placement(p,r).unlinked;
+ // A manually confirmed unique common wall is geometric evidence of a joint.
+ // It is not necessary to enter a duplicate link merely to clear an old flag.
+ // Derive the warning from current geometry, never from saved autoassembly flags.
+ if(window.ProDocs?.floorModels){
+  for(const group of ProDocs.floorModels(p)){
+   for(const joint of group.common||[]){
+    const a=joint.a.a.r.id,b=joint.b.a.r.id;
+    if(p.layout?.[a]?.status==='confirmed'&&p.layout?.[b]?.status==='confirmed'){linked.add(a);linked.add(b);}
+   }
+   for(const msg of group.commonWarnings||[])out.push({kind:'common',msg});
+  }
+ }
+ for(const r of rooms)if(rooms.length>1&&!linked.has(r.id))
+  out.push({kind:'unlinked',rid:r.id,msg:'Помещение «'+r.name+'» не связано с остальными. Проверьте стык или добавьте связь через дверь или стену.'});
  const open=p.rooms.length-rooms.length;
  if(open)out.unshift({kind:'open',msg:open+' незамкнутых помещений не вошло в общий план.'});
  return out}
@@ -861,7 +901,8 @@ function apartmentPlan(p){
  const rooms=p.rooms.filter(r=>geo(r).closed);
  if(!rooms.length)return '<div class="card"><h3>Общий обмерный план</h3><p>Сначала обмерьте помещения и замкните их контуры.</p></div>';
  if(!rooms.some(r=>r.id===UI.layoutRoom))UI.layoutRoom=rooms[0].id;
- const r=rooms.find(x=>x.id===UI.layoutRoom)||rooms[0],l=placement(p,r),links=linksOf(p),rep=layoutReport(p);
+ const r=rooms.find(x=>x.id===UI.layoutRoom)||rooms[0],l=placement(p,r),links=linksOf(p),rep=layoutReport(p),unlinked=new Set(rep.filter(x=>x.kind==='unlinked').map(x=>x.rid));
+ const corrections=window.ProDocs?.automaticDoorCorrections?.(p)||[];
  UI.linkType=UI.linkType||'door';if(UI.linkGap==null)UI.linkGap=100;
  const kind=UI.linkType,A=UI.lkA&&UI.lkA.room===r.id?UI.lkA:a0(),B=UI.lkB;
  function a0(){return{room:r.id,kind:'door',i:(r.ops||[]).findIndex(o=>o.type==='door')}}
@@ -880,12 +921,12 @@ function apartmentPlan(p){
  let h=`<div class="card"><h3>Общий обмерный план</h3>
  <p class="small muted">Комнаты ставятся по связям: дверь к двери или стена к стене, с учётом толщины перегородки. Геометрия каждой комнаты (углы и диагонали) сохраняется. Перетаскивайте комнаты мышью или пальцем, поворачивайте кнопками; при подведении к соседней стене срабатывает магнит.</p>
  ${'<div class="apt-view">'}${apartmentSVG(p)}</div>
- <div class="apt-bar"><button class="btn" data-a="autoassemble">Автособрать по связям</button><button class="btn ${confirmed?'sec':''}" data-a="confirmPlan">${confirmed?'План подтверждён ✓':'Подтвердить план'}</button><button class="btn sec" data-a="xapt" data-m="save">Общий обмерный план (DXF)</button><button class="btn ghost" data-a="resetLayout">Разложить заново</button></div>
+ <div class="apt-bar"><button class="btn" data-a="autoassemble">Собрать и проверить</button><button class="btn ${confirmed?'sec':''}" data-a="confirmPlan">${confirmed?'План подтверждён ✓':'Подтвердить план'}</button><button class="btn sec" data-a="xapt" data-m="save">Общий обмерный план (DXF)</button><button class="btn ghost" data-a="resetLayout">Разложить заново</button></div>
  <div class="apt-zoom"><button class="chip" data-a="aptzoom" data-t="out">− меньше</button><button class="chip" data-a="aptfit">вписать в экран</button><button class="chip" data-a="aptzoom" data-t="in">+ больше</button></div>
  <p class="small">Сумма площадей: <b>${fmt(rooms.reduce((a,x)=>a+geo(x).floor,0))} м²</b> · помещений: ${rooms.length} · связей: ${links.length}</p></div>`;
- h+=`<div class="card"><h3>Помещение на плане</h3><div class="chips">${rooms.map(x=>`<button class="chip" data-a="selectRoom" data-id="${x.id}" aria-pressed="${x.id===r.id}">${esc(x.name)}${placement(p,x).status==='confirmed'?' ✓':''}${placement(p,x).unlinked?' ⚠':''}</button>`).join('')}</div>
+ h+=`<div class="card"><h3>Помещение на плане</h3><div class="chips">${rooms.map(x=>`<button class="chip" data-a="selectRoom" data-id="${x.id}" aria-pressed="${x.id===r.id}">${esc(x.name)}${placement(p,x).status==='confirmed'?' ✓':''}${unlinked.has(x.id)?' ⚠':''}</button>`).join('')}</div>
  <div class="grid2" style="margin-top:10px"><label class="f">X, м<input inputmode="decimal" data-f="layout.x" value="${fmt(l.x,3)}"></label><label class="f">Y, м<input inputmode="decimal" data-f="layout.y" value="${fmt(l.y,3)}"></label></div>
- <div class="small muted" style="margin-top:8px">Поворот: ${fmt(l.rot,1)}°. ${l.status==='confirmed'?'Подтверждено.':'Черновик.'}${l.auto?' Расставлено автоматически.':''}${l.unlinked?' Нет связи с другими помещениями.':''}</div>
+ <div class="small muted" style="margin-top:8px">Поворот: ${fmt(l.rot,1)}°. ${l.status==='confirmed'?'Подтверждено.':'Черновик.'}${l.auto?' Расставлено автоматически.':''}${unlinked.has(r.id)?' Нет подтверждённого стыка с другими помещениями.':''}</div>
  <div class="chips" style="margin-top:6px">${ROTS.map(a=>`<button class="chip" data-a="rotstep" data-t="${a}">${a>0?'+':''}${a}°</button>`).join('')}</div>
  <label class="f" style="margin-top:8px">Точный угол, °<input inputmode="decimal" data-f="layout.rot" value="${fmt(l.rot,2)}"></label>
  <button class="btn sec" style="margin-top:8px" data-a="sameWall" ${doorCount(r)?'':'disabled'}>Приставить к соседней стене</button></div>`;
@@ -897,17 +938,45 @@ function apartmentPlan(p){
  <div class="chips" style="margin-top:4px">${B&&B.room?itemsFor(B.room).map(it=>`<button class="chip" data-a="lkitemB" data-i="${it.i}" aria-pressed="${B.i===it.i}">${itemLabel(B.room,it)}</button>`).join('')||'<span class="small muted">В этом помещении нет подходящих элементов</span>':''}</div>
  <label class="f" style="margin-top:8px">Толщина перегородки, мм<input inputmode="numeric" data-f="linkgap" value="${UI.linkGap}"></label>
  <button class="btn" style="margin-top:8px" data-a="lkadd" ${A&&B&&A.room!==B.room?'':'disabled'}>Связать помещения</button>
- ${links.length?`<table style="margin-top:10px">${links.map(x=>`<tr><td>${esc(linkLabel(p,x.a))}<br><span class="small muted">↔ ${esc(linkLabel(p,x.b))} · ${x.gap||0} мм</span></td><td class="small">${esc(linkSummary(p,x))}</td><td class="n"><button class="icon" data-a="lkdel" data-id="${esc(x.id)}" aria-label="Удалить связь">×</button></td></tr>`).join('')}</table>`:'<p class="small muted" style="margin-top:8px">Связей пока нет. Без связи комнаты стоят рядом как несвязанные.</p>'}</div>`;
- h+=`<div class="card"><h3>Проверка плана</h3>${rep.length?rep.map(x=>`<p class="small ${x.kind==='unlinked'||x.kind==='open'?'muted':'warn'}" style="margin:4px 0">${esc(x.msg)}</p>`).join(''):'<p class="small muted">Замечаний нет: помещения не пересекаются, связанные двери и стены совпадают.</p>'}</div>`;
+ ${links.length?`<table style="margin-top:10px">${links.map(x=>`<tr><td>${esc(linkLabel(p,x.a))}<br><span class="small muted">↔ ${esc(linkLabel(p,x.b))} · ${x.gap||0} мм</span></td><td class="small">${esc(linkSummary(p,x))}</td><td class="n"><button class="icon" data-a="lkdel" data-id="${esc(x.id)}" aria-label="Удалить связь">×</button></td></tr>`).join('')}</table>`:'<p class="small muted" style="margin-top:8px">Ручные связи не заданы. Совпадающие участки подтверждённых стен учитываются при проверке плана.</p>'}</div>`;
+ h+=`<div class="card"><h3>Проверка плана</h3>${corrections.length?`<div class="ok28">Связи дверей уточнены по фактическим стыкам. Замеры и комнаты остаются на месте.</div>${corrections.map(c=>`<p class="small muted">${esc(c.a.room)} → ${esc(c.a.neighbor)}; ${esc(c.b.room)} → ${esc(c.b.neighbor)}.</p>`).join('')}<p class="small muted">Для сохранения нажмите «Подтвердить план» или «Собрать и проверить».</p>`:''}${rep.length?rep.map(x=>`<p class="small ${x.kind==='unlinked'||x.kind==='open'?'muted':'warn'}" style="margin:4px 0">${esc(x.msg)}</p>`).join(''):'<p class="small muted">Замечаний нет: помещения не пересекаются, связанные двери и стены совпадают.</p>'}</div>`;
  return h}
+/* Proven stale links are removed only on an explicit plan action; PDF/DXF
+   independently use the safe derived model without changing the saved JSON. */
+function saveCheckedPlan(p,confirmLayout=false){
+ const previousLayout=JSON.parse(JSON.stringify(p.layout||{})),prevLinks=p.doorLinks,prevAudit=p.doorLinkCorrections,prevTs=p.ts;
+ if(confirmLayout)for(const r of p.rooms.filter(r=>geo(r).closed))placement(p,r).status='confirmed';
+ const corrections=window.ProDocs?.automaticDoorCorrections?.(p)||[];
+ if(corrections.length){
+  const ids=new Set(corrections.map(c=>c.link.id));
+  p.doorLinks=(p.doorLinks||[]).filter(l=>!ids.has(l.id));
+  p.doorLinkCorrections=[...(Array.isArray(prevAudit)?prevAudit:[]),...corrections.map(c=>({...c,correctedAt:new Date().toISOString()}))];
+  p.ts=Date.now();
+ }
+ if(!save()){
+  p.layout=previousLayout;
+  if(prevLinks===undefined)delete p.doorLinks;else p.doorLinks=prevLinks;
+  if(prevAudit===undefined)delete p.doorLinkCorrections;else p.doorLinkCorrections=prevAudit;
+  if(prevTs===undefined)delete p.ts;else p.ts=prevTs;
+  return null;
+ }
+ return corrections;
+}
 /* Действия экрана сборки */
 const oldActionPlan=handleUpgradeAction23;
 handleUpgradeAction23=function(action,button,room){
  const p=P();
  if(p&&['autoassemble','confirmPlan','rotstep','lktype','lkroomA','lkitemA','lkroomB','lkitemB','lkadd','lkdel','xapt','sameWall','aptzoom','aptfit'].includes(action)){
-  if(action==='autoassemble'){const res=autoAssemble(p);UI.aptZoom=1;UI.aptFit=true;save();render();setTimeout(fitApartmentNow,0);
+  if(action==='autoassemble'){
+   const rooms=p.rooms.filter(r=>geo(r).closed);
+   if(rooms.length&&rooms.every(r=>p.layout?.[r.id]?.status==='confirmed')){
+    const corrections=saveCheckedPlan(p);render();
+    if(corrections)toast(corrections.length?'Исправлены связи дверей: '+corrections.length+'. Комнаты на месте.':'План проверен. Расположение сохранено.');
+    return true;
+   }
+   const res=autoAssemble(p);UI.aptZoom=1;UI.aptFit=true;save();render();setTimeout(fitApartmentNow,0);
    toast('Собрано помещений: '+res.placed+(res.unlinked.length?' · без связи: '+res.unlinked.join(', '):''));return true}
-  if(action==='confirmPlan'){for(const r of p.rooms.filter(x=>geo(x).closed))placement(p,r).status='confirmed';save();render();toast('План подтверждён');return true}
+  if(action==='confirmPlan'){const corrections=saveCheckedPlan(p,true);render();if(corrections)toast(corrections.length?'План подтверждён. Исправлены связи дверей: '+corrections.length:'План подтверждён');return true}
   if(action==='rotstep'){const r=p.rooms.find(x=>x.id===UI.layoutRoom);if(!r)return true;const l=placement(p,r);
    l.rot=norm360(r3(l.rot+num(button.dataset.t)));l.status='draft';l.auto=0;save();render();return true}
   if(action==='lktype'){UI.linkType=button.dataset.t;UI.lkA=null;UI.lkB=null;render();return true}
@@ -2124,8 +2193,18 @@ function planIFC(p){const qa=ProDocs.assertExport(p);p=JSON.parse(JSON.stringify
      const type=o.type==='door'?'IFCDOOR':'IFCWINDOW',name=o.type==='door'?'Дверь':'Окно';
      const el=E(type+"('"+ifcGuid()+"',"+oh+','+ifcStr(name)+",$,$,"+(known?lp(opl,0,0,0):'$')+','+surface(planes)+',$,'+F(o.h*1000)+','+F(o.w*1000)+')');
      E("IFCRELFILLSELEMENT('"+ifcGuid()+"',"+oh+",$,$,"+op+','+el+')');elems.push(el);
+     if(o.type==='door'&&o.leafW>0&&o.leafW<=o.w+.001){const prop=E("IFCPROPERTYSINGLEVALUE('MeasuredLeafWidth',$,IFCLENGTHMEASURE("+F(o.leafW*1000)+"),$)"),ps=E("IFCPROPERTYSET('"+ifcGuid()+"',"+oh+",'SurveyDoor',$,("+prop+"))");E("IFCRELDEFINESBYPROPERTIES('"+ifcGuid()+"',"+oh+",$,$,("+el+"),"+ps+")");}
+
     }
    });
+   for(const raw of (p.engineering||[]).filter(e=>e.room===r.id&&Eng.isBox(e))){
+    const e=Eng.normalizeForRoom(raw,r),foot=Eng.boxFootprint(p,e);if(!foot||!(e.sizeH>0)||e.height==null||e.height<0||Eng.measurementTasks(p,e).length)continue;
+    const wi=r.walls.findIndex(w=>w.engKey===e.wallKey),seg=g.segments[wi],center=e.end?seg.length-e.offset:e.offset,lo=(center-e.width/2)/seg.length,hi=(center+e.width/2)/seg.length;
+    const at=t=>cornerH[wi]+(cornerH[(wi+1)%cornerH.length]-cornerH[wi])*t,ts=[lo,hi,hi,lo],top=ts.map(t=>e.boxMode==='full'||e.boxMode==='ceiling'?at(t):(e.height+e.sizeH)*1000),bottom=top.map(z=>e.boxMode==='full'?0:e.boxMode==='ceiling'?z-e.sizeH*1000:e.height*1000),xy=foot.map(q=>M(G(q)));
+    const bot=xy.map((q,i)=>[...q,bottom[i]]),up=xy.map((q,i)=>[...q,top[i]]),fs=[face(bot.slice().reverse()),face(up)];
+    for(let i=0;i<4;i++){const j=(i+1)%4;fs.push(face([bot[i],bot[j],up[j],up[i]]))}
+    const el=E("IFCBUILDINGELEMENTPROXY('"+ifcGuid()+"',"+oh+","+ifcStr(e.type+' · '+r.name)+",$,$,"+lp(stPl,0,0,roomZ)+","+surface(fs)+",$,.ELEMENT.)");elems.push(el);
+   }
   }
   if(spaces.length)E(`IFCRELAGGREGATES('${ifcGuid()}',${oh},$,$,${st},(${spaces.join(',')}))`);if(elems.length)E(`IFCRELCONTAINEDINSPATIALSTRUCTURE('${ifcGuid()}',${oh},$,$,(${elems.join(',')}),${st})`)}
  if(storeys.length)E(`IFCRELAGGREGATES('${ifcGuid()}',${oh},$,$,${bld},(${storeys.join(',')}))`);
@@ -2978,7 +3057,7 @@ function itemsSVG28(r,T,s,o={}){const u=o.u||1,isSel=(src,i)=>o.sel&&o.sel.src==
   const A=T(A0.q),B=T(B0.q),mid=onWall28(r,num(op.wall),a.off+a.w/2),n=mid.inn,ns=(()=>{const p0=T(mid.q),p1=T([mid.q[0]+n[0],mid.q[1]+n[1]]),l=Math.hypot(p1[0]-p0[0],p1[1]-p0[1])||1;return[(p1[0]-p0[0])/l,(p1[1]-p0[1])/l]})();
   let g=L(A,B,'#fff',9*u,'stroke-linecap="butt"');const col=sel?'#e0620d':op.type==='door'?'#d96920':'#238ab6';
   if(op.type==='window'){for(const v of[-2.2,2.2])g+=L([A[0]+ns[0]*v*u,A[1]+ns[1]*v*u],[B[0]+ns[0]*v*u,B[1]+ns[1]*v*u],col,(sel?2.2:1.6)*u);g+=L([A[0]-ns[0]*4*u,A[1]-ns[1]*4*u],[A[0]+ns[0]*4*u,A[1]+ns[1]*4*u],col,1.6*u)+L([B[0]-ns[0]*4*u,B[1]-ns[1]*4*u],[B[0]+ns[0]*4*u,B[1]+ns[1]*4*u],col,1.6*u)}
-  else if(!op.passage){const hb=op.hinge==='b',H=hb?B:A,Oj=hb?A:B,w=Math.hypot(B[0]-A[0],B[1]-A[1]),dir=op.swing==='out'?[-ns[0],-ns[1]]:ns,E=[H[0]+dir[0]*w,H[1]+dir[1]*w];
+  else if(!op.passage){const hb=op.hinge==='b',H=hb?B:A,other=hb?A:B,chord=Math.hypot(B[0]-A[0],B[1]-A[1]),w=op.leafW>0&&op.leafW<=op.w+.001?chord*op.leafW/op.w:chord,Oj=[H[0]+(other[0]-H[0])*w/(chord||1),H[1]+(other[1]-H[1])*w/(chord||1)],dir=op.swing==='out'?[-ns[0],-ns[1]]:ns,E=[H[0]+dir[0]*w,H[1]+dir[1]*w];
    const cr=(Oj[0]-H[0])*(E[1]-H[1])-(Oj[1]-H[1])*(E[0]-H[0]),sw=cr>0?1:0;
    g+=`<path d="M ${F(Oj)} A ${f1(w)} ${f1(w)} 0 0 ${sw} ${F(E)}" fill="none" stroke="${col}" stroke-width="${1.1*u}" stroke-dasharray="${4*u} ${3*u}"/>`;
    if(sel){const ang=cr>0?90:-90;g+=`<line x1="${f1(H[0])}" y1="${f1(H[1])}" x2="${f1(Oj[0])}" y2="${f1(Oj[1])}" stroke="${col}" stroke-width="${3*u}" stroke-linecap="round"><animateTransform attributeName="transform" type="rotate" values="0 ${F(H).replace(',',' ')};${ang} ${F(H).replace(',',' ')};${ang} ${F(H).replace(',',' ')};0 ${F(H).replace(',',' ')}" keyTimes="0;.4;.75;1" dur="2.6s" repeatCount="indefinite"/></line>`}
@@ -3080,25 +3159,27 @@ function del28(r,sel){if(sel.src==='blk')r.ops=r.ops.filter(o=>o.grp!==sel.i);el
 /* ---------- item panel: distances from the corners, sizes, door hinge / swing ---------- */
 function fields28(r,sel){const o=obj28(r,sel.src,sel.i);if(!o)return[];if(sel.src==='pt'&&!ELECTRICAL[o.type].wall)return[['d1','до стены'],['d2','до стены']];
  const base=[['fl','⬅ от левого угла'],['fr','от правого угла ➡']];
- if(sel.src==='op')return o.type==='door'?[...base,['w','ширина проёма'],['h','высота проёма']]:[...base,['w','ширина окна'],['h','высота окна'],['y','от пола до подоконника']];
- if(sel.src==='blk')return[...base,['dw','ширина двери'],['dh','высота двери'],['ww','ширина окна'],['wh','высота окна'],['y','подоконник от пола']];
+ if(sel.src==='op')return o.type==='door'?[...base,['w','ширина проёма'],['h','высота проёма'],...(!o.passage?[['leafW','ширина полотна двери (если есть)']]:[])]:[...base,['w','ширина окна'],['h','высота окна'],['y','от пола до подоконника']];
+ if(sel.src==='blk')return[...base,['dw','ширина дверного проёма'],['dh','высота двери'],['leafW','ширина полотна двери (если есть)'],['ww','ширина окна'],['wh','высота окна'],['y','подоконник от пола']];
  if(sel.src==='rad')return[...base,['w','длина'],['h','высота'],['y','от пола до низа'],...(num(o.niche)>0?[['nd','глубина ниши']]:[])];
  if(sel.src==='ac')return[...base,['w','ширина блока'],['h','высота блока'],['y','от пола до низа']];
  const sd=ELECTRICAL[o.type];return[...base,...(sd.size?[['w','ширина щита'],['h','высота щита']]:[]),['y',sd.size?'от пола до низа':'от пола до центра']]}
 const firstAct28=(r,sel)=>hasBle28()?(fields28(r,sel)[0]||[])[0]||null:null;
-function val28(r,sel,k){const o=obj28(r,sel.src,sel.i);if(!o)return null;const p=pos28(r,sel.src,sel.i);
+function val28(r,sel,k){const o=obj28(r,sel.src,sel.i);if(!o)return null;
+ const p=pos28(r,sel.src,sel.i);
  if(k==='fl'||k==='fr'){const z=lr28(r,p.wall,p.off,p.w);return k==='fl'?z.fl:z.fr}
  if(k==='d1'||k==='d2'){const ws=sel.w||(sel.w=nearWalls28(r,[p.x,p.y]));const w=ws[k==='d1'?0:1];return w?Math.abs(dWall28(r,w,[p.x,p.y])):null}
- if(sel.src==='blk'){const ms=blkOps28(r,sel.i),d=ms.find(m=>m.type==='door'),w=ms.find(m=>m.type==='window');return{dw:d&&d.w,dh:d&&d.h,ww:w&&w.w,wh:w&&w.h,y:w&&(w.sill??0)}[k]}
- if(sel.src==='op')return k==='y'?num(o.sill??.85):num(o[k]);if(sel.src==='rad'&&k==='nd')return num(o.niche);if(sel.src==='pt')return k==='y'?num(o.height):k==='w'?num(o.w):k==='h'?num(o.h):null;return num(o[k])}
+ if(sel.src==='blk'){const ms=blkOps28(r,sel.i),d=ms.find(m=>m.type==='door'),w=ms.find(m=>m.type==='window');return{dw:d&&d.w,dh:d&&d.h,leafW:d?.leafW??null,ww:w&&w.w,wh:w&&w.h,y:w&&(w.sill??0)}[k]}
+ if(sel.src==='op')return k==='leafW'?o.leafW??null:k==='y'?num(o.sill??.85):num(o[k]);if(sel.src==='rad'&&k==='nd')return num(o.niche);if(sel.src==='pt')return k==='y'?num(o.height):k==='w'?num(o.w):k==='h'?num(o.h):null;return num(o[k])}
 function set28(r,sel,k,v){const o=obj28(r,sel.src,sel.i);if(!o||!(v>=0)||v>1000){toast('Введите число в метрах');return false}const H=num(r.h)||2.7;v=r3(v);
+ if(k==='leafW'){const door=sel.src==='blk'?blkOps28(r,sel.i).find(m=>m.type==='door'):o;if(!door||door.type!=='door'||door.passage)return false;if(!(v>0&&v<=door.w+.001)){toast('Ширина полотна не может превышать ширину проёма');return false}door.leafW=v;return true}
  if(k==='d1'||k==='d2'){const ws=sel.w||(sel.w=nearWalls28(r,[o.x,o.y]));if(ws.length<2){toast('Нет второй стены для привязки');return false}const d1=k==='d1'?v:val28(r,sel,'d1'),d2=k==='d2'?v:val28(r,sel,'d2'),q=solve28(r,ws[0],d1,ws[1],d2);if(!q||!pointInside23(r,q)){toast('Точка выходит за пределы помещения');return false}o.x=r3(q[0]);o.y=r3(q[1]);return true}
  const p=pos28(r,sel.src,sel.i);
  if(k==='fl'||k==='fr'){const z=lr28(r,p.wall,p.off,p.w),fl=k==='fl'?v:z.L-p.w-v;if(fl<-.001||fl+p.w>z.L+.001){toast('Не помещается: стена '+p.wall+' — '+mm(z.L)+' мм');return false}setPos28(r,sel.src,sel.i,p.wall,offFromLeft28(r,p.wall,Math.max(0,fl),p.w));return true}
  if(k==='y'){if(sel.src==='pt'){if(v>H+.001){toast('Выше потолка ('+mm(H)+' мм)');return false}o.height=v;return true}if(sel.src==='blk'){const w=blkOps28(r,sel.i).find(m=>m.type==='window');if(w)w.sill=v;return true}if(sel.src==='op'){o.sill=v;return true}o.y=v;return true}
- if(sel.src==='blk'){const ms=blkOps28(r,sel.i),d=ms.find(m=>m.type==='door'),w=ms.find(m=>m.type==='window'),fl=lr28(r,p.wall,p.off,p.w).fl;if(k==='dh')d.h=v;else if(k==='wh')w.h=v;else{if(!(v>0))return false;(k==='dw'?d:w).w=v;layoutBlk28(r,sel.i,fl)}return true}
+ if(sel.src==='blk'){const ms=blkOps28(r,sel.i),d=ms.find(m=>m.type==='door'),w=ms.find(m=>m.type==='window'),fl=lr28(r,p.wall,p.off,p.w).fl;if(k==='dh')d.h=v;else if(k==='wh')w.h=v;else{if(!(v>0))return false;if(k==='dw'&&d.leafW>v+.001){toast('Сначала уточните ширину полотна двери');return false}(k==='dw'?d:w).w=v;layoutBlk28(r,sel.i,fl)}return true}
  if(k==='nd'){o.niche=v;return true}
- if(k==='w'){if(!(v>0)){toast('Ширина должна быть больше нуля');return false}const z=lr28(r,p.wall,p.off,p.w),L=z.L;if(v>L+.001){toast('Шире стены ('+mm(L)+' мм)');return false}o.w=v;const fl=Math.min(z.fl,L-v);setPos28(r,sel.src,sel.i,p.wall,offFromLeft28(r,p.wall,fl,v));return true}
+ if(k==='w'){if(!(v>0)){toast('Ширина должна быть больше нуля');return false}if(sel.src==='op'&&o.type==='door'&&o.leafW>v+.001){toast('Сначала уточните ширину полотна двери');return false}const z=lr28(r,p.wall,p.off,p.w),L=z.L;if(v>L+.001){toast('Шире стены ('+mm(L)+' мм)');return false}o.w=v;const fl=Math.min(z.fl,L-v);setPos28(r,sel.src,sel.i,p.wall,offFromLeft28(r,p.wall,fl,v));return true}
  if(k==='h'){if(!(v>0))return false;o.h=v;return true}return false}
 /* balcony block: rebuild member offsets keeping the left edge and the door side */
 function layoutBlk28(r,g,fl){const ms=blkOps28(r,g),d=ms.find(m=>m.type==='door'),w=ms.find(m=>m.type==='window'),wall=num(d.wall),total=num(d.w)+num(w.w),off=offFromLeft28(r,wall,fl,total),lis=leftIsStart27(r),doorLeft=blkDoorSide28(r,g)==='left';
@@ -3117,6 +3198,7 @@ function panel28(r,sel,asSheet){const o=obj28(r,sel.src,sel.i);if(!o){UI.sel28=n
  if(p.x!=null)h+=`<div class="row" style="margin-top:6px"><button class="btn sec" data-a="pecenter">По центру комнаты</button></div>`;
  const door=sel.src==='op'&&o.type==='door'?o:sel.src==='blk'?blkOps28(r,sel.i).find(m=>m.type==='door'):null;
  if(sel.src==='blk'){const ds=blkDoorSide28(r,sel.i);h+=`<div class="small muted" style="margin:10px 0 4px">Дверь в блоке</div><div class="chips"><button class="chip" data-a="peblk" data-v="left" aria-pressed="${ds==='left'}">⬅ дверь слева</button><button class="chip" data-a="peblk" data-v="right" aria-pressed="${ds==='right'}">дверь справа ➡</button></div>`}
+ if(door&&!door.passage)h+='<p class="small muted">Проём — расстояние между откосами. Полотно — ширина самой открывающейся створки без коробки. Если полотна нет, оставьте поле пустым.</p>';
  if(door&&sel.src==='op'&&!door.passage)h+=`<label class="f">Назначение двери<select data-door-purpose><option value="interior" ${door.doorPurpose!=='entry'?'selected':''}>Межкомнатная / другая</option><option value="entry" ${door.doorPurpose==='entry'?'selected':''}>Входная снаружи</option></select></label>`;
  if(door&&sel.src==='op'){const proj=P(),lnk=window.DoorLink?DoorLink.linkOfOpening(proj,r.id,sel.i):null;if(lnk){const other=lnk.a.rid===r.id?lnk.b:lnk.a,oroom=(proj.rooms||[]).find(x=>x.id===other.rid);h+=`<p class="small muted" style="margin:8px 0 4px">Связана с: ${esc(oroom?oroom.name:'помещение')} · ${mm(lnk.w)}×${mm(lnk.h)}</p><div class="row"><button class="btn sec" data-a="linkunlink" data-i="${sel.i}">Разъединить</button></div>`}else if(door.doorPurpose!=='entry'){h+=`<div class="small muted" style="margin:8px 0 4px">Связь с соседним помещением</div><div class="row" style="gap:6px"><button class="btn sec" data-a="mirrordoor" data-i="${sel.i}">Перенести в соседнюю комнату</button><button class="btn sec" data-a="linkpick" data-i="${sel.i}">Соединить помещения</button></div>`}}
  if(door&&!door.passage){const hs=hingeSide28(r,door.hinge||'a'),sw=door.swing==='out'?'out':'in';h+=`<div class="small muted" style="margin:10px 0 4px">Петли (стоя в комнате лицом к двери)</div><div class="chips"><button class="chip" data-a="pehinge" data-v="left" aria-pressed="${hs==='left'}">⬅ петли слева</button><button class="chip" data-a="pehinge" data-v="right" aria-pressed="${hs==='right'}">петли справа ➡</button></div>
@@ -3301,7 +3383,7 @@ document.addEventListener('change',event=>{if(!event.target.matches('[data-door-
 function doorOf28(r,sel){if(!sel)return null;if(sel.src==='blk')return blkOps28(r,sel.i).find(m=>m.type==='door');const o=obj28(r,sel.src,sel.i);return o&&o.type==='door'?o:null}
 const oldChange28=handleUpgradeChange23;
 handleUpgradeChange23=function(event){const el=event.target;
- if(el.dataset.pe){const r=selRoom28(),sel=UI.sel28;if(!r||!sel)return true;const raw=el.value.trim();if(raw===''){render();return true}const v=num(raw)/1000;if(set28(r,sel,el.dataset.pe,v)){save();if(window.DoorLink&&sel.src==='op'){const p0=P();if(DoorLink.syncEdited(p0,r.id,sel.i).changed)save()}const F=fields28(r,sel).map(f=>f[0]),k=F.indexOf(el.dataset.pe);if(UI.peAct===el.dataset.pe&&F[k+1])UI.peAct=F[k+1]}render();return true}
+ if(el.dataset.pe){const r=selRoom28(),sel=UI.sel28;if(!r||!sel)return true;const raw=el.value.trim();if(raw===''){if(el.dataset.pe==='leafW'){const door=sel.src==='blk'?blkOps28(r,sel.i).find(m=>m.type==='door'):obj28(r,sel.src,sel.i);if(door){delete door.leafW;save()}}render();return true}const v=num(raw)/1000;if(set28(r,sel,el.dataset.pe,v)){save();if(window.DoorLink&&sel.src==='op'&&['w','h'].includes(el.dataset.pe)){const p0=P();if(DoorLink.syncEdited(p0,r.id,sel.i).changed)save()}const F=fields28(r,sel).map(f=>f[0]),k=F.indexOf(el.dataset.pe);if(UI.peAct===el.dataset.pe&&F[k+1])UI.peAct=F[k+1]}render();return true}
  if(el.dataset.hp){const r=RM();if(!r)return true;const raw=el.value.trim();r.hpts=r.hpts||{};if(raw===''){delete r.hpts[el.dataset.hp];const ci=Number(el.dataset.hp.slice(1))-1;if(Array.isArray(r.hv)&&ci>=0)r.hv[ci]=null}else{const v=num(raw)/1000;if(!(v>.5&&v<20)){toast('Высота в миллиметрах, например 2700');render();return true}r.hpts[el.dataset.hp]=r3(v)}hApply28(r);save();render();return true}
  return oldChange28(event)};
 
@@ -3311,9 +3393,9 @@ onMeasure=function(v){if(Eng.measure(v))return;
  if(UI.thkAct){const t=UI.thkAct,room=(P().rooms||[]).find(x=>x.id===t.rid);if(room){const res=WallThickness.write(room,t.i,{mm:Math.round(v*1000)});if(res.ok){save();toast('Толщина стены '+(t.i+1)+': '+Math.round(v*1000)+' мм')}else toast(res.error)}UI.thkAct=null;render();return}
 if(R.view==='room'&&!UI.roomFull&&RM()){const r=RM();
  if(UI.step28==='height'){const F=hFields28(r),k=UI.hAct||F[0][0];r.hpts=r.hpts||{};r.hpts[k]=r3(v);hApply28(r);const i=F.findIndex(f=>f[0]===k),nx=F.slice(i+1).find(f=>!r.hpts[f[0]])||F[i+1];UI.hAct=nx?nx[0]:k;UI.last=v;save();render();toast((F[i]||[,''])[1]+': '+mm(v)+' мм');return}
- const sel=UI.sel28;if(sel&&UI.peAct&&sel.rid===r.id){UI.last=v;const k=UI.peAct;if(set28(r,sel,k,v)){const F=fields28(r,sel).map(f=>f[0]),i=F.indexOf(k);UI.peAct=F[i+1]||null;save();if(window.DoorLink&&sel.src==='op'){const p0=P();if(DoorLink.syncEdited(p0,r.id,sel.i).changed)save()}toast(((fields28(r,sel).find(f=>f[0]===k)||[])[1]||'Замер')+': '+mm(v)+' мм')}render();return}
+ const sel=UI.sel28;if(sel&&UI.peAct&&sel.rid===r.id){UI.last=v;const k=UI.peAct;if(set28(r,sel,k,v)){const F=fields28(r,sel).map(f=>f[0]),i=F.indexOf(k);UI.peAct=F[i+1]||null;save();if(window.DoorLink&&sel.src==='op'&&['w','h'].includes(k)){const p0=P();if(DoorLink.syncEdited(p0,r.id,sel.i).changed)save()}toast(((fields28(r,sel).find(f=>f[0]===k)||[])[1]||'Замер')+': '+mm(v)+' мм')}render();return}
  if(UI.step28&&UI.step28!=='walls'){UI.last=v;render();toast('Замер '+mm(v)+' мм — выберите поле с 📏');return}}
- if(R.view==='project'&&UI.sel28&&UI.peAct&&UI.peSheet){const r=selRoom28();if(r&&set28(r,UI.sel28,UI.peAct,v)){const F=fields28(r,UI.sel28).map(f=>f[0]),i=F.indexOf(UI.peAct);UI.peAct=F[i+1]||null;save();if(window.DoorLink&&UI.sel28.src==='op'){const p0=P();if(DoorLink.syncEdited(p0,r.id,UI.sel28.i).changed)save()}}UI.last=v;render();return}
+ if(R.view==='project'&&UI.sel28&&UI.peAct&&UI.peSheet){const r=selRoom28(),key=UI.peAct;if(r&&set28(r,UI.sel28,key,v)){const F=fields28(r,UI.sel28).map(f=>f[0]),i=F.indexOf(key);UI.peAct=F[i+1]||null;save();if(window.DoorLink&&UI.sel28.src==='op'&&['w','h'].includes(key)){const p0=P();if(DoorLink.syncEdited(p0,r.id,UI.sel28.i).changed)save()}}UI.last=v;render();return}
  return oldOnMeasure28(v)};
 
 /* when entering a room — start with the right step */
@@ -3334,7 +3416,7 @@ const oldValidate28=validateBackup;
 validateBackup=function(data){oldValidate28(data);for(const p of data.projects){Eng.validate(p);DrawingProject.validateRef(p)}for(const p of data.projects||[])for(const r of p.rooms||[]){
  if(r.acs!=null&&(!Array.isArray(r.acs)||r.acs.some(x=>!(num(x.wall)>=1&&num(x.w)>=0&&num(x.h)>=0))))throw Error('Повреждены кондиционеры');
  if(r.hpts!=null&&(typeof r.hpts!=='object'||Array.isArray(r.hpts)||Object.values(r.hpts).some(v=>!(typeof v==='number'&&v>=0&&v<100))))throw Error('Повреждены высоты потолка');
- for(const o of r.ops||[]){if(o.hinge!=null&&!['a','b'].includes(o.hinge))throw Error('Повреждена дверь');if(o.swing!=null&&!['in','out'].includes(o.swing))throw Error('Повреждена дверь')}}};
+ for(const o of r.ops||[]){if(o.leafW!=null&&(!Number.isFinite(o.leafW)||o.leafW<=0||o.leafW>o.w+.001))throw Error('Повреждена ширина полотна двери');if(o.hinge!=null&&!['a','b'].includes(o.hinge))throw Error('Повреждена дверь');if(o.swing!=null&&!['in','out'].includes(o.swing))throw Error('Повреждена дверь')}}};
 
 function sha256js(ascii,binary=false){/* fallback for non-secure contexts (file:// on old WebViews) */const r=(v,a)=>(v>>>a)|(v<<(32-a)),mp=Math.pow,maxWord=mp(2,32);let res='',words=[],bytes=binary?ascii:unescape(encodeURIComponent(ascii)),bl=bytes.length*8,hash=[],k=[],pc=0,ic={};
  for(let c=2;pc<64;c++){if(!ic[c]){for(let i=0;i<313;i+=c)ic[i]=c;hash[pc]=(mp(c,.5)*maxWord)|0;k[pc++]=(mp(c,1/3)*maxWord)|0}}
@@ -3574,7 +3656,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.8.1-web-20261212.1',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8.2-web-20261212.1',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
@@ -3600,7 +3682,9 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
    else{for(const k of ['position','inset','top','left','transform','margin'])d.style.removeProperty(k)}
    const el=document.activeElement;if(!el||!d.contains(el)||!el.matches('input,select,textarea'))return;
    const b=el.getBoundingClientRect(),actions=d.querySelector('.eng-actions'),limit=Math.min(vv.offsetTop+vv.height-16,actions?.getBoundingClientRect().top??Infinity);
-   if(b.bottom>limit||b.top<vv.offsetTop+12)el.scrollIntoView({block:'center',behavior:'instant'});
+   const sc=d.querySelector('.eng-fields-scroll');
+   if(sc){const box=sc.getBoundingClientRect();if(b.bottom>box.bottom-6||b.top<box.top+6)sc.scrollTop+=(b.top+b.bottom-box.top-box.bottom)/2;}
+   else if(b.bottom>limit||b.top<vv.offsetTop+12)el.scrollIntoView({block:'center',behavior:'instant'});
  };
  const after=()=>{clearTimeout(timer);timer=setTimeout(adjust,80)};vv.addEventListener('resize',after);vv.addEventListener('scroll',after);document.addEventListener('focusin',after);document.addEventListener('focusout',after);
 })();
