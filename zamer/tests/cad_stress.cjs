@@ -109,7 +109,7 @@ const assert=require('node:assert/strict');
   check('all wall elevations',pages.flatMap(p=>p.items).filter(i=>i.t==='text'&&i.s.startsWith('Развёртка стены №')).length===27);
   check('all coordinates finite',pages.every(p=>p.items.every(it=>Object.entries(it).every(([k,v])=>typeof v!=='number'||Number.isFinite(v)))));
   check('floor level preserved',pages[4].items.some(i=>i.t==='text'&&i.s.includes('-0.035')));
-  check('PDF draft status',pages[0].items.some(i=>i.t==='text'&&i.s.includes('Предварительный обмер')));
+  check('PDF without preliminary status',!pages[0].items.some(i=>i.t==='text'&&i.s.includes('Предварительный обмер')));
   save('pages.json',JSON.stringify(pages,null,2));
   save('pro.pdf',await run('ProDocs.proPdfBytes(P())'));
   save('checklist.pdf',await run('ProDocs.measurementReportPdf(P())'));

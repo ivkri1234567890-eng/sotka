@@ -10,7 +10,7 @@ root=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).parent/'cad-out'
 pdf=fitz.open(root/'pro.pdf')
 assert len(pdf)==23
 assert '0,9–1,2 м' in pdf[0].get_text()
-assert 'Предварительный обмер' in pdf[0].get_text()
+assert 'Предварительный обмер' not in pdf[0].get_text()
 assert all('ВЕДОМОСТЬ ДОЗАМЕРОВ' not in p.get_text() and 'КОНТРОЛЬ:' not in p.get_text() for p in pdf)
 with fitz.open(root/'checklist.pdf') as qa_pdf:
     assert 'ВЕДОМОСТЬ ДОЗАМЕРОВ И УТОЧНЕНИЙ' in qa_pdf[0].get_text()

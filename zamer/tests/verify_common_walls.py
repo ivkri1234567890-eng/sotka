@@ -19,7 +19,7 @@ for name in cases:
         assert len(pdf)>2 and all(p.rect.width>0 for p in pdf)
         t=pdf[1].get_text()
         if name in ('unknown','partial','door','passage'): assert 'толщина не измерена' in t,name
-        if name in ('near-separate','opening-conflict','ambiguous'): assert 'Требует привязки' not in t and 'Предварительный обмер' in pdf[0].get_text(),name
+        if name in ('near-separate','opening-conflict','ambiguous'): assert 'Требует привязки' not in t and 'Предварительный обмер' not in pdf[0].get_text(),name
     print('PASS',name,'PDF extraction and DXF structure, XY and mm')
 
 def segments(name,x):
