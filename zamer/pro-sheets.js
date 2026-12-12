@@ -13,7 +13,7 @@
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
-  const RELEASE='3.8.1-web-20261212.1';
+  const RELEASE='3.8.2-web-20261212.1';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */
@@ -23,14 +23,15 @@
 
   const names = {socket:'Розетка',socket2:'Двойная розетка',socket3:'Тройная розетка',socket4:'Четверная розетка',socket_power:'Силовая розетка',output:'Электровывод',thermostat:'Терморегулятор тёплого пола',switch:'Выключатель',switch_pass:'Проходной выключатель',chandelier:'Люстра',light:'Светильник',spot:'Точечный светильник',walllamp:'Бра',panel:'Электрощит',lan:'Интернет-розетка',tv:'ТВ-розетка',water_c:'Холодная вода',water_h:'Горячая вода',sewer:'Канализация',radiator:'Радиатор',pipe:'Труба',door:'Дверь',window:'Окно',ac:'Кондиционер',power:'Электрика',water:'Водоснабжение',shaft:'Вентиляционная шахта',niche:'Ниша',hole:'Отверстие',riser:'Стояк'};
   const pointName = p => p.group==='gas'&&p.type==='Труба'?'Газовая труба':names[p.type] || (/^[a-z_0-9]+$/i.test(p.type || '') ? 'Инженерная точка' : p.type) || 'Инженерная точка';
-  const isFixture=p=>p.group==='sanitary'||p.type==='Полотенцесушитель'||(p.group==='waste'&&p.type==='Инсталляция');
+  const isBox=p=>p.group==='other'&&/^(Фальшкороб|Короб) (вертикальный|горизонтальный)$/.test(p.type);
+  const isFixture=p=>isBox(p)||p.group==='sanitary'||p.type==='Полотенцесушитель'||(p.group==='waste'&&p.type==='Инсталляция');
   const route=p=>p.route||((p.group==='gas'&&p.type==='Труба'||p.type==='Стояк')?'vertical':p.type==='Полотенцесушитель'?'concealed':'outlet');
   const pipeMark=p=>p.mark+(p.diameter>0?' Ø'+mm(p.diameter):'')+(route(p)==='vertical'?' стояк'+(p.riserOffset!=null?' '+mm(p.riserOffset):''):'');
   const isTowel=p=>p.type==='Полотенцесушитель';
   const riserLabel=p=>p.group==='gas'?'Газовая труба (0–потолок)':isTowel(p)?'Стояк полотенцесушителя':'Стояк';
   const riserMark=p=>p.mark+(p.diameter>0?' Ø'+mm(p.diameter):'')+' '+riserLabel(p);
   const fixtureMark=p=>p.mark+(isTowel(p)?' Полотенцесушитель'+(route(p)==='concealed'?' (стояк в стене)':''):'');
-  const pointDetails=p=>pointName(p)+(route(p)==='vertical'?' (стояк)':isTowel(p)?' (стояк в стене)':'');
+  const pointDetails=p=>pointName(p)+(isBox(p)?(p.boxMode==='full'?' (пол–потолок)':p.boxMode==='ceiling'?' (под потолком)':''):route(p)==='vertical'?' (стояк)':isTowel(p)?' (стояк в стене)':'');
   const equipmentSize=p=>[isFixture(p)?[p.width,p.depth,p.sizeH].map(mm).join('×'):'',p.diameter>0?'Ø'+mm(p.diameter):''].filter(Boolean).join(' / ')||'—';
   const mm = v => v == null || !Number.isFinite(Number(v)) ? '—' : Math.round(Number(v)*1000);
   const fitText = (v,w,fs) => Math.min(fs, (w-2)/Math.max(1,String(v).length*.65));
@@ -232,7 +233,7 @@
         if(o.type==='window'){
           for(const k of [.25,.75])polyItem(symbols,edgePath(r,i,o.t0,o.t1).map((_,j,arr)=>T(outer(i,o.t0+(o.t1-o.t0)*j/(arr.length-1),d*k))),LAYER.OPEN,.176);
         }else if(!o.passage&&!opt.skipDoor?.(o)){
-          const hinge=o.hinge==='b'?b:a,tip=o.hinge==='b'?a:b,L=dist(hinge,tip),u=[(tip[0]-hinge[0])/(L||1),(tip[1]-hinge[1])/(L||1)];
+          const hinge=o.hinge==='b'?b:a,tip=o.hinge==='b'?a:b,chord=dist(hinge,tip),L=o.leafW>0&&o.leafW<=o.w+.001?o.leafW:chord,u=[(tip[0]-hinge[0])/(chord||1),(tip[1]-hinge[1])/(chord||1)];
           const normal=outward(r,i,(o.t0+o.t1)/2).map(v=>v*(o.swing==='out'?1:-1)),leaf=shift(hinge,normal,L);
           segLine(symbols,T(hinge),T(leaf),LAYER.OPEN,.176);
           const arc=Array.from({length:25},(_,j)=>{const ang=j*Math.PI/48;return T([hinge[0]+L*(u[0]*Math.cos(ang)+normal[0]*Math.sin(ang)),hinge[1]+L*(u[1]*Math.cos(ang)+normal[1]*Math.sin(ang))])});
@@ -257,20 +258,26 @@
     const q=pointPosition(room,p);if(!q)return false;
     const edge=room.edges[p.edge],t=edge&&p.offset/edge.len;
     if(!edge||!isFixture(p)&&route(p)!=='vertical')return false;
+    if(isBox(p)&&(edge.curve||p.boxValid===false))return false;
+    if(!isFixture(p)&&route(p)==='vertical'&&p.offsetRef==='edge'&&p.pipeAxis==null)return false;
     const layer=LAYER.MEP,unit=opt.unit||1,n=outward(room,p.edge,t).map(v=>-v),u=[n[1],-n[0]];
     const W=p.width,D=p.depth;
     const at=(x,y)=>T(shift(shift(q,u,x),n,y));
     const poly=(a,close=true)=>items.push({t:'poly',pts:a.map(v=>at(...v)),close,w:.22,layer,color:INK.wall,equipment:p.mark});
     const line=(a,b)=>segLine(items,at(...a),at(...b),layer,.15);
-    if(isFixture(p)&&W>0&&D>0&&p.offset-W/2>=0&&p.offset+W/2<=edge.len+.001){
-      poly([[-W/2,0],[W/2,0],[W/2,D],[-W/2,D]]);
+    if(isFixture(p)&&W>0&&D>0&&p.offset-W/2>=-.001&&p.offset+W/2<=edge.len+.001){
+      if(isBox(p)&&p.boxMode!=='full'&&p.height>0){
+        const q=[[-W/2,0],[W/2,0],[W/2,D],[-W/2,D]].map(v=>at(...v));
+        for(let j=0;j<4;j++)segLine(items,q[j],q[(j+1)%4],layer,.25,INK.wall,'2 1');
+      }else poly([[-W/2,0],[W/2,0],[W/2,D],[-W/2,D]]);
       if(p.type==='Ванна'){const a=Math.min(W,D)*.12;poly([[-W/2+a,a],[W/2-a,a],[W/2-a,D-a],[-W/2+a,D-a]]);}
       else if(p.type==='Душевая кабина'){line([-W/2,0],[W/2,D]);line([W/2,0],[-W/2,D]);}
       else if(p.type==='Унитаз'){poly(Array.from({length:24},(_,i)=>[Math.cos(i*Math.PI/12)*W*.38,D*(.56+.36*Math.sin(i*Math.PI/12))]));line([-W/2,D*.22],[W/2,D*.22]);}
       else if(p.type==='Полотенцесушитель')for(let j=1;j<6;j++)line([-W/2+W*j/6,0],[-W/2+W*j/6,D]);
-      else line([-W/2,0],[W/2,D]);
+      else if(!isBox(p))line([-W/2,0],[W/2,D]);
+      else if(p.boxMode==='full'||p.height===0)line([-W/2,0],[W/2,D]);
     }else if(isFixture(p)){const a=T(q);mepSymbol(p.type,a[0],a[1],items);}
-    if(route(p)==='vertical'&&(p.riserOffset==null||p.riserOffset>=0&&p.riserOffset<=edge.len)){
+    if(route(p)==='vertical'&&!(p.offsetRef==='edge'&&(p.pipeAxis==null||isTowel(p)&&p.riserOffset==null))&&(p.riserOffset==null||p.riserOffset>=0&&p.riserOffset<=edge.len)){
       const d=p.diameter>0?p.diameter:0, axis=p.pipeAxis>=0&&p.pipeAxis!=null?p.pipeAxis:d/2,off=p.riserOffset??p.offset,rt=Math.max(0,Math.min(1,off/edge.len)),rp=edgeAt(room,p.edge,rt),rn=outward(room,p.edge,rt).map(v=>-v),v=T(shift(rp,rn,axis)),r=d?dist(v,T(shift(shift(rp,rn,axis),[rn[1],-rn[0]],d/2))):1.2*unit;
       items.push({t:'circle',cx:v[0],cy:v[1],r,sw:.22,color:INK.wall,layer,equipment:p.mark,vertical:true});
       // Paper-only symbol makes small pipe sections legible; DXF retains true measured diameter.
@@ -283,13 +290,18 @@
   function equipmentElevation(room,p,ax,baseY,k,items,opt={}){
     const edge=room.edges[p.edge];if(!edge||p.offset==null||p.offset<0||p.offset>edge.len)return false;
     if(!isFixture(p)&&route(p)!=='vertical')return false;
+    if(isBox(p)&&(edge.curve||p.boxValid===false))return false;
     const x=ax+p.offset*1000*k,t=p.offset/edge.len,hv=heights(room),H=hv[p.edge]+(hv[(p.edge+1)%hv.length]-hv[p.edge])*t,layer=LAYER.MEP;
     if(route(p)==='vertical'&&(p.riserOffset==null||p.riserOffset>=0&&p.riserOffset<=edge.len)){
       const w=p.diameter>0?p.diameter*1000*k:0,off=p.riserOffset??p.offset,rx=ax+off*1000*k,rt=off/edge.len,rTop=baseY-(hv[p.edge]+(hv[(p.edge+1)%hv.length]-hv[p.edge])*rt)*k;
       for(const dx of w?[-w/2,w/2]:[0])items.push({t:'line',x1:rx+dx,y1:baseY,x2:rx+dx,y2:rTop,w:.25,color:INK.wall,layer,equipment:p.mark,vertical:true});
       equipmentLabel(items,riserMark(p),[rx,rTop+(baseY-rTop)*.25],[1,-1],opt);
     }
-    if(isFixture(p)&&p.width>0&&p.offset-p.width/2>=0&&p.offset+p.width/2<=edge.len+.001&&p.sizeH>0&&p.height!=null&&p.height>=0&&p.height*1000+p.sizeH*1000<=H+2){
+    if(isBox(p)&&['full','ceiling'].includes(p.boxMode)&&p.width>0&&p.sizeH>0&&p.height>=0&&p.offset-p.width/2>=-.001&&p.offset+p.width/2<=edge.len+.001){
+      const half=p.width/2,left=p.offset-half,right=p.offset+half,top=v=>hv[p.edge]+(hv[(p.edge+1)%hv.length]-hv[p.edge])*v/edge.len;
+      const a=ax+left*1000*k,b=ax+right*1000*k,ta=baseY-top(left)*k,tb=baseY-top(right)*k,ba=p.boxMode==='full'?baseY:ta+p.sizeH*1000*k,bb=p.boxMode==='full'?baseY:tb+p.sizeH*1000*k;
+      items.push({t:'poly',pts:[[a,ta],[b,tb],[b,bb],[a,ba]],close:true,w:.24,layer,equipment:p.mark});
+    }else if(isFixture(p)&&p.width>0&&p.offset-p.width/2>=0&&p.offset+p.width/2<=edge.len+.001&&p.sizeH>0&&p.height!=null&&p.height>=0&&p.height*1000+p.sizeH*1000<=H+2){
       const w=p.width*1000*k,h=p.sizeH*1000*k,y=baseY-(p.height+p.sizeH)*1000*k;
       items.push({t:'rect',x:x-w/2,y,w,h,sw:.24,line:INK.wall,layer,equipment:p.mark});
       if(p.type==='Полотенцесушитель')for(let j=1;j<6;j++)segLine(items,[x-w/2,y+h*j/6],[x+w/2,y+h*j/6],layer,.16);
@@ -357,7 +369,7 @@
       const d=dist(A,B);if(d>.01){const n=[(B[1]-A[1])/d,-(B[0]-A[0])/d],q=[(A[0]+B[0])/2,(A[1]+B[1])/2],sg=String(Math.round(b*1000)-Math.round(a*1000))+(curved?' д.':'');labelAt(items,sg,shift(q,n,2.1),LAYER.DIM,q,n,1.9,region);}
     }
   }
-  const diagonalLabel=d=>Math.round(d.value*1000)+(d.calculated?' расч.':d.conflict?' !':'');
+  const diagonalLabel=d=>Math.round(d.value*1000)+(d.calculated?' расч.':'');
   function planSheet(input){
     const room=input.room,engineering=['electric','utilities'].includes(input.discipline),hv=heights(room),n=room.pts.length,[PW,PH]=SIZES[input.sheet||'A3'],M=16,tableW=140,tx0=PW-M-tableW+2;
     const drawW=PW-2*M-tableW-8,drawH=PH-2*M-24,rb=bbox(contourOf(room));
@@ -381,22 +393,22 @@
     const opRows=[],opCount={door:0,window:0};
     if(!engineering)for(const o of room.openings||[]){const mark=(o.type==='door'?'Д-':'О-')+(++opCount[o.type==='door'?'door':'window']),L=room.edges[o.edge]?.len;
       if(L>0&&o.offset>=0&&o.offset+o.w<=L+.001){const v=T(edgeAt(room,o.edge,(o.offset+o.w/2)/L)),d=outward(room,o.edge,.5);labelAt(items,mark,shift(v,d,5),LAYER.OPEN,v,d,2.2,region);}
-      opRows.push([mark,o.type==='door'?(o.passage?'проём':'дверь'):'окно',mm(o.w)+' × '+mm(o.h),o.type==='window'?mm(o.sill):'—',o.open||'—']);
+      opRows.push([mark,o.type==='door'?(o.passage?'проём':'дверь'):'окно',mm(o.w)+' × '+mm(o.h),o.type==='window'?mm(o.sill):'—',o.type==='door'&&!o.passage?mm(o.leafW):'—',o.open||'—']);
     }
     if(engineering)for(let i=0;i<n;i++){
       const v=T(edgeAt(room,i,.5)),d=outward(room,i,.5);labelAt(items,'Ст. '+(i+1),shift(v,d,Math.max(7,(room.edges[i].thickness||.2)*k+4)),LAYER.TEXT,v,d,2.1,region);
     }
     const ptRows=[],marks=[];
-    (room.points||[]).forEach((p,i)=>{const mark=p.mark||'Т-'+(i+1),local=pointPosition(room,p);ptRows.push([mark,pointDetails(p),equipmentSize(p),p.edge==null?'—':p.edge+1,p.edge==null&&local?mm(local[0])+' / '+mm(local[1]):mm(p.offset),route(p)==='vertical'&&!isFixture(p)?'0–потолок':mm(p.height)]);if(local&&!equipmentPlan(room,p,T,items,{region}))marks.push({p,mark,v:T(local)});});
+    (room.points||[]).forEach((p,i)=>{const mark=p.mark||'Т-'+(i+1),local=pointPosition(room,p);ptRows.push([mark,pointDetails(p),equipmentSize(p),p.edge==null?'—':p.edge+1,p.edge==null&&local?(p.offsetRef==='edge'?mm(p.xEdge)+' / '+mm(p.yEdge):mm(local[0])+' / '+mm(local[1])):p.offsetRef==='edge'?'у'+(p.end?(p.edge+1)%room.edges.length+1:p.edge+1)+': '+mm(p.edgeOffset):mm(p.offset),isBox(p)&&p.boxMode==='full'||route(p)==='vertical'&&!isFixture(p)?'0–потолок':isBox(p)&&p.boxMode==='ceiling'?'потолок':mm(p.heightEdge??p.height)]);if(local&&!equipmentPlan(room,p,T,items,{region}))marks.push({p,mark,v:T(local)});});
     radiatorPlan(room,T,items,{region});
     drawPointMarks(marks,items,region,sc);
     const hs=heightStats(hv);let ty=M;
     const append=t=>{side.push(...t.items);ty+=t.h+6;};
     if(!engineering)append(table(tx0,ty,[{title:'№',w:9},{title:'Наименование',w:44},{title:'S, м²',w:20,align:'end'},{title:'P, мм',w:20,align:'end'},{title:'Высота, мм',w:35,align:'end'}],[[room.number||1,room.name,fmt(areaM2,2),Math.round((room.metrics?.perimeter??room.edges.reduce((a,e)=>a+e.len,0))*1000),hs.min+'–'+hs.max]],{title:'Экспликация помещений',grid:true,size:2.6,rowH:5.2}));
-    if(opRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Тип',w:15},{title:'Ш × В',w:24,align:'end'},{title:'Подок., мм',w:22,align:'end'},{title:'Откр.',w:18}],opRows,{title:'Ведомость проёмов',grid:true,size:2.6,rowH:5.2}));
-    if(ptRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Наименование',w:43},{title:'Ш×Г×В / Ø',w:33},{title:'Ст.',w:9},{title:'От угла / X,Y',w:20,align:'end'},{title:'От пола',w:20,align:'end'}],ptRows,{title:'Экспликация инженерных точек, мм',grid:true,size:2.6,rowH:5.2}));
+    if(opRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Тип',w:15},{title:'Ш × В',w:24,align:'end'},{title:'Подок., мм',w:18,align:'end'},{title:'Полотно',w:16,align:'end'},{title:'Откр.',w:18}],opRows,{title:'Ведомость проёмов',grid:true,size:2.6,rowH:5.2}));
+    if(ptRows.length)append(table(tx0,ty,[{title:'Марка',w:13},{title:'Наименование',w:43},{title:'Ш×Г×В / Ø',w:33},{title:'Ст.',w:9},{title:'Привязка / X,Y',w:20,align:'end'},{title:'От пола',w:20,align:'end'}],ptRows,{title:'Экспликация инженерных точек, мм',grid:true,size:2.6,rowH:5.2}));
     const routed=(room.points||[]).filter(p=>route(p)==='vertical'&&(p.riserOffset!=null||p.pipeAxis!=null));
-    if(engineering&&routed.length)append(table(tx0,ty,[{title:'Марка',w:20},{title:'От угла до оси',w:43},{title:'От стены до оси',w:43}],routed.map(p=>[p.mark,mm(p.riserOffset??p.offset),mm(p.pipeAxis)]),{title:'Привязки стояков, мм',grid:true,size:2.5,rowH:5}));
+    if(engineering&&routed.length)append(table(tx0,ty,[{title:'Марка',w:20},{title:'От угла, мм',w:43},{title:'От стены, мм',w:43}],routed.map(p=>[p.mark,p.offsetRef==='edge'?mm(p.riserEdge??p.edgeOffset)+' край':mm(p.riserOffset??p.offset)+' ось',p.offsetRef==='edge'?mm(p.pipeEdge)+' край':mm(p.pipeAxis)+' ось']),{title:'Привязки стояков, мм',grid:true,size:2.5,rowH:5}));
     if(room.radiators?.length&&engineering)append(table(tx0,ty,[{title:'Марка',w:16},{title:'Ст.',w:12},{title:'От угла',w:24},{title:'Ш × В',w:36},{title:'Низ от пола',w:28}],room.radiators.map(rd=>[rd.mark,rd.edge+1,mm(rd.offset),mm(rd.w)+' × '+mm(rd.h),mm(rd.bottom)]),{title:'Ведомость радиаторов, мм',grid:true,size:2.6,rowH:5.2}));
     if(room.radiators?.some(rd=>!rd.valid||!rd.topOk))side.push({t:'text',x:16,y:25,s:'Радиаторы: уточните отсутствующие или противоречивые замеры',size:2.2,color:'#a22',layer:LAYER.TEXT});
     if(room.radiators?.some(rd=>!rd.depthMeasured))side.push({t:'text',x:16,y:PH-20,s:'* Глубина радиатора на плане условная, длина по замеру.',size:2,color:INK.note,layer:LAYER.TEXT});
@@ -407,8 +419,7 @@
     side.push({t:'rect',x:8,y:8,w:PW-16,h:PH-16,sw:.5,line:INK.wall});
     if(input.sheetTitle)side.push({t:'text',x:16,y:14,s:input.sheetTitle,size:3.2,color:INK.wall,layer:LAYER.TEXT});
     if(engineering&&room.points?.some(p=>route(p)==='vertical'&&(p.pipeAxis==null||p.type==='Полотенцесушитель'&&p.riserOffset==null)))side.push({t:'text',x:16,y:PH-20,s:'Без замера отступа ось трубы условно у стены; для полотенцесушителя без привязки — по центру.',size:2,color:INK.note,layer:LAYER.TEXT});
-    if(engineering)side.push({t:'text',x:16,y:PH-15,s:'X/Y — локальные координаты помещения; высоты — от чистого пола.',size:2,color:INK.note,layer:LAYER.TEXT});
-    if(room.diagonals?.some(d=>d.conflict))side.push({t:'text',x:16,y:20,s:'КОНТРОЛЬ: невязка диагонали '+Math.round(Math.max(...room.diagonals.map(d=>d.residual))*1000)+' мм',size:2.5,color:'#a22',layer:LAYER.TEXT});
+    if(engineering)side.push({t:'text',x:16,y:PH-15,s:'X/Y — локальные координаты; «уN» — от угла N до края. Старые привязки — до оси.',size:2,color:INK.note,layer:LAYER.TEXT});
     if(room.edges.some(e=>!e.measured))side.push({t:'text',x:16,y:PH-10,s:'Толщина незамеренных стен условная (120/200 мм)',size:2,color:INK.note,layer:LAYER.TEXT});
     if(Number.isFinite(room.floorZmm)&&room.floorZmm!==0)side.push({t:'text',x:tx0,y:stampTop-4,s:'Отметка пола: '+(room.floorZmm/1000).toFixed(3)+' м',size:2.3,color:INK.note,layer:LAYER.H});
     const all=items.concat(side);return{w:PW,h:PH,items:all,meta:{kind:engineering?'engineering':'plan',discipline:input.discipline||'survey',title:input.sheetTitle||'План помещения',room:room.name,roomId:room.id,area:areaM2,heights:hs,scale:sc}};
@@ -428,7 +439,7 @@
   function legend(x,y,room,maxRows=99){
     const items=[],types=new Map();
     for(const p of room?.points||[]){
-      types.set(p.group==='gas'&&route(p)==='vertical'?riserLabel(p):pointName(p),isFixture(p)?p.type:route(p)==='vertical'?'verticalPipe':p.group||p.type);
+      types.set(p.group==='gas'&&route(p)==='vertical'?riserLabel(p):pointName(p),isBox(p)?(p.boxMode!=='full'&&p.height>0?'boxHigh':'boxBody'):isFixture(p)?p.type:route(p)==='vertical'?'verticalPipe':p.group||p.type);
       if(isTowel(p)&&route(p)==='vertical')types.set('Стояк полотенцесушителя','verticalPipe');
     }
     const rows=[['Внутренний контур','wall'],['Тело стены (серый)','body'],['Размеры и выноски','dim']];
@@ -443,6 +454,7 @@
     let cy=y+2.4;const start=x;for(const [j,[name,kind]] of rows.entries()){
       x=start+Math.floor(j/maxRows)*104;cy=y+2.4+j%maxRows*5;const a=[x,cy+1.2],b=[x+10,cy+1.2];
       if(kind==='radiatorBody'){items.push({t:'rect',x,y:cy-.3,w:10,h:3,sw:.28,line:INK.wall,fill:'#fff'});for(let z=2;z<10;z+=2)segLine(items,[x+z,cy-.3],[x+z,cy+2.7],LAYER.TEXT,.16);}
+      else if(kind==='boxBody'||kind==='boxHigh'){const q=[[x,cy-.3],[x+10,cy-.3],[x+10,cy+2.7],[x,cy+2.7]];for(let j=0;j<4;j++)segLine(items,q[j],q[(j+1)%4],LAYER.TEXT,.18,INK.wall,kind==='boxHigh'?'2 1':null);}
       else if(kind==='body')items.push({t:'rect',x,y:cy-.3,w:10,h:3,sw:.15,line:INK.wall,fill:'#E6E6E6'});
       else if(['wall','dim','diag','door','window'].includes(kind))segLine(items,a,b,LAYER.TEXT,kind==='wall'?W_WALL:W_THIN,INK.wall,kind==='diag'?'1.2 1.2':null);
       else mepSymbol(kind,x+5,cy+1.2,items,LAYER.TEXT);
@@ -684,6 +696,6 @@
 
   const sub = d => String(d).replace(/[0-9]/g, ch => '₀₁₂₃₄₅₆₇₈₉'[+ch]);
 
-  window.ProSheets = { RELEASE, equipmentPlan,equipmentElevation,pipeMark,riserMark,fixtureMark,pointDetails,isFixture,route, diagonalLabel, radiatorPlan, radiatorElevation, pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
+  window.ProSheets = { RELEASE, isBox,equipmentPlan,equipmentElevation,pipeMark,riserMark,fixtureMark,pointDetails,isFixture,route, diagonalLabel, radiatorPlan, radiatorElevation, pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
 })();
 

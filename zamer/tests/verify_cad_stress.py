@@ -8,15 +8,20 @@ import fitz
 
 root=Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).parent/'cad-out'
 pdf=fitz.open(root/'pro.pdf')
-assert len(pdf)==24
-assert 'ВЕДОМОСТЬ ДОЗАМЕРОВ И УТОЧНЕНИЙ' in pdf[-1].get_text()
+assert len(pdf)==23
+assert '0,9–1,2 м' in pdf[0].get_text()
+assert 'Предварительный обмер' in pdf[0].get_text()
+assert all('ВЕДОМОСТЬ ДОЗАМЕРОВ' not in p.get_text() and 'КОНТРОЛЬ:' not in p.get_text() for p in pdf)
+with fitz.open(root/'checklist.pdf') as qa_pdf:
+    assert 'ВЕДОМОСТЬ ДОЗАМЕРОВ И УТОЧНЕНИЙ' in qa_pdf[0].get_text()
+    assert any('15 мм' in p.get_text() for p in qa_pdf)
 assert all('Обмерный план помещения' in pdf[i].get_text() and 'Экспликация инженерных точек' not in pdf[i].get_text() for i in range(2,7))
 assert all('План электрики и освещения' in pdf[i].get_text() for i in range(15,20))
 assert all('План инженерных коммуникаций' in pdf[i].get_text() for i in range(20,23))
 assert all(abs(p.rect.width-420*72/25.4)<.1 and abs(p.rect.height-297*72/25.4)<.1 for p in pdf)
 assert all(not p.get_images() and '\ufffd' not in p.get_text() for p in pdf)
 assert '25.64' in pdf[0].get_text() and '25,64' in pdf[2].get_text()
-assert any('15 мм' in p.get_text() for p in pdf)
+
 required={'WALLS_INNER','WALLS_HATCH','DIMENSIONS','HEIGHTS','OPENINGS','ENGINEERING','TEXT'}
 for name in ['plan.dxf','living.dxf','living-elev.dxf']:
     d=ezdxf.readfile(root/name)
@@ -65,5 +70,5 @@ with zipfile.ZipFile(root/'estimate-package.zip') as z:
     assert all(hashlib.sha256(z.read(n)).hexdigest()==v['sha256'] for n,v in m['files'].items())
     assert z.read('documents/estimate.csv')==(root/'estimate.csv').read_bytes()
     assert z.read('documents/estimate.pdf')==(root/'estimate.pdf').read_bytes()
-    assert len(fitz.open(stream=z.read('documents/drawings.pdf'),filetype='pdf'))==24
-print('PDF (23 drawing sheets + 1 measurement checklist + 6 estimate sheets), CSV totals, SVG, DXF and ZIP SHA-256 PASS')
+    assert len(fitz.open(stream=z.read('documents/drawings.pdf'),filetype='pdf'))==23
+print('PDF (23 drawing sheets, separate internal checklist + 6 estimate sheets), CSV totals, SVG, DXF and ZIP SHA-256 PASS')
