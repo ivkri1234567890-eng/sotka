@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.2-web-20261212.1';
+  const RELEASE='3.8.3-web-20261212.1';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -266,6 +266,28 @@
     group.common=accepted;group.commonWarnings=warnings;group.commonFlags=flags;
     return group;
   }
+  // A view-only aperture on the opposite face, based exclusively on an
+  // accepted common-wall interval. Never persist it or count it in estimates.
+  function derivedOpeningMap(p,groups=floorModels(p)){
+    const map=new Map();
+    for(const g of groups)for(const j of g.common||[])for(const v of j.openings){
+      if(!v.oneSided)continue;
+      const target=v.sourceRid===j.a.a.r.id?j.b:j.a;
+      const proj=d=>((j.a.A[0]+j.a.u[0]*d-target.A[0])*target.u[0]+(j.a.A[1]+j.a.u[1]*d-target.A[1])*target.u[1]);
+      const x=proj(v.lo),y=proj(v.hi),a=Math.max(0,Math.min(x,y)),b=Math.min(target.L,Math.max(x,y));
+      if(b-a<=.001)continue;
+      const o=v.o,reverse=j.a.u[0]*target.u[0]+j.a.u[1]*target.u[1]<0;
+      const op={type:o.type,passage:!!o.passage,wall:target.i+1,offset:a,w:b-a,h:o.h,sill:o.sill,leafW:o.leafW,hinge:reverse?(o.hinge==='b'?'a':'b'):o.hinge,swing:reverse?(o.swing==='out'?'in':'out'):o.swing,derived:true,sourceRid:v.sourceRid,sourceIndex:o.index};
+      const list=map.get(target.a.r.id)||[];list.push(op);map.set(target.a.r.id,list);
+    }
+    return map;
+  }
+  const renderOpenings=(p,r,map)=>[...(r.ops||[]),...(p&&p.rooms?.some(x=>x.id===r.id)?(map||derivedOpeningMap(p)).get(r.id)||[]:[])];
+  function addDerivedOpenings(model,r,map){
+    const extra=map.get(r.id)||[];
+    model.openings.push(...extra.map((o,i)=>({...o,index:(r.ops||[]).length+i,edge:o.wall-1})));
+    return model;
+  }
   function drawCommon(group,T,items){
     const S=ProSheets,L=S.LAYER,add=(a,b,t)=>[a[0]+b[0]*t,a[1]+b[1]*t];
     for(const v of group.common||[]){
@@ -351,7 +373,7 @@
     items.push({t:'rect',x:8,y:8,w:404,h:281,sw:.5,line:'#111'});return {w:420,h:297,items,meta:{kind:'overall',scale:sc}};
   }
   function elevationDXF(p,r){
-    assertExport(p);const S=ProSheets,m=proRoomInput(r,p),items=[];let x0=0;
+    assertExport(p);const S=ProSheets,m=addDerivedOpenings(proRoomInput(r,p),r,derivedOpeningMap(p)),items=[];let x0=0;
     for(const [i,e] of m.edges.entries()){
       const L=e.len*1000,h1=m.heights[i],h2=m.heights[(i+1)%m.heights.length],P=(x,z)=>[x0+x,-z];
       items.push({t:'poly',pts:[P(0,0),P(L,0),P(L,h2),P(0,h1)],close:true,layer:S.LAYER.WALL,w:.95});
@@ -370,12 +392,12 @@
     return new TextEncoder().encode(S.dxf({items,h:0}));
   }
   function modelDXF(p,roomId){
-    const qa=assertExport(p);const groups=floorModels(p),items=[];let dx=0;
+    assertExport(p);const groups=floorModels(p),items=[],derived=roomId?derivedOpeningMap(p,groups):null;let dx=0;
     for(const g of groups){const entries=roomId?g.entries.filter(a=>a.r.id===roomId):g.entries;if(!entries.length)continue;
-      if(roomId)for(const a of entries)a.options={...a.options,skipDoor:()=>false};
+      if(roomId)for(const a of entries){a.options={...a.options,skipDoor:()=>false};addDerivedOpenings(a.room,a.r,derived);}
       const b=ProSheets.bbox(entries.flatMap(a=>ProSheets.contourOf(a.room).map(a.G))),T=q=>[(q[0]-b.x0)*1000+dx,(q[1]-b.y0)*1000];
       overallItems({...g,entries,roomOnly:!!roomId},T,items,40);
-      if(!roomId){let y=-1200;for(const note of [...(g.common?.some(v=>v.th==null)?['Общая стена показана условно, толщина не измерена']:[]),...(g.common?.some(v=>v.openings.some(o=>o.oneSided))?['Проёмы на общих стенах показаны по одному замеру']:[]),'Обмер на высоте 0,9–1,2 м; площади по внутреннему контуру.',...(qa.warnings.length?['Предварительный обмер']:[])]){items.push({t:'text',x:dx,y,size:100,s:note,layer:'TEXT'});y-=220;}}dx+=b.w*1000+4000;
+      if(!roomId){let y=-1200;for(const note of [...(g.common?.some(v=>v.th==null)?['Общая стена показана условно, толщина не измерена']:[]),...(g.common?.some(v=>v.openings.some(o=>o.oneSided))?['Проёмы на общих стенах показаны по одному замеру']:[]),'Обмер на высоте 0,9–1,2 м; площади по внутреннему контуру.']){items.push({t:'text',x:dx,y,size:100,s:note,layer:'TEXT'});y-=220;}}dx+=b.w*1000+4000;
     }return new TextEncoder().encode(ProSheets.dxf({items,h:0}));
   }
   function diagnostics(p,includeCommon=true){
@@ -423,7 +445,8 @@
   }
   function proPages(p){
     const rooms=proRooms(p),project=proProject(p),groups=floorModels(p);if(!rooms.length)return [];
-    const models=rooms.map(r=>{const room=proRoomInput(r,p),a=groups.flatMap(g=>g.entries).find(a=>a.r.id===r.id);if(a)room.edges.forEach((e,i)=>e.thickness=a.room.edges[i].thickness);return room;});
+    const derived=derivedOpeningMap(p,groups);
+    const models=rooms.map(r=>{const room=addDerivedOpenings(proRoomInput(r,p),r,derived),a=groups.flatMap(g=>g.entries).find(a=>a.r.id===r.id);if(a)room.edges.forEach((e,i)=>e.thickness=a.room.edges[i].thickness);return room;});
     const disciplines=[{id:'electric',title:'План электрики и освещения'},{id:'utilities',title:'План инженерных коммуникаций'}];
     const sections=disciplines.map(d=>({...d,sheets:models.flatMap(room=>{
       const points=room.points.filter(pt=>pointDiscipline(pt)===d.id),chunks=[];
@@ -485,7 +508,6 @@
     if(cy+16<218){items.push({t:'text',x:30,y:cy,s:contents.slice(0,3).join('; '),size:2.9,color:'#111'});items.push({t:'text',x:30,y:cy+6,s:contents.slice(3).join('; '),size:2.9,color:'#111'});}
     items.push({ t: 'text', x: 30, y: 250, s: 'Состав: обмеры, развёртки, отдельные планы электрики и других инженерных коммуникаций (при наличии).', size: 3.2, color: '#333', layer: 'TEXT' });
     items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб указан на листах', size: 3.2, color: '#333', layer: 'TEXT' });
-    if(qa.warnings.length||qa.errors.length)items.push({t:'text',x:PW/2,y:19,s:'Предварительный обмер',size:3.5,anchor:'middle',color:'#555',layer:'TEXT'});
     const note=[
       'Линейные замеры выполнены на высоте 0,9–1,2 м от уровня пола. Площади помещений рассчитаны',
       'по внутренним контурам, построенным на основании полученных замеров. В связи с возможными',
@@ -495,7 +517,7 @@
       'контрольные замеры непосредственно в местах их установки.'
     ];
     note.forEach((line,i)=>items.push({t:'text',x:30,y:218+i*4.7,s:line,size:3,color:'#333',layer:'TEXT'}));
-    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит. WEB 3.8.2 · 12.12.2026', size: 3, color: '#555', layer: 'TEXT' });
+    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит. WEB 3.8.3 · 12.12.2026', size: 3, color: '#555', layer: 'TEXT' });
     return { w: PW, h: PH, items, meta: { kind: 'title' } };
   }
 
@@ -610,7 +632,7 @@
     const estimateButtons='<div class="card"><h3>Смета объекта</h3><p class="small muted">Смета формируется из выбранной отделки и сохранённых цен. Чертежи не изменяются.</p><div class="grid2"><button class="btn sec" data-a="docs" data-m="estimate-pdf">PDF смета</button><button class="btn sec" data-a="docs" data-m="estimate-csv">CSV смета</button><button class="btn sec" data-a="tab" data-t="est">Редактировать смету</button></div></div>';
     const qa=diagnostics(p),issues=[...qa.errors,...qa.warnings];
     const review='<div class="card"><h3>Внутренняя проверка · что дозамерить</h3>'+ (issues.length?
-      '<p class="small muted">Эти замечания не печатаются на чертежах. '+(qa.errors.length?'Исправьте геометрию перед выгрузкой.':'До уточнения комплект обозначается как предварительный.')+'</p><ul>'+issues.map(w=>'<li class="small" style="margin:6px 0">'+doEsc(w)+'</li>').join('')+'</ul><button class="btn sec" data-a="docs" data-m="qa-pdf">Отдельный PDF для замерщика</button>':
+      '<p class="small muted">Эти замечания не печатаются на чертежах. '+(qa.errors.length?'Исправьте геометрию перед выгрузкой.':'Проверьте недостающие замеры перед передачей документации.')+'</p><ul>'+issues.map(w=>'<li class="small" style="margin:6px 0">'+doEsc(w)+'</li>').join('')+'</ul><button class="btn sec" data-a="docs" data-m="qa-pdf">Отдельный PDF для замерщика</button>':
       '<p class="small muted">Автоматическая проверка не выявила замечаний.</p>')+'</div>';
     if (!rooms.length) return '<div class="card"><h3>Документация</h3><p class="small muted">Сначала замкните контур хотя бы одного помещения на вкладке «Замер» — тогда соберутся листы.</p><p class="hint" id="docsmsg"></p></div>'+review+estimateButtons;
     const U = ui();
@@ -684,7 +706,7 @@
       makeAndSend = async function (p, mode) {
         try {
           const hasDrawings=proRooms(p).length>0;
-          if(hasDrawings&&assertExport(p).warnings.length&&!confirm('Есть замечания к замерам. Выгрузить предварительный комплект? Список — в разделе «Документация».'))return;
+          if(hasDrawings&&assertExport(p).warnings.length&&!confirm('Есть замечания к замерам. Выгрузить чертежи с текущими замерами? Список — в разделе «Документация».'))return;
           const pdf=hasDrawings?await combinedPdfBytes(p):await estimatePdfBytes(p);
           const name=safe((p&&p.name)||'Объект')+(hasDrawings?' — чертежи и смета.pdf':' — смета.pdf');
           const file = new File([pdf], name, { type: 'application/pdf' });
@@ -774,7 +796,7 @@
       if (m === 'qa-pdf') { dl(name+' — что дозамерить.pdf',await measurementReportPdf(p),'application/pdf');set('Внутренняя ведомость сохранена отдельно.');return; }
       if (m === 'estimate-pdf') { dl(name+' — смета.pdf',await estimatePdfBytes(p),'application/pdf');set('Смета PDF сохранена.');return; }
       if (m === 'estimate-csv') { dl(name+' — смета.csv',estimateCSV(p),'text/csv;charset=utf-8');set('Смета CSV сохранена.');return; }
-      if(['combined-pdf','pdf','dxf','ifc','svg','zip'].includes(m)){const qa=assertExport(p);if(qa.warnings.length&&!confirm('Есть замечания к замерам. Список находится в разделе «Внутренняя проверка». Выгрузить предварительный комплект без замечаний на листах?')){set('Выгрузка отменена.');return;}}
+      if(['combined-pdf','pdf','dxf','ifc','svg','zip'].includes(m)){const qa=assertExport(p);if(qa.warnings.length&&!confirm('Есть замечания к замерам. Список находится в разделе «Внутренняя проверка». Выгрузить чертежи с текущими замерами без замечаний на листах?')){set('Выгрузка отменена.');return;}}
       if (m === 'combined-pdf') { dl(name+' — чертежи и смета.pdf',await combinedPdfBytes(p),'application/pdf');set('PDF с чертежами и сметой сохранён.');return; }
       if (m === 'pdf') { dl(name + ' — обмерный чертёж.pdf', await proPdfBytes(p), 'application/pdf'); set('PDF сохранён.'); return; }
       if (m === 'dxf') { dl(name + ' — план.dxf', eval('planDXF')(p), 'application/dxf'); set('DXF сохранён: слои WALLS_INNER, WALLS_HATCH, DIMENSIONS, OPENINGS, ENGINEERING, HEIGHTS, TEXT.'); return; }
@@ -854,6 +876,6 @@
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 
-  window.ProDocs = { RELEASE, floorModels, automaticDoorCorrections, drawingDiagonals, proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, radiatorCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, estimateModel, estimatePages, estimateCSV, estimatePdfBytes, combinedPdfBytes, documentFiles, documentZip, diagnostics, assertExport, measurementReportPages, measurementReportPdf };
+  window.ProDocs = { RELEASE, floorModels, automaticDoorCorrections, derivedOpeningMap, renderOpenings, drawingDiagonals, proHeights, proSetHeights, proGeometry, proPages, proRoomInput, proCSV, engineeringCSV, radiatorCSV, vDocs, modelDXF, elevationDXF, proPdfBytes, estimateModel, estimatePages, estimateCSV, estimatePdfBytes, combinedPdfBytes, documentFiles, documentZip, diagnostics, assertExport, measurementReportPages, measurementReportPdf };
 })();
 
