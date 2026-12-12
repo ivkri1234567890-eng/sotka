@@ -6,7 +6,7 @@ import ezdxf
 import fitz
 
 root = Path(sys.argv[1]) if len(sys.argv)>1 else Path(__file__).parent/'common-out'
-cases = ['unknown','partial','near-separate','known','door','opening-conflict','passage','ambiguous']
+cases = ['unknown','partial','near-separate','known','door','opening-conflict','passage','one-sided-passage','one-sided-door','one-sided-partial','one-sided-near-separate','one-sided-measured','one-sided-wrong-link','ambiguous']
 models = {}
 for name in cases:
     d = ezdxf.readfile(root/(name+'.dxf'))
@@ -19,7 +19,7 @@ for name in cases:
         assert len(pdf)>2 and all(p.rect.width>0 for p in pdf)
         t=pdf[1].get_text()
         if name in ('unknown','partial','door','passage'): assert 'толщина не измерена' in t,name
-        if name in ('near-separate','opening-conflict','ambiguous'): assert 'Требует привязки' in t,name
+        if name in ('near-separate','opening-conflict','ambiguous'): assert 'Требует привязки' not in t and 'Предварительный обмер' in pdf[0].get_text(),name
     print('PASS',name,'PDF extraction and DXF structure, XY and mm')
 
 def segments(name,x):
@@ -36,6 +36,13 @@ assert segments('partial',4000)==[(0,1000),(1000,2000),(2000,3000)]
 assert segments('door',4000)==[(0,1000),(1800,3000)]
 assert segments('passage',4000)==[(0,1000),(1800,3000)]
 assert segments('near-separate',4000)==[(0,3000)] and segments('near-separate',4120)==[(0,3000)]
+assert segments('one-sided-passage',4000)==[(0,1000),(1800,3000)]
+assert segments('one-sided-door',4000)==[(0,1000),(1800,3000)]
+assert segments('one-sided-partial',4000)==[(0,1000),(1000,1100),(1900,2000),(2000,3000)]
+assert segments('one-sided-near-separate',4120)==[(0,3000)]
+assert segments('one-sided-measured',4000)==[(0,1000),(1800,3000)] and segments('one-sided-measured',4120)==[(0,1000),(1800,3000)]
+assert len(models['one-sided-passage'].query('*[layer=="OPENINGS"]'))==0
+assert len(models['one-sided-door'].query('*[layer=="OPENINGS"]'))==2
 assert segments('known',4000)==[(0,3000)] and segments('known',4120)==[(0,3000)]
 assert len(models['door'].query('*[layer=="OPENINGS"]'))==2
 assert len(models['passage'].query('*[layer=="OPENINGS"]'))==0

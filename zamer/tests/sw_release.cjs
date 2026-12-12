@@ -1,5 +1,5 @@
 const vm=require('vm'),fs=require('fs'),assert=require('node:assert/strict'),path=require('path');
-const root=path.resolve(__dirname,'..'),release='3.8.1-web-20261212.1',base='https://example.test/sotka/zamer/',old='zamer-media-export:'+base+':old',current='zamer-media-export:'+base+':'+release;
+const root=path.resolve(__dirname,'..'),release='3.8.2-web-20261212.1',base='https://example.test/sotka/zamer/',old='zamer-media-export:'+base+':old',current='zamer-media-export:'+base+':'+release;
 const cacheMap=new Map([[old,new Map()],['unrelated-app',new Map()]]),events={},calls=[];
 let fail='pro-docs.js',skip=0,claim=0;
 const caches={open:async k=>{if(!cacheMap.has(k))cacheMap.set(k,new Map());const c=cacheMap.get(k);return{put:async(k,v)=>c.set(k,v),match:async k=>c.get(k)}},keys:async()=>[...cacheMap.keys()],delete:async k=>cacheMap.delete(k)};
