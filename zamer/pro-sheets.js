@@ -13,7 +13,7 @@
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
-  const RELEASE='3.8-web-20261211.2';
+  const RELEASE='3.8.1-web-20261212.1';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */
@@ -217,20 +217,21 @@
       const e=r.edges[i],ops=openingIntervals(r,i),breaks=[0,1,...ops.flatMap(o=>[o.t0,o.t1]),...(opt.breaks?.(i)||[])].sort((a,b)=>a-b);
       for(let j=1;j<breaks.length;j++){
         const a=breaks[j-1],b=breaks[j],mid=(a+b)/2;
-        if(b-a<1e-8||ops.some(o=>mid>o.t0&&mid<o.t1))continue;
+        if(b-a<1e-8||ops.some(o=>mid>o.t0&&mid<o.t1)||opt.omitSegment?.(i,mid))continue;
         const d=thickness(i,mid),inner=edgePath(r,i,a,b),outerPts=inner.map((_,k)=>outer(i,a+(b-a)*k/(inner.length-1),d));
-        if(a===0)outerPts[0]=join(i,0,d);if(b===1)outerPts[outerPts.length-1]=join(i,1,d);
+        if(!opt.butt&&a===0)outerPts[0]=join(i,0,d);if(!opt.butt&&b===1)outerPts[outerPts.length-1]=join(i,1,d);
         const inside=inner.map(T),outside=outerPts.map(T);
-        polyItem(items,inside.concat(outside.slice().reverse()),LAYER.HATCH,.12,true,'#E6E6E6');
-        polyItem(items,outside,LAYER.HATCH,.265);
+        if(d>0){polyItem(items,inside.concat(outside.slice().reverse()),LAYER.HATCH,.12,true,'#E6E6E6');
+        polyItem(items,outside,LAYER.HATCH,.265);}
         polyItem(items,inside,LAYER.WALL,W_WALL);
       }
       for(const o of ops){
+        if(opt.omitOpening?.(i,o))continue;
         const d=thickness(i,(o.t0+o.t1)/2),a=edgeAt(r,i,o.t0),b=edgeAt(r,i,o.t1),aa=outer(i,o.t0,d),bb=outer(i,o.t1,d);
         segLine(items,T(a),T(aa),LAYER.OPEN,.265);segLine(items,T(b),T(bb),LAYER.OPEN,.265);
         if(o.type==='window'){
           for(const k of [.25,.75])polyItem(symbols,edgePath(r,i,o.t0,o.t1).map((_,j,arr)=>T(outer(i,o.t0+(o.t1-o.t0)*j/(arr.length-1),d*k))),LAYER.OPEN,.176);
-        }else if(!opt.skipDoor?.(o)){
+        }else if(!o.passage&&!opt.skipDoor?.(o)){
           const hinge=o.hinge==='b'?b:a,tip=o.hinge==='b'?a:b,L=dist(hinge,tip),u=[(tip[0]-hinge[0])/(L||1),(tip[1]-hinge[1])/(L||1)];
           const normal=outward(r,i,(o.t0+o.t1)/2).map(v=>v*(o.swing==='out'?1:-1)),leaf=shift(hinge,normal,L);
           segLine(symbols,T(hinge),T(leaf),LAYER.OPEN,.176);
@@ -380,7 +381,7 @@
     const opRows=[],opCount={door:0,window:0};
     if(!engineering)for(const o of room.openings||[]){const mark=(o.type==='door'?'Д-':'О-')+(++opCount[o.type==='door'?'door':'window']),L=room.edges[o.edge]?.len;
       if(L>0&&o.offset>=0&&o.offset+o.w<=L+.001){const v=T(edgeAt(room,o.edge,(o.offset+o.w/2)/L)),d=outward(room,o.edge,.5);labelAt(items,mark,shift(v,d,5),LAYER.OPEN,v,d,2.2,region);}
-      opRows.push([mark,o.type==='door'?'дверь':'окно',mm(o.w)+' × '+mm(o.h),o.type==='window'?mm(o.sill):'—',o.open||'—']);
+      opRows.push([mark,o.type==='door'?(o.passage?'проём':'дверь'):'окно',mm(o.w)+' × '+mm(o.h),o.type==='window'?mm(o.sill):'—',o.open||'—']);
     }
     if(engineering)for(let i=0;i<n;i++){
       const v=T(edgeAt(room,i,.5)),d=outward(room,i,.5);labelAt(items,'Ст. '+(i+1),shift(v,d,Math.max(7,(room.edges[i].thickness||.2)*k+4)),LAYER.TEXT,v,d,2.1,region);
@@ -434,7 +435,8 @@
     if(room?.diagonals?.some(d=>!d.calculated))rows.push(['Диагональ замерена','diag']);
     if(room?.diagonals?.some(d=>d.calculated))rows.push(['Диагональ расчётная (расч.)','diag']);
     if(room?.radiators?.length)rows.push(['Радиатор (Р-1, Р-2…)','radiatorBody']);
-    if(room?.openings?.some(o=>o.type==='door'))rows.push(['Дверь','door']);
+    if(room?.openings?.some(o=>o.type==='door'&&!o.passage))rows.push(['Дверь','door']);
+    if(room?.openings?.some(o=>o.passage))rows.push(['Открытый проём','door']);
     if(room?.openings?.some(o=>o.type==='window'))rows.push(['Окно','window']);
     for(const [name,group] of types)rows.push([name,group||'point']);
     items.push({t:'text',x,y:y-1.4,s:'Условные обозначения',size:2.8,color:INK.wall,layer:LAYER.TEXT});

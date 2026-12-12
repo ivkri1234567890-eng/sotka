@@ -1,4 +1,4 @@
-const RELEASE = '3.8-web-20261211.2';
+const RELEASE = '3.8.1-web-20261212.1';
 const scope = self.registration.scope;
 const cachePrefix = 'zamer-media-export:' + scope + ':';
 const cacheName = cachePrefix + RELEASE;
@@ -11,7 +11,7 @@ const shell = [
   'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', '../gate.js', '../hub.js'
 ];
 const shellUrls = new Set(shell.map(path => new URL(path, scope).href));
-const critical = new Set(['./','index.html','pro-sheets.js','pro-docs.js','engineering.js','eng-views.js']);
+const critical = new Set(['./','index.html','pro-sheets.js','pro-docs.js','engineering.js','eng-views.js','door-link.js']);
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
