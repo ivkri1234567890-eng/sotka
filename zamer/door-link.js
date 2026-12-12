@@ -1,3 +1,4 @@
+/* 3.8.1-web-20261212.1 */
 /*!
  * door-link.js — permanent connection of two rooms through one shared opening.
  *
@@ -111,8 +112,8 @@
     if (!oa || !ob) {
       return { ok: false, conflicts: [{ code: 'missing-opening', message: 'Одна из дверей не найдена.' }], resolved: null, sides: null };
     }
-    if (oa.type !== 'door' || ob.type !== 'door') {
-      conflicts.push({ code: 'not-a-door', message: 'Связывать можно только двери.' });
+    if (oa.type !== 'door' || ob.type !== 'door' || !!oa.passage !== !!ob.passage) {
+      conflicts.push({ code: 'not-a-door', message: 'Типы проёмов различаются: дверь и открытый проём необходимо согласовать.' });
     }
     var wa = num(oa.w), ha = num(oa.h), wb = num(ob.w), hb = num(ob.h);
     if (Math.abs(wa - wb) > SIZE_TOL) {
@@ -203,6 +204,10 @@
     var op = openingOf(room, idx);
     var link = linkOfOpening(project, rid, idx);
     if (!op || !link) return { changed: 0 };
+    if(link.mirrored){
+      var a=findOpening(project,link.a),b=findOpening(project,link.b);
+      if(!a||!b||[a,b].some(x=>!(num(op.w)>0&&num(op.h)>0)||x.op.offset==null||num(x.op.offset)+num(op.w)>num(x.room.walls[num(x.op.wall)-1]?.len)+.001||num(op.h)>(num(x.room.h)||2.7)+.002))return {changed:0,conflict:true};
+    }
     link.w = num(op.w);
     link.h = num(op.h);
     return syncLink(project, link);
@@ -321,7 +326,33 @@
     return { ok: true, link: link };
   }
 
+  // Add the other face of an existing opening, never invent receiving walls.
+  // 1-based wall index in the app. Offset is explicitly confirmed in metres.
+  function mirrorOpening(project, sourceRid, idx, targetRid, wall, offset, opts) {
+    var source = roomById(project, sourceRid), target = roomById(project, targetRid), op = openingOf(source, idx);
+    var fail = error => ({ok:false,error});
+    if (!source || !target || source === target || !op || op.type !== 'door' || op.grp || op.doorPurpose === 'entry') return fail('Выберите межкомнатную дверь или проём');
+    if (linkOfOpening(project, sourceRid, idx)) return fail('Проём уже связан с помещением');
+    if (op.offset == null || !Number.isFinite(Number(op.offset)) || Number(op.offset)<0 || !(num(op.w)>0 && num(op.h)>0)) return fail('Сначала измерьте ширину, высоту и привязку исходного проёма');
+    var sourceLength=opts?.sourceLength ?? wallLen(source,num(op.wall)-1);
+    if (!(sourceLength>0) || Number(op.offset)+num(op.w)>sourceLength+.001) return fail('Исходный проём выходит за пределы стены');
+    if (!Number.isInteger(wall) || !target.walls?.[wall-1]) return fail('Выберите измеренную стену соседней комнаты');
+    var length = opts?.length ?? num(target.walls[wall-1].len), w = num(op.w), h = num(op.h);
+    if (!Number.isFinite(offset) || offset < 0 || offset+w > length+.001 || h > (opts?.height ?? (num(target.h)||2.7))+.002) return fail('Размеры проёма не помещаются на выбранной стене');
+    var overlaps = (target.ops||[]).map((o,i)=>({o,i,off:o.offset==null?(length-num(o.w))/2:num(o.offset)})).filter(x=>Number(x.o.wall)===wall&&x.off<offset+w-.001&&x.off+num(x.o.w)>offset+.001);
+    if(overlaps.length) return fail('На этом месте уже есть проём. Соедините существующие проёмы после проверки размеров');
+    ensureUids(project);
+    var mirror = {type:'door',wall,w,h,offset,uid:newUid(),doorPurpose:'interior',passage:!!op.passage,mirroredFrom:{rid:sourceRid,uid:op.uid},offsetSource:opts?.projected?'projected-confirmed':'user-confirmed'};
+    if(!mirror.passage){mirror.hinge=opts?.reverse===false?(op.hinge||'a'):(op.hinge==='b'?'a':'b');mirror.swing=op.swing==='out'?'in':'out';}
+    (target.ops=target.ops||[]).push(mirror);
+    var link=makeLink(refOf(source,idx),refOf(target,target.ops.length-1),{w,h},newUid());
+    link.mirrored=true;
+    (project.doorLinks=project.doorLinks||[]).push(link);
+    return {ok:true,opening:mirror,link};
+  }
+
   root.DoorLink = {
+    mirrorOpening,
     SIZE_TOL: SIZE_TOL,
     newUid: newUid,
     ensureUids: ensureUids,
