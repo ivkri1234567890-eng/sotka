@@ -43,14 +43,67 @@ function nameTokens(names){
  return toks.map((t,i)=>t.filter(w=>w.length>=3&&toks.every((o,j)=>j===i||!o.includes(w))));
 }
 
+function contactColumns(sheet){
+ if(normH(sheet.name)!=='для заполнения')return null;
+ for(const [r,row] of sheet.grid.slice(0,60).entries()){
+  if(!row)continue;
+  const heads=Array.from(row,v=>normH(v||''));
+  const cols=[heads.indexOf('должность'),heads.findIndex(v=>v.replace(/ /g,'')==='фио'),heads.findIndex(v=>/^(номер )?телефон(а)?$/.test(v))];
+  const vin=heads.findIndex(v=>v==='вин'||v==='vin');
+  const total=heads.indexOf('итог');
+  if(cols.every(c=>c>=0)&&vin>0&&total>=0)return {r,cols,keys:[vin-1,vin,total]};
+ }
+ return null;
+}
+
+function contactEdits(files,refIdx,base,header,issues){
+ const edits=new Map();
+ const conflicts=new Map();
+ for(const [i,file] of files.entries()){
+  if(i===refIdx)continue;
+  const source=file.book.sheets.find(sh=>normH(sh.name)===normH(base.name));
+  const h=source&&contactColumns(source);
+  if(!h)throw Error('«'+file.name+'»: на листе «'+base.name+'» не найдены колонки контактов.');
+  for(let r=header.r+1, sr=h.r+1;r<base.grid.length||sr<source.grid.length;r++,sr++){
+   const a=base.grid[r]||[],b=source.grid[sr]||[];
+   if(header.keys.some((c,k)=>norm(a[c])!==norm(b[h.keys[k]]))){
+    throw Error('«'+file.name+'»: на листе «'+base.name+'» строки формы расходятся (строка '+(sr+1)+'). Проверьте порядок строк и исходный шаблон.');
+   }
+  }
+  for(let r=header.r+1;r<base.grid.length;r++){
+   const a=base.grid[r]||[],b=source.grid[r-header.r+h.r]||[];
+   if(!header.keys.some(c=>filled(a[c])))continue;
+   header.cols.forEach((c,k)=>{
+    const v=b[h.cols[k]];
+    if(!filled(v))return;
+    const row=edits.get(r+1)||new Map();
+    const current=filled(a[c])?a[c]:row.get(c);
+    if(!filled(current)&&!base.formulas[r]?.[c]){row.set(c,String(v));edits.set(r+1,row);}
+    else if(String(current)!==String(v)){
+     if(!conflicts.has(r+1))conflicts.set(r+1,new Set());
+     conflicts.get(r+1).add(c);
+    }
+   });
+  }
+ }
+ for(const [r,cols] of conflicts){
+  for(const c of cols)edits.get(r)?.delete(c);
+  issues.push({level:'warn',text:'«'+base.name+'», строка '+r+': разные значения в '+[...cols].map(colS).join(', ')+'. Проверьте по исходникам.'});
+ }
+ return edits;
+}
+
 /** Разбор: какая таблица с какой совпадает, способ объединения, колонки. */
 function analyze(items,refIdx){
  refIdx=refIdx||0;
  const files=items.map(it=>({name:it.name,book:it.book,tables:tablesOf(it.book)}));
  const ref=files[refIdx];
- if(!ref||!ref.tables.length)throw Error('В первом файле не нашлось таблицы.');
+ if(!ref||(!ref.tables.length&&!ref.book.sheets.some(contactColumns)))throw Error('В первом файле не нашлось таблицы.');
  const groups=[];const notes=[];
+ const contact=ref.book.kind==='xlsx'&&ref.book.sheets.find(contactColumns);
+ if(contact)notes.push({level:'info',text:'Лист «'+contact.name+'»: контакты переносятся из копий той же формы. Остальные листы берутся из книги-основы. Расхождения указываются в сверке.'});
  for(const rt of ref.tables){
+  if(contact)break;
   const parts=[{f:refIdx,t:rt,cm:new Map(rt.tb.cols.map(c=>[c.c,c.c]))}];
   files.forEach((f,i)=>{
    if(i===refIdx)return;
@@ -83,7 +136,7 @@ function analyze(items,refIdx){
   groups.push({rt,parts,mode:auto,auto,overlap,textCols,keyNums,meas,title:rt.sh.name+(rt.tb.block?' (таблица '+rt.tb.block+')':'')});
  }
  const toks=nameTokens(files.map(f=>f.name));
- return {files,refIdx,groups,notes,tokens:toks};
+ return {files,refIdx,groups,notes,tokens:toks,contact};
 }
 
 /* ---------- сложение «в ячейки» первого файла ---------- */
@@ -94,19 +147,24 @@ function parseRowsXml(sd){
   rows.push({r,attrs:m[1],cells,raw:m[0]});}
  return rows;
 }
-function patchValues(xml,edits){
- // edits: Map(rowNumber → Map(col → number|null))
+function patchedCell(ref,style,v){
+ const attrs=' r="'+ref+'"'+(style?' s="'+style[1]+'"':'');
+ if(v==null)return '<c'+attrs+'/>';
+ if(typeof v==='string')return '<c'+attrs+' t="inlineStr"><is><t xml:space="preserve">'+esc(v)+'</t></is></c>';
+ return '<c'+attrs+'><v>'+(+v.toFixed(10))+'</v></c>';
+}
+function patchValues(xml,edits,recalculate){
  return xml.replace(/(<sheetData\b[^>]*>)([\s\S]*?)(<\/sheetData>)/,(m,a,sd,b)=>{
   const rows=parseRowsXml(sd);
   const out=rows.map(row=>{
    const e=edits.get(row.r);
    const cells=row.cells.map(c=>{
     let x=c.raw;
-    if(/<f\b/.test(c.inner))x=x.replace(/<v>[\s\S]*?<\/v>/,''); // формулы пересчитает Excel
-    if(e&&e.has(c.col)&&!/<f\b/.test(c.inner)){const v=e.get(c.col);const st=/\bs="(\d+)"/.exec(c.attrs);const ref=colS(c.col)+row.r;x=v==null?'<c r="'+ref+'"'+(st?' s="'+st[1]+'"':'')+'/>':'<c r="'+ref+'"'+(st?' s="'+st[1]+'"':'')+'><v>'+(+v.toFixed(10))+'</v></c>';e.delete(c.col);}
+    if(recalculate&&/<f\b/.test(c.inner))x=x.replace(/<v>[\s\S]*?<\/v>/,''); // формулы пересчитает Excel
+    if(e&&e.has(c.col)&&!/<f\b/.test(c.inner)){const v=e.get(c.col);const st=/\bs="(\d+)"/.exec(c.attrs);x=patchedCell(colS(c.col)+row.r,st,v);e.delete(c.col);}
     return {col:c.col,x};
    });
-   if(e)for(const [col,v] of e){if(v==null)continue;cells.push({col,x:'<c r="'+colS(col)+row.r+'"><v>'+(+v.toFixed(10))+'</v></c>'});}
+   if(e)for(const [col,v] of e){if(v==null)continue;cells.push({col,x:patchedCell(colS(col)+row.r,null,v)});}
    cells.sort((p,q)=>p.col-q.col);
    return '<row'+row.attrs.replace(/\s*spans="[^"]*"/,'')+(cells.length?'>'+cells.map(c=>c.x).join('')+'</row>':'/>');
   });
@@ -133,6 +191,12 @@ async function build(an,opt){
  const replace=t=>reTok?t.replace(reTok,joined):t;
  const issues=an.notes.slice();
  const plan=[];const sumEdits=new Map();
+ if(an.contact){
+  const header=contactColumns(an.contact);
+  const edits=contactEdits(an.files,an.refIdx,an.contact,header,issues);
+  sumEdits.set(an.contact.name,edits);
+  issues.push({level:'info',text:'«'+an.contact.name+'»: заполнено ячеек — '+[...edits.values()].reduce((n,row)=>n+row.size,0)+'.'});
+ }
  const check=[];
  for(const g of an.groups){
   const {rt}=g;
@@ -195,14 +259,14 @@ async function build(an,opt){
    const zip=await JSZip.loadAsync(tpl);
    const wb=await zip.file('xl/workbook.xml').async('string');const rels=await zip.file('xl/_rels/workbook.xml.rels').async('string');
    for(const [name,ed] of sumEdits){
-    const m=new RegExp('<sheet\\b[^>]*?name="'+esc(name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'"[^>]*?r:id="([^"]+)"').exec(wb);if(!m)continue;
+    const m=new RegExp('<sheet\\b[^>]*?name="'+esc(name).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'"[^>]*?r:id="([^"]+)"').exec(wb);if(!m)throw Error('Не удалось найти лист «'+name+'» в выходной книге.');
     const t=new RegExp('<Relationship\\b[^>]*Id="'+m[1]+'"[^>]*>').exec(rels);const p='xl/'+/Target="([^"]+)"/.exec(t[0])[1].replace(/^\/?xl\//,'');
-    let x=await zip.file(p).async('string');x=patchValues(x,ed);
+    let x=await zip.file(p).async('string');x=patchValues(x,ed,name!==an.contact?.name);
     zip.file(p,x);
    }
    tpl=await zip.generateAsync({type:'uint8array'});
   }
-  bytes=await W.build(tpl,'xlsx',plan,{replace:pairs.length?replace:null,extraSheets});
+  bytes=await W.build(tpl,'xlsx',plan,{replace:pairs.length&&!an.contact?replace:null,extraSheets});
  }else{
   // образец не .xlsx: сложение выводим строками
   for(const g of an.groups)if(g.mode==='sum'){
