@@ -74,6 +74,7 @@ function readBook(name,buffer){
  }
  const sheets=wb.SheetNames.map(sn=>{
   const ws=wb.Sheets[sn];const grid=[],formulas=[];
+  if(!ws)throw Error('Не удалось прочитать лист «'+sn+'» из «'+name+'». Проверьте исходный файл.');
   for(const k in ws){
    if(k[0]==='!')continue;
    const a=XLSX.utils.decode_cell(k),c=ws[k];

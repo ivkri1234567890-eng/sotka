@@ -49,47 +49,158 @@ function contactColumns(sheet){
   if(!row)continue;
   const heads=Array.from(row,v=>normH(v||''));
   const cols=[heads.indexOf('должность'),heads.findIndex(v=>v.replace(/ /g,'')==='фио'),heads.findIndex(v=>/^(номер )?телефон(а)?$/.test(v))];
-  const vin=heads.findIndex(v=>v==='вин'||v==='vin');
-  const total=heads.indexOf('итог');
-  if(cols.every(c=>c>=0)&&vin>0&&total>=0)return {r,cols,keys:[vin-1,vin,total]};
+  const vin=heads.findIndex(v=>v==='вин'||v==='vin'||v==='vin номер');
+  const recipient=heads.findIndex(v=>/^(грузополучатель|получатель(?: ам| автомобиля)?|контрагент|клиент|покупатель)$/.test(v));
+  if(cols.filter(c=>c>=0).length>=2&&(vin>=0||recipient>=0))return {r,cols,vin,recipient};
  }
  return null;
 }
 
+const contactHeaders=['Получатель','ВИН','Должность','ФИО','Телефон'];
+
+function collectionHeader(sheet){
+ for(const [r,row] of sheet.grid.slice(0,60).entries()){
+  if(!row)continue;
+  const names=Array.from(row,value=>filled(value)?String(value):'');
+  const keys=names.map(name=>{
+   const key=normH(name);
+   if(/^(получатель(?: ам| автомобиля)?|грузополучатель|контрагент|клиент)$/.test(key))return 'получатель';
+   if(/^(вин|vin|vin номер|vin код)$/.test(key))return 'вин';
+   if(/^(должность|должность контакта)$/.test(key))return 'должность';
+   if(key.replace(/ /g,'')==='фио'||/^(фио контакта|имя контакта|контактное лицо)$/.test(key))return 'фио';
+   if(/^(номер телефона|телефон(?: контакта| мобильный)?|мобильный телефон|тел)$/.test(key))return 'телефон';
+   return key;
+  });
+  const contacts=keys.map((key,i)=>['должность','фио','телефон'].includes(key)?i:-1).filter(i=>i>=0);
+  if(contacts.length&&(contacts.length>=2||keys.includes('получатель')||keys.includes('вин')))
+   return {r,names,keys,contacts};
+ }
+ return null;
+}
+
+function collectionSheets(book){
+ return book.sheets.map(sheet=>({sheet,header:collectionHeader(sheet)})).filter(x=>x.header);
+}
+
+async function collectContacts(an,opt){
+ const headers=new Map(contactHeaders.map(name=>[normH(name),name]));
+ const records=[],issues=[...(opt.readWarnings||[])],counts=[];
+ for(const file of an.files){
+  const matches=collectionSheets(file.book);
+  if(!matches.length){
+   issues.push({level:'warn',text:'«'+file.name+'»: не найдена таблица с колонками контактов.'});
+   counts.push([file.name,'',0,0,'Шапка не распознана']);
+   continue;
+  }
+  for(const {sheet,header} of matches){
+   const columns=header.keys.slice();
+   const seen=new Set();
+   columns.forEach((key,c)=>{
+    if(!key)return;
+    let unique=key;
+    for(let i=2;seen.has(unique);i++)unique=key+' ('+i+')';
+    seen.add(unique);columns[c]=unique;
+    if(!headers.has(unique))headers.set(unique,unique===key?header.names[c]:header.names[c]+unique.slice(key.length));
+   });
+   let taken=0,blank=0;
+   for(let r=header.r+1;r<sheet.grid.length;r++){
+    const row=sheet.grid[r];
+    if(!row?.some(filled))continue;
+    if(!header.contacts.some(c=>filled(row[c]))){blank++;continue;}
+    const values=new Map();
+    columns.forEach((key,c)=>{
+     if(key&&filled(row[c]))values.set(key,key==='телефон'||key==='вин'?String(row[c]):row[c]);
+    });
+    records.push({values,source:[file.name,sheet.name,r+1]});
+    taken++;
+   }
+   counts.push([file.name,sheet.name,taken,blank,taken?'':'Нет заполненных контактов']);
+  }
+ }
+ if(!records.length)throw Error('Во всех распознанных таблицах поля контактов пусты.');
+ const keys=[...headers.keys()];
+ const zip=W.blankBook();
+ const table=(head,data,S,widths)=>({widths,freeze:1,filter:'A1:'+colS(head.length-1)+(data.length+1),
+  rows:[{cells:head.map(v=>({v,s:S.head}))},...data.map(row=>({cells:row.map(v=>({v}))}))]});
+ await W.putSheet(zip,'Контакты',S=>table([...headers.values(),'Исходный файл','Исходный лист','Исходная строка'],
+  records.map(record=>[...keys.map(k=>record.values.get(k)),...record.source]),S,
+  [...keys.map(()=>22),32,22,18]));
+ await W.putSheet(zip,'Сверка',S=>table(['Файл','Лист','Перенесено','Без контактов','Примечание'],
+  counts,S,[35,22,15,17,28]));
+ const bytes=await zip.generateAsync({type:'uint8array',compression:'DEFLATE'});
+ await validateWorkbook(bytes);
+ const partial=issues.length>0;
+ return {name:partial?'Контакты_частичный_свод.xlsx':'Контакты_свод.xlsx',bytes,issues,partial,rows:records.length};
+}
+
+function contactRows(sheet,header,useVin,useRecipient){
+ const keys=new Map();
+ const rows=[];
+ for(let r=header.r+1;r<sheet.grid.length;r++){
+  const cells=sheet.grid[r]||[];
+  const vin=useVin?norm(cells[header.vin]):'';
+  const recipient=useRecipient?norm(cells[header.recipient]):'';
+  const key=vin||recipient?JSON.stringify([vin,recipient]):null;
+  const row={r,cells,key};
+  rows.push(row);
+  if(key){
+   if(!keys.has(key))keys.set(key,[]);
+   keys.get(key).push(row);
+  }
+ }
+ return {rows,keys};
+}
+
 function contactEdits(files,refIdx,base,header,issues){
  const edits=new Map();
- const conflicts=new Map();
+ const conflicts=new Set();
+ const origins=new Map();
+ const warn=text=>issues.push({level:'warn',text});
  for(const [i,file] of files.entries()){
   if(i===refIdx)continue;
   const source=file.book.sheets.find(sh=>normH(sh.name)===normH(base.name));
   const h=source&&contactColumns(source);
-  if(!h)throw Error('«'+file.name+'»: на листе «'+base.name+'» не найдены колонки контактов.');
-  for(let r=header.r+1, sr=h.r+1;r<base.grid.length||sr<source.grid.length;r++,sr++){
-   const a=base.grid[r]||[],b=source.grid[sr]||[];
-   if(header.keys.some((c,k)=>norm(a[c])!==norm(b[h.keys[k]]))){
-    throw Error('«'+file.name+'»: на листе «'+base.name+'» строки формы расходятся (строка '+(sr+1)+'). Проверьте порядок строк и исходный шаблон.');
+  if(!h){
+   warn('«'+file.name+'»: лист «'+base.name+'» отсутствует или в нём не распознаны ключ и контакты.');
+   continue;
+  }
+  const useVin=header.vin>=0&&h.vin>=0;
+  const useRecipient=header.recipient>=0&&h.recipient>=0;
+  const target=contactRows(base,header,useVin,useRecipient);
+  const input=contactRows(source,h,useVin,useRecipient);
+  let matched=0,skipped=0;
+  for(const row of input.rows){
+   if(!h.cols.some(c=>filled(row.cells[c])))continue;
+   const location='«'+file.name+'», «'+source.name+'», строка '+(row.r+1);
+   const candidates=target.keys.get(row.key)||[];
+   if(!row.key||input.keys.get(row.key).length!==1||candidates.length!==1){
+    skipped++;
+    warn(location+': '+(!row.key?'пустой или несовместимый ключ':!candidates.length?'строки с таким ключом нет в основе':'ключ повторяется')+'.');
+    continue;
    }
-  }
-  for(let r=header.r+1;r<base.grid.length;r++){
-   const a=base.grid[r]||[],b=source.grid[r-header.r+h.r]||[];
-   if(!header.keys.some(c=>filled(a[c])))continue;
+   const dest=candidates[0], r=dest.r+1;
+   matched++;
+   const pending=edits.get(r)||new Map();
+   const refs=origins.get(r)||new Map();
    header.cols.forEach((c,k)=>{
-    const v=b[h.cols[k]];
-    if(!filled(v))return;
-    const row=edits.get(r+1)||new Map();
-    const current=filled(a[c])?a[c]:row.get(c);
-    if(!filled(current)&&!base.formulas[r]?.[c]){row.set(c,String(v));edits.set(r+1,row);}
-    else if(String(current)!==String(v)){
-     if(!conflicts.has(r+1))conflicts.set(r+1,new Set());
-     conflicts.get(r+1).add(c);
+    const v=row.cells[h.cols[k]];
+    if(c<0||!filled(v))return;
+    const current=filled(dest.cells[c])?dest.cells[c]:pending.get(c);
+    if(filled(current)&&norm(current)===norm(v))return;
+    if(filled(current)||base.formulas[dest.r]?.[c]){
+     conflicts.add(r);
+     warn(location+': конфликт в '+colS(c)+' строки '+r+' основы'+(refs.has(c)?' с '+refs.get(c):'')+'.');
+     return;
     }
+    pending.set(c,String(v));
+    refs.set(c,location);
    });
+   if(pending.size){edits.set(r,pending);origins.set(r,refs);}
   }
+  issues.push({level:'info',text:'«'+file.name+'»: строк с контактами сопоставлено '+matched+', без однозначной пары '+skipped+'.'});
  }
- for(const [r,cols] of conflicts){
-  for(const c of cols)edits.get(r)?.delete(c);
-  issues.push({level:'warn',text:'«'+base.name+'», строка '+r+': разные значения в '+[...cols].map(colS).join(', ')+'. Проверьте по исходникам.'});
- }
+ for(const r of conflicts)edits.delete(r);
+ if(conflicts.size)issues.push({level:'info',text:'Строк основы с конфликтами: '+conflicts.size+'. В этих строках сохранены поля основы.'});
  return edits;
 }
 
@@ -98,7 +209,7 @@ function analyze(items,refIdx){
  refIdx=refIdx||0;
  const files=items.map(it=>({name:it.name,book:it.book,tables:tablesOf(it.book)}));
  const ref=files[refIdx];
- if(!ref||(!ref.tables.length&&!ref.book.sheets.some(contactColumns)))throw Error('В первом файле не нашлось таблицы.');
+ if(!ref||(!ref.tables.length&&!files.some(f=>collectionSheets(f.book).length)))throw Error('В первом файле не нашлось таблицы.');
  const groups=[];const notes=[];
  const contact=ref.book.kind==='xlsx'&&ref.book.sheets.find(contactColumns);
  if(contact)notes.push({level:'info',text:'Лист «'+contact.name+'»: контакты переносятся из копий той же формы. Остальные листы берутся из книги-основы. Расхождения указываются в сверке.'});
@@ -136,7 +247,7 @@ function analyze(items,refIdx){
   groups.push({rt,parts,mode:auto,auto,overlap,textCols,keyNums,meas,title:rt.sh.name+(rt.tb.block?' (таблица '+rt.tb.block+')':'')});
  }
  const toks=nameTokens(files.map(f=>f.name));
- return {files,refIdx,groups,notes,tokens:toks,contact};
+ return {files,refIdx,groups,notes,tokens:toks,contact,canCollect:files.some(f=>collectionSheets(f.book).length)};
 }
 
 /* ---------- сложение «в ячейки» первого файла ---------- */
@@ -157,7 +268,7 @@ function patchValues(xml,edits,recalculate){
  return xml.replace(/(<sheetData\b[^>]*>)([\s\S]*?)(<\/sheetData>)/,(m,a,sd,b)=>{
   const rows=parseRowsXml(sd);
   const out=rows.map(row=>{
-   const e=edits.get(row.r);
+   const e=new Map(edits.get(row.r));
    const cells=row.cells.map(c=>{
     let x=c.raw;
     if(recalculate&&/<f\b/.test(c.inner))x=x.replace(/<v>[\s\S]*?<\/v>/,''); // формулы пересчитает Excel
@@ -180,21 +291,16 @@ function fileTotals(t,cm,meas){
 
 async function build(an,opt){
  opt=opt||{};
+ if(opt.collectContacts)return collectContacts(an,opt);
  const ref=an.files[an.refIdx];
  const refTok=an.tokens[an.refIdx]||[];
  const label=i=>{const t=an.tokens[i];return t&&t.length?t.join(' '):an.files[i].name.replace(/\.[^.]+$/,'');};
- const allLab=an.files.map((f,i)=>label(i));
- const joined=allLab.length<=4?allLab.join(', '):'сводно, '+allLab.length+' файлов';
- const pairs=refTok.map(t=>({from:t,to:joined}));
- // «Абакумов Андрей Сергеевич», «Абакумов А.С.» — заменяем вместе с именем и отчеством
- const reTok=refTok.length?new RegExp('('+refTok.map(t=>t.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')).join('|')+')(?:\\s+[А-ЯЁ]\\.\\s?[А-ЯЁ]\\.|(?:\\s+[А-ЯЁ][а-яё]+){1,2}(?=$|[\\s,.;:)»"]))?','g'):null;
- const replace=t=>reTok?t.replace(reTok,joined):t;
  const issues=an.notes.slice();
  const plan=[];const sumEdits=new Map();
  if(an.contact){
   const header=contactColumns(an.contact);
   const edits=contactEdits(an.files,an.refIdx,an.contact,header,issues);
-  sumEdits.set(an.contact.name,edits);
+  if(edits.size)sumEdits.set(an.contact.name,edits);
   issues.push({level:'info',text:'«'+an.contact.name+'»: заполнено ячеек — '+[...edits.values()].reduce((n,row)=>n+row.size,0)+'.'});
  }
  const check=[];
@@ -225,7 +331,7 @@ async function build(an,opt){
    const totalR=rt.tb.rows.find(x=>x.kind==='total');
    const cols=prof.cols.map(col=>{
     if(col.formula)return {c:col.c,name:col.name,role:'formula',tpl:(rt.sh.formulas[firstData.r]||[])[col.c]||'',tplRow:firstData.r+1};
-    if(col.type==='number'){let k=0;col.vals.forEach((v,j)=>{if(toNum(v)===j+1)k++;});if(prof.n>=2&&k>=0.9*prof.n)return {c:col.c,name:col.name,role:'rownum'};}
+    if(col.type==='number'&&(/^(номер строки|номер по порядку|по порядку|п п|номер п п|no)$/.test(normH(col.name))||/^\s*№\s*$/.test(col.name))){let k=0;col.vals.forEach((v,j)=>{if(toNum(v)===j+1)k++;});if(prof.n>=2&&k>=0.9*prof.n)return {c:col.c,name:col.name,role:'rownum'};}
     return {c:col.c,name:col.name,role:'dim'};
    });
    const srcC=opt.sourceCol?rt.tb.c1+1:null;
@@ -252,7 +358,11 @@ async function build(an,opt){
   check.push({g,meas,rows:g.parts.map(p=>({file:an.files[p.f].name,rows:rowsOf(p.t,['data']).length,tot:fileTotals(p.t,p.cm,meas)}))});
  }
  let bytes;
- const extraSheets=opt.check===false?[]:[{name:'Сверка',build:S=>checkSheet(check,an,issues,S)}];
+ const usedNames=new Set(ref.book.sheets.map(sh=>norm(sh.name)));
+ let checkName='Сверка';
+ for(let i=2;usedNames.has(norm(checkName));i++)checkName='Сверка '+i;
+ const partial=issues.some(i=>i.level==='warn');
+ const extraSheets=opt.check===false&&!partial?[]:[{name:checkName,build:S=>checkSheet(check,an,issues,S)}];
  if(ref.book.kind==='xlsx'){
   let tpl=ref.book.bytes;
   if(sumEdits.size){
@@ -266,7 +376,7 @@ async function build(an,opt){
    }
    tpl=await zip.generateAsync({type:'uint8array'});
   }
-  bytes=await W.build(tpl,'xlsx',plan,{replace:pairs.length&&!an.contact?replace:null,extraSheets});
+  bytes=await W.build(tpl,'xlsx',plan,{extraSheets});
  }else{
   // образец не .xlsx: сложение выводим строками
   for(const g of an.groups)if(g.mode==='sum'){
@@ -276,16 +386,55 @@ async function build(an,opt){
   }
   bytes=await W.build(null,ref.book.kind,plan,{extraSheets});
  }
+ await validateWorkbook(bytes);
+ const contactPlan=an.contact&&sumEdits.get(an.contact.name);
+ if(contactPlan){
+  const actual=XLSX.read(bytes,{type:'array',sheets:[an.contact.name]}).Sheets[an.contact.name];
+  for(const [r,cols] of contactPlan)for(const [c,v] of cols){
+   const ref=colS(c)+r;
+   if(actual?.[ref]?.v!==v)throw Error('Ошибка сверки XLSX: не перенесена ячейка '+ref+' листа «'+an.contact.name+'».');
+  }
+ }
  let name=ref.name.replace(/\.(xls|csv)$/i,'.xlsx');for(const t of refTok)name=name.split(t).join('Свод');
  if(name===ref.name.replace(/\.(xls|csv)$/i,'.xlsx'))name='Свод — '+name;
  if(!/\.xlsx$/i.test(name))name+='.xlsx';
  name=name.replace(/[\\/:*?"<>|]+/g,' ');
  const rowsTotal=check.reduce((a,c)=>a+(c.g.mode==='sum'?rowsOf(c.g.rt,['data']).length:c.rows.reduce((x,y)=>x+y.rows,0)),0);
- return {name,bytes,issues,check,rows:rowsTotal};
+ return {name,bytes,issues,check,partial,rows:an.contact?contactRows(an.contact,contactColumns(an.contact),true,true).keys.size:rowsTotal};
 }
+async function validateWorkbook(bytes){
+ const zip=await JSZip.loadAsync(bytes);
+ const parser=new DOMParser();
+ const read=async path=>{
+  const file=zip.file(path);
+  if(!file)throw Error('Ошибка проверки XLSX: отсутствует '+path+'.');
+  const doc=parser.parseFromString(await file.async('string'),'application/xml');
+  if(doc.getElementsByTagNameNS('http://www.mozilla.org/newlayout/xml/parsererror.xml','parsererror').length)
+   throw Error('Ошибка проверки XLSX: повреждён XML в '+path+'. Свод недоступен для скачивания.');
+  return doc;
+ };
+ const shared=zip.file('xl/sharedStrings.xml');
+ const stringCount=shared?(await read(shared.name)).documentElement.getElementsByTagNameNS('*','si').length:0;
+ for(const path of Object.keys(zip.files)){
+  if(!/\.(xml|rels)$/i.test(path)||path===shared?.name)continue;
+  const doc=await read(path);
+  if(doc.documentElement.localName!=='worksheet')continue;
+  const cells=new Set();
+  for(const c of doc.getElementsByTagNameNS('*','c')){
+   const ref=c.getAttribute('r');
+   if(cells.has(ref))throw Error('Ошибка проверки XLSX: повтор ячейки '+ref+' в '+path+'.');
+   cells.add(ref);
+   if(c.getAttribute('t')!=='s')continue;
+   const value=c.getElementsByTagNameNS('*','v')[0]?.textContent.trim();
+   if(!/^\d+$/.test(value??'')||Number(value)>=stringCount)
+    throw Error('Ошибка проверки XLSX: неверная ссылка на текст в '+path+', ячейка '+ref+'.');
+  }
+ }
+}
+
 function checkSheet(check,an,issues,S){
  const rows=[];const C=(v,s)=>({v,s});
- rows.push({cells:[C('Сверка объединения',S.title)]});
+ rows.push({cells:[C(issues.some(i=>i.level==='warn')?'Сверка объединения — частичный свод':'Сверка объединения',S.title)]});
  rows.push({cells:[C('Файлов: '+an.files.length+'. Основа оформления: «'+an.files[an.refIdx].name+'».',null)]});
  rows.push({cells:[]});
  let w=[34,12];
@@ -307,7 +456,8 @@ function checkSheet(check,an,issues,S){
 function ui(){
  const $=id=>document.getElementById(id);
  if(!$('mgView'))return;
- let items=[],an=null,res=null,refIdx=0;
+ let items=[],an=null,res=null,refIdx=0,collectContactsMode=true;
+ const readWarnings=new Map();
  const view=$('obrazecView');
  const setMode=m=>{view.classList.toggle('mg-mode',m==='merge');$('segObrazec').setAttribute('aria-pressed',m!=='merge');$('segMerge').setAttribute('aria-pressed',m==='merge');};
  $('segObrazec').onclick=()=>setMode('obrazec');$('segMerge').onclick=()=>setMode('merge');
@@ -315,9 +465,10 @@ function ui(){
   $('mgStatus').textContent='Читаю файлы…';
   for(const f of list){
    try{
+    readWarnings.delete(f.name);
     if(/\.zip$/i.test(f.name)){const z=await JSZip.loadAsync(await f.arrayBuffer());for(const e of Object.values(z.files)){if(e.dir||!/\.(xlsx|xlsm|xls|csv)$/i.test(e.name)||/(^|\/)(~\$|__MACOSX)/.test(e.name))continue;const n=e.name.split('/').pop();items=items.filter(x=>x.name!==n);items.push({name:n,book:R.readBook(n,await e.async('arraybuffer'))});}}
     else{items=items.filter(x=>x.name!==f.name);items.push({name:f.name,book:R.readBook(f.name,await f.arrayBuffer())});}
-   }catch(e){$('mgStatus').textContent='«'+f.name+'»: '+(e.message||e);}
+   }catch(e){readWarnings.set(f.name,{level:'warn',text:'«'+f.name+'»: '+(e.message||e)});}
    await new Promise(r=>setTimeout(r));
   }
   refIdx=Math.min(refIdx,Math.max(0,items.length-1));
@@ -325,7 +476,7 @@ function ui(){
  }
  function reanalyze(){
   res=null;$('mgResult').hidden=true;
-  if(items.length<2){an=null;render();$('mgStatus').textContent=items.length?'Добавьте ещё файлы той же формы.':'';return;}
+  if(items.length<2){an=null;render();$('mgStatus').textContent=[items.length?'Добавьте ещё файлы той же формы.':'',...[...readWarnings.values()].map(i=>i.text)].filter(Boolean).join('\n');return;}
   try{an=analyze(items,refIdx);$('mgStatus').textContent='';}catch(e){an=null;$('mgStatus').textContent=e.message||String(e);}
   render();
  }
@@ -335,7 +486,7 @@ function ui(){
    const li=document.createElement('li');li.className=i===refIdx?'role-sample':'role-both';
    const d=document.createElement('div');const b=document.createElement('b');b.textContent=it.name;const sm=document.createElement('small');
    const g=an&&an.groups[0];const part=g&&g.parts.find(p=>p.f===i);
-   sm.textContent=(i===refIdx?'основа оформления · ':'')+(part?'строк: '+rowsOf(part.t,['data']).length:an?'не подходит к форме':'');
+   sm.textContent=(i===refIdx?'основа оформления · ':'')+(part?'строк: '+rowsOf(part.t,['data']).length:an?.contact?'· проверка по ключу при сборке':an?'не подходит к форме':'');
    d.append(b,sm);
    const r=document.createElement('div');r.style.cssText='display:flex;gap:6px';
    if(i!==refIdx){const m=document.createElement('button');m.type='button';m.className='mini secondary';m.textContent='Сделать основой';m.onclick=()=>{refIdx=i;reanalyze();};r.append(m);}
@@ -345,7 +496,17 @@ function ui(){
   const box=$('mgGroups');box.replaceChildren();
   $('mgOptions').hidden=!an;$('mgRun').disabled=!an;
   if(!an)return;
-  for(const g of an.groups){
+  if(an.canCollect){
+   const mode=document.createElement('select');
+   mode.setAttribute('aria-label','Способ сборки контактов');
+   mode.add(new Option('Собрать заполненные контакты в список','collect'));
+   mode.add(new Option('Использовать форму книги-основы','base'));
+   mode.value=collectContactsMode?'collect':'base';
+   mode.onchange=()=>{collectContactsMode=mode.value==='collect';res=null;$('mgResult').hidden=true;render();};
+   box.append(mode);
+  }
+  const collecting=an.canCollect&&collectContactsMode;
+  for(const g of collecting?[]:an.groups){
    const p=document.createElement('div');p.style.marginTop='10px';
    const h=document.createElement('b');h.textContent=g.title;p.append(h);
    const sel=document.createElement('select');sel.setAttribute('aria-label','Способ объединения для '+g.title);
@@ -364,9 +525,10 @@ function ui(){
    }
    box.append(p);
   }
-  const stack=an.groups.some(g=>g.mode==='stack');
+  const stack=!collecting&&an.groups.some(g=>g.mode==='stack');
   $('mgSrcBox').hidden=!stack;$('mgPerBox').hidden=!stack;
-  const n=an.notes.length;$('mgNotes').textContent=n?an.notes.map(x=>'⚠️ '+x.text).join('\n'):'';
+  const notes=(collecting?[]:an.notes).concat([...readWarnings.values()]);
+  $('mgNotes').textContent=notes.map(x=>(x.level==='warn'?'⚠️ ':'')+x.text).join('\n');
  }
  $('mgFiles').onchange=()=>{const fs=[...$('mgFiles').files];$('mgFiles').value='';add(fs);};
  const drop=$('mgDrop');
@@ -374,13 +536,13 @@ function ui(){
  ['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('over');}));
  drop.addEventListener('drop',ev=>add([...ev.dataTransfer.files]));
  $('mgRun').onclick=async()=>{
-  if(!an)return;$('mgRun').disabled=true;$('mgStatus').textContent='Объединяю…';
+  if(!an)return;res=null;$('mgResult').hidden=true;$('mgRun').disabled=true;$('mgStatus').textContent='Объединяю…';
   await new Promise(r=>setTimeout(r,20));
   try{
-   res=await build(an,{sourceCol:$('mgSrc').checked,perFile:$('mgPer').checked,check:$('mgCheck').checked});
+   res=await build({...an,notes:an.notes.concat([...readWarnings.values()])},{collectContacts:an.canCollect&&collectContactsMode,readWarnings:[...readWarnings.values()],sourceCol:$('mgSrc').checked,perFile:$('mgPer').checked,check:$('mgCheck').checked});
    $('mgResult').hidden=false;$('mgStatus').textContent='';
-   $('mgSum').textContent='Готово: «'+res.name+'». Файлов: '+an.files.length+', строк: '+res.rows+'.'+(res.issues.length?'\n'+res.issues.map(i=>'• '+i.text).join('\n'):'');
-   $('mgSave').textContent='Скачать «'+res.name+'»';
+   $('mgSum').textContent=(res.partial?'Частичный свод: «':'Свод проверен: «')+res.name+'». Файлов: '+an.files.length+', строк: '+res.rows+'.'+(res.issues.length?'\n'+res.issues.map(i=>'• '+i.text).join('\n'):'');
+   $('mgSave').textContent=(res.partial?'Скачать частичный свод «':'Скачать «')+res.name+'»';
    $('mgResult').scrollIntoView({behavior:'smooth',block:'nearest'});
   }catch(e){$('mgStatus').textContent=e.message||String(e);console.error(e);}
   finally{$('mgRun').disabled=false;}
