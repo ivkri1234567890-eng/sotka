@@ -5,6 +5,14 @@ const R=window.ObrazecRead;
 const {DV,MON}=R;
 const esc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 const unesc=s=>s.replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'").replace(/&#(\d+);/g,(m,d)=>String.fromCodePoint(+d)).replace(/&#x([0-9a-f]+);/gi,(m,h)=>String.fromCodePoint(parseInt(h,16))).replace(/&amp;/g,'&');
+// Restrict replacements to text nodes. An empty <t/> must not consume the next string.
+function replaceText(xml,replace){
+ return xml.replace(/(<t(?=[\s>])(?:\s[^<>]*?)?>)([^<]*)(<\/t>)/g,(whole,open,text,close)=>{
+  const original=unesc(text);
+  const next=replace(original);
+  return original===next?whole:open+esc(next)+close;
+ });
+}
 const colN=s=>{let n=0;for(const ch of s)n=n*26+ch.charCodeAt(0)-64;return n-1;};
 const colS=n=>XLSX.utils.encode_col(n);
 
@@ -166,7 +174,7 @@ function patchSheet(xml,sheetName,list,fgrid,replace){
    }
   }
   if(isTotal&&ob.rc.total&&ob.rc.total.cols[c.col]==='sum'&&ob.res.totalRow)return cellXml(ref,styleOf(c.attrs),ob.res.totalRow.vals[c.col],null);
-  if(replace&&/t="inlineStr"/.test(attrs))inner=inner.replace(/(<t\b[^>]*>)([\s\S]*?)(<\/t>)/g,(m,a,t,b)=>a+esc(replace(unesc(t)))+b);
+  if(replace&&/t="inlineStr"/.test(attrs))inner=replaceText(inner,replace);
   return inner?'<c'+attrs+'>'+inner+'</c>':'<c'+attrs+'/>';
  }
  // дополнительные ячейки шапки (например, новая колонка «Источник»)
@@ -365,9 +373,9 @@ async function build(template,templateKind,plan,opt){
    if(!p||!zip.file(p))continue;
    let xml=await zip.file(p).async('string');let ch=false;
    for(const g of geos){if(g.sheet===name)continue;
-    xml=xml.replace(/<f\b([^>]*)>([\s\S]*?)<\/f>/g,(m,a,f)=>{const nf=esc(adjustFormula(unesc(f),name,g.sheet,g.geo,null));if(nf!==f)ch=true;return '<f'+a+'>'+nf+'</f>';});
+    xml=xml.replace(/<f(?=[\s>])((?:\s[^<>]*?)?)>([^<]*)<\/f>/g,(m,a,f)=>{const nf=esc(adjustFormula(unesc(f),name,g.sheet,g.geo,null));if(nf!==f)ch=true;return '<f'+a+'>'+nf+'</f>';});
    }
-   if(opt.replace&&!geos.some(g=>g.sheet===name)){const nx=xml.replace(/(<is>[\s\S]*?<t\b[^>]*>)([\s\S]*?)(<\/t>)/g,(m,a,t,b)=>a+esc(opt.replace(unesc(t)))+b);if(nx!==xml){xml=nx;ch=true;}}
+   if(opt.replace&&!geos.some(g=>g.sheet===name)){const nx=xml.replace(/<is(?:\s[^<>]*)?>[\s\S]*?<\/is>/g,is=>replaceText(is,opt.replace));if(nx!==xml){xml=nx;ch=true;}}
    if(ch)zip.file(p,xml);
   }
   // таблицы, рисунки и диаграммы листов
@@ -386,7 +394,7 @@ async function build(template,templateKind,plan,opt){
    if(/^xl\/pivotCache\/pivotCacheDefinition\d+\.xml$/.test(p)){let x=await zip.file(p).async('string');for(const g of geos)x=x.replace(new RegExp('(<worksheetSource\\b[^>]*?ref=")([^"]+)("[^>]*?sheet="'+esc(g.sheet)+'")'),(m,a,r,b)=>a+adjustSqref(r,g.geo,false)+b);if(!/refreshOnLoad=/.test(x))x=x.replace(/<pivotCacheDefinition\b/,'<pivotCacheDefinition refreshOnLoad="1"');zip.file(p,x);}
   }
   // именованные диапазоны, пересчёт при открытии, без устаревшей цепочки вычислений
-  wb=wb.replace(/(<definedName\b[^>]*>)([\s\S]*?)(<\/definedName>)/g,(m,a,f,b)=>{let x=unesc(f);for(const g of geos)x=adjustFormula(x,null,g.sheet,g.geo,null);return a+esc(x)+b;});
+  wb=wb.replace(/(<definedName(?=[\s>])(?:\s[^<>]*?)?>)([^<]*)(<\/definedName>)/g,(m,a,f,b)=>{let x=unesc(f);for(const g of geos)x=adjustFormula(x,null,g.sheet,g.geo,null);return a+esc(x)+b;});
   if(/<calcPr\b/.test(wb))wb=wb.replace(/<calcPr\b([^>]*?)\s*fullCalcOnLoad="[^"]*"/,'<calcPr$1').replace(/<calcPr\b/,'<calcPr fullCalcOnLoad="1"');
   else{const at=wb.search(/<(oleSize|customWorkbookViews|pivotCaches|smartTagPr|smartTagTypes|webPublishing|fileRecoveryPr|webPublishObjects|extLst)\b|<\/workbook>/);wb=wb.slice(0,at)+'<calcPr fullCalcOnLoad="1"/>'+wb.slice(at);}
   zip.file('xl/workbook.xml',wb);
@@ -397,7 +405,7 @@ async function build(template,templateKind,plan,opt){
   }
   if(opt.replace&&zip.file('xl/sharedStrings.xml')){
    let ss=await zip.file('xl/sharedStrings.xml').async('string');
-   ss=ss.replace(/(<t\b[^>]*>)([\s\S]*?)(<\/t>)/g,(m,a,t,b)=>a+esc(opt.replace(unesc(t)))+b);
+   ss=replaceText(ss,opt.replace);
    zip.file('xl/sharedStrings.xml',ss);
   }
  }else{
