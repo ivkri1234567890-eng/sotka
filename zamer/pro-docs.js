@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.4-web-20261212.2';
+  const RELEASE='3.8.5-web-20261215.1';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -435,6 +435,7 @@
       if(g.gap>.002)warnings.push(r.name+': незамкнутость '+Math.round(g.gap*1000)+' мм, черновой контур');
       if(!closedOk(ProSheets.contourOf(m)))errors.push(r.name+': самопересечение контура');
       for(const [i,e] of m.edges.entries()){const ops=m.openings.filter(o=>o.edge===i).sort((a,b)=>a.offset-b.offset);for(let j=1;j<ops.length;j++)if(ops[j].offset<ops[j-1].offset+ops[j-1].w-.001)errors.push(r.name+': проёмы пересекаются на стене '+(i+1));}
+      if(r.sketchAngles)warnings.push(r.name+': углы рассчитаны по эскизу, уточните диагонали');
       if(m.diagonals.some(d=>d.conflict))warnings.push(r.name+': невязка диагонали '+proGeometry(r).gap+' мм — требует проверки');
       for(const o of m.openings){const e=m.edges[o.edge],z=o.type==='window'?o.sill:0;
         if(!e||!(o.w>0&&o.h>0&&o.offset>=0&&o.offset+o.w<=e.len+.001)){errors.push(r.name+': проём №'+(o.index+1)+' выходит за границы стены');continue;}
@@ -550,7 +551,7 @@
       'контрольные замеры непосредственно в местах их установки.'
     ];
     note.forEach((line,i)=>items.push({t:'text',x:30,y:218+i*4.7,s:line,size:3,color:'#333',layer:'TEXT'}));
-    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит. WEB 3.8.4 · 12.12.2026', size: 3, color: '#555', layer: 'TEXT' });
+    items.push({ t: 'text', x: 30, y: 272, s: 'Смета оформляется отдельно; стоимость работ и материалов в обмерные листы не входит. WEB 3.8.5 · 15.12.2026', size: 3, color: '#555', layer: 'TEXT' });
     return { w: PW, h: PH, items, meta: { kind: 'title' } };
   }
 

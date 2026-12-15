@@ -1,0 +1,300 @@
+/* 3.8.5-web-20261215.1 */
+'use strict';
+const FingerSketch = (() => {
+  const MIN_POINT_DISTANCE = 9;
+  const MAX_WALLS = 40;
+  const WIDTH = 360;
+  const HEIGHT = 300;
+  const TAU = 2 * Math.PI;
+  const distance = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const wrap = angle => ((angle + 3 * Math.PI) % TAU) - Math.PI;
+
+  // Simplify a finger stroke into corners using screen units.
+  function simplify(points) {
+    if (points.length < 3) return points;
+    const first = points[0], last = points.at(-1);
+    const dx = last[0] - first[0], dy = last[1] - first[1], length2 = dx * dx + dy * dy;
+    let farthest = 0, split = -1;
+    for (let i = 1; i < points.length - 1; i++) {
+      const [x, y] = points[i];
+      const t = length2 ? Math.max(0, Math.min(1, ((x - first[0]) * dx + (y - first[1]) * dy) / length2)) : 0;
+      const error = distance(points[i], [first[0] + dx * t, first[1] + dy * t]);
+      if (error > farthest) { farthest = error; split = i; }
+    }
+    return farthest <= 7 ? [first, last]
+      : [...simplify(points.slice(0, split + 1)).slice(0, -1), ...simplify(points.slice(split))];
+  }
+
+  function simplePolygon(points) {
+    const n = points.length;
+    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const sign = value => Math.abs(value) < 1e-9 ? 0 : Math.sign(value);
+    const inBox = (a, b, c) => [0, 1].every(i => c[i] >= Math.min(a[i], b[i]) - 1e-9 && c[i] <= Math.max(a[i], b[i]) + 1e-9);
+    let area = 0;
+    for (let i = 0; i < n; i++) {
+      const a = points[i], b = points[(i + 1) % n], previous = points[(i + n - 1) % n];
+      area += a[0] * b[1] - b[0] * a[1];
+      if (distance(a, b) < 1e-7 || (!sign(cross(previous, a, b)) &&
+          (a[0] - previous[0]) * (b[0] - a[0]) + (a[1] - previous[1]) * (b[1] - a[1]) < 0)) return 0;
+      for (let j = i + 2; j < n; j++) {
+        if (i === 0 && j === n - 1) continue;
+        const c = points[j], d = points[(j + 1) % n];
+        const ac = sign(cross(a, b, c)), ad = sign(cross(a, b, d));
+        const ca = sign(cross(c, d, a)), cb = sign(cross(c, d, b));
+        if ((ac * ad < 0 && ca * cb < 0) || (!ac && inBox(a, b, c)) || (!ad && inBox(a, b, d)) ||
+            (!ca && inBox(c, d, a)) || (!cb && inBox(c, d, b))) return 0;
+      }
+    }
+    return area / 2;
+  }
+
+  function wallLength(raw) {
+    const value = raw.trim();
+    if (!/^\d{1,5}(?:[,.]\d{1,3})?$/.test(value)) return 0;
+    const metres = Number(value.replace(',', '.'));
+    return metres > 0 && metres <= 10000 ? metres : 0;
+  }
+
+  function buildWalls(points, lengths) {
+    if (points.length < 3 || points.length > MAX_WALLS || lengths.length !== points.length ||
+        lengths.some(length => !Number.isFinite(length) || length <= 0 || length > 10000)) return null;
+    const sketchArea = simplePolygon(points);
+    if (Math.abs(sketchArea) < 100) return null;
+    const perimeter = lengths.reduce((total, length) => total + length, 0);
+    if (2 * Math.max(...lengths) >= perimeter) return null;
+
+    const headings = points.map(([x, y], i) => {
+      const next = points[(i + 1) % points.length];
+      return Math.atan2(next[1] - y, next[0] - x);
+    });
+    // Snap nearly perpendicular walls relative to the first drawn wall.
+    const axis = headings[0];
+    const initial = headings.map(heading => {
+      const snap = axis + Math.round((heading - axis) / (Math.PI / 2)) * (Math.PI / 2);
+      return Math.abs(wrap(heading - snap)) <= Math.PI / 18 ? snap : heading;
+    });
+    let fitted = initial.slice(), shape;
+    for (let iteration = 0; iteration < 40; iteration++) {
+      let x = 0, y = 0, xx = 0, xy = 0, yy = 0;
+      shape = [];
+      const derivatives = fitted.map((angle, i) => {
+        shape.push([x, y]);
+        const dx = lengths[i] * Math.cos(angle), dy = lengths[i] * Math.sin(angle);
+        x += dx; y += dy;
+        xx += dy * dy; xy -= dx * dy; yy += dx * dx;
+        return [-dy, dx];
+      });
+      if (Math.hypot(x, y) <= 0.0000001) {
+        if (Math.sign(simplePolygon(shape)) !== Math.sign(sketchArea)) return null;
+        for (let i = 0; i < points.length; i++) {
+          const prev = (i + points.length - 1) % points.length;
+          const drawnTurn = wrap(initial[i] - initial[prev]);
+          const fittedTurn = wrap(fitted[i] - fitted[prev]);
+          if (Math.abs(drawnTurn) >= Math.PI / 6 && Math.sign(fittedTurn) !== Math.sign(drawnTurn)) return null;
+        }
+        return {
+          drawingHeading: axis * 180 / Math.PI,
+          walls: lengths.map((len, i) => ({len, t: i ? wrap(fitted[i] - fitted[i - 1]) * 180 / Math.PI : 0}))
+        };
+      }
+      // Solve J Δθ = −gap with the smallest angle update. The wall lengths stay fixed.
+      const det = xx * yy - xy * xy;
+      if (det <= (xx + yy) ** 2 * 1e-12) return null;
+      const u = (xy * y - yy * x) / det, v = (xy * x - xx * y) / det;
+      fitted = fitted.map((angle, i) => {
+        const [dx, dy] = derivatives[i], step = dx * u + dy * v;
+        return angle + Math.max(-0.2, Math.min(0.2, step));
+      });
+      if (fitted.some((angle, i) => Math.abs(wrap(angle - initial[i])) > Math.PI / 4)) return null;
+    }
+    return null;
+  }
+  function install({app, project, room, navigation, header, redraw, geometry, save, onSaved, notify, escape}) {
+    const mode = new WeakMap(), drafts = new WeakMap();
+    let gesture;
+    const active = () => {
+      const r = room();
+      return navigation().view === 'room' && mode.get(project()) === 'finger' && r && !r.walls.length ? r : null;
+    };
+    function draft(r) {
+      if (!drafts.has(r)) drafts.set(r, {points: [], closed: false, values: [], error: ''});
+      return drafts.get(r);
+    }
+
+    function selector(p) {
+      const finger = mode.get(p) === 'finger';
+      return '<div class="card finger-choice" role="group" aria-label="Способ замера">' +
+        '<button type="button" class="chip" data-finger-mode="laser" aria-pressed="' + !finger + '">Дальномером</button>' +
+        '<button type="button" class="chip" data-finger-mode="finger" aria-pressed="' + finger + '">Нарисовать пальцем</button>' +
+        (finger ? '<p class="small muted">Выберите пустое помещение или добавьте новое. Готовые помещения появятся на вкладке «План».</p>' : '') + '</div>';
+    }
+
+    function boardMarkup(s, preview) {
+      const points = preview || s.points;
+      const path = points.map((p, i) => (i ? 'L' : 'M') + p.join(' ')).join(' ') + (s.closed ? ' Z' : '');
+      let walls = '<path d="' + path + '" fill="' + (s.closed ? 'var(--acc-soft)' : 'none') +
+        '" stroke="var(--acc)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>';
+      for (let i = 0; i < points.length - (s.closed ? 0 : 1); i++) {
+        const a = points[i], b = points[(i + 1) % points.length];
+        const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
+        walls += '<circle cx="' + x + '" cy="' + y + '" r="9" fill="var(--surface)"/>' +
+          '<text x="' + x + '" y="' + y + '" dy=".34em" text-anchor="middle" font-size="11" fill="var(--ink)">' + (i + 1) + '</text>';
+      }
+      for (const [i, [x, y]] of points.entries()) {
+        const endpoint = i === 0 || (!s.closed && i === points.length - 1);
+        walls += '<circle cx="' + x + '" cy="' + y + '" r="' + (endpoint ? 5 : 3) + '" fill="var(--acc)"/>';
+      }
+      return walls;
+    }
+
+    function editor(r) {
+      const s = draft(r);
+      return header(r.name) + '<div class="card finger-editor"><h3>Нарисовать пальцем</h3>' +
+        '<p class="small muted">Обведите стены помещения по кругу или ставьте углы касаниями. Чтобы продолжить линию, начните с последнего угла.</p>' +
+        '<svg data-finger-board aria-label="Эскиз помещения" viewBox="0 0 ' + WIDTH + ' ' + HEIGHT + '">' +
+        '<defs><pattern id="finger-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="var(--line)"/></pattern></defs>' +
+        '<rect width="100%" height="100%" fill="url(#finger-grid)"/><g data-finger-lines>' + boardMarkup(s) + '</g></svg>' +
+        '<div class="chips finger-actions"><button type="button" class="chip" data-finger-action="undo"' + (s.points.length ? '' : ' disabled') + '>Отменить</button>' +
+        '<button type="button" class="chip" data-finger-action="clear"' + (s.points.length ? '' : ' disabled') + '>Очистить</button>' +
+        '<button type="button" class="chip" data-finger-action="close"' + (s.closed || s.points.length < 3 ? ' disabled' : '') + '>Замкнуть контур</button></div>' +
+        (s.closed ? '<form data-finger-form><p class="small muted">Укажите длину каждой стены в метрах, например 3,245. Углы приблизительные. После сохранения их можно уточнить диагоналями.</p>' +
+          '<div class="grid2">' + s.points.map((_, i) => '<label class="f">Стена ' + (i + 1) + ', м<input data-finger-length="' + i +
+            '" inputmode="decimal" maxlength="9" autocomplete="off" value="' + escape(s.values[i] || '') + '"></label>').join('') + '</div>' +
+          '<button class="btn wide" type="submit">Сохранить помещение</button></form>' : '') +
+        '<p class="small danger" data-finger-error role="status">' + escape(s.error) + '</p></div>';
+    }
+
+    function finish(s) {
+      if (s.points.length < 3 || Math.abs(simplePolygon(s.points)) < 100) {
+        s.error = 'Нужны минимум три угла и контур без пересечений. Отмените последний угол или перерисуйте эскиз.';
+        return;
+      }
+      s.closed = true;
+    }
+
+    function point(event, board) {
+      const rect = board.getBoundingClientRect();
+      return [
+        Math.max(4, Math.min(WIDTH - 4, (event.clientX - rect.left) * WIDTH / rect.width)),
+        Math.max(4, Math.min(HEIGHT - 4, (event.clientY - rect.top) * HEIGHT / rect.height))
+      ];
+    }
+
+    app.addEventListener('pointerdown', event => {
+      const board = event.target.closest('[data-finger-board]'), r = active();
+      if (!board || !r || !event.isPrimary || event.button !== 0 || draft(r).closed) return;
+      gesture = {id: event.pointerId, board, r, points: [point(event, board)]};
+      board.setPointerCapture(event.pointerId);
+    });
+    app.addEventListener('pointermove', event => {
+      if (gesture?.id !== event.pointerId || !gesture.board.isConnected) return;
+      const {board, points, r} = gesture, at = point(event, board);
+      if (distance(points.at(-1), at) < 3 || points.length >= 2048) return;
+      points.push(at);
+      const s = draft(r);
+      board.querySelector('[data-finger-lines]').innerHTML = boardMarkup(s, [...s.points, ...simplify(points)]);
+    });
+    const cancelGesture = event => {
+      if (gesture?.id !== event.pointerId) return;
+      const {board, r} = gesture;
+      gesture = null;
+      if (board.isConnected) board.querySelector('[data-finger-lines]').innerHTML = boardMarkup(draft(r));
+    };
+    app.addEventListener('pointercancel', cancelGesture);
+    app.addEventListener('lostpointercapture', cancelGesture);
+    app.addEventListener('pointerup', event => {
+      if (gesture?.id !== event.pointerId) return;
+      const {board, points, r} = gesture;
+      gesture = null;
+      if (r !== active() || !board.isConnected) return;
+      const s = draft(r), at = point(event, board);
+      points.push(at);
+      s.error = '';
+      const stroke = simplify(points);
+      for (const p of stroke) {
+        if (s.points.length >= 3 && distance(p, s.points[0]) <= 16 && distance(p, s.points.at(-1)) >= MIN_POINT_DISTANCE) {
+          finish(s);
+          break;
+        }
+        if (s.points.length && distance(p, s.points.at(-1)) < MIN_POINT_DISTANCE) continue;
+        if (s.points.length >= MAX_WALLS) {
+          s.error = 'До ' + MAX_WALLS + ' стен на помещение. Замкните контур или упростите эскиз.';
+          break;
+        }
+        if (s.values.length >= s.points.length && s.points.length) s.values.length = s.points.length - 1;
+        s.points.push(p);
+      }
+      redraw();
+    });
+
+    app.addEventListener('click', event => {
+      const choice = event.target.closest('[data-finger-mode]');
+      const p = project();
+      if (choice && p && navigation().view === 'project' && navigation().tab === 'rooms') {
+        mode.set(p, choice.dataset.fingerMode);
+        redraw();
+        app.querySelector('[data-finger-mode="' + choice.dataset.fingerMode + '"]')?.focus();
+        return;
+      }
+      const button = event.target.closest('[data-finger-action]'), r = active();
+      if (!button || !r) return;
+      const s = draft(r), action = button.dataset.fingerAction;
+      s.error = '';
+      if (action === 'clear') drafts.delete(r);
+      if (action === 'undo') {
+        if (s.closed) s.closed = false;
+        else {
+          s.points.pop();
+          s.values.length = Math.min(s.values.length, Math.max(0, s.points.length - 1));
+        }
+      }
+      if (action === 'close') finish(s);
+      redraw();
+    });
+    app.addEventListener('input', event => {
+      const index = event.target.dataset.fingerLength, r = active();
+      if (index == null || !r) return;
+      draft(r).values[Number(index)] = event.target.value;
+      event.target.removeAttribute('aria-invalid');
+    });
+
+    app.addEventListener('submit', event => {
+      if (!event.target.matches('[data-finger-form]')) return;
+      event.preventDefault();
+      const r = active();
+      if (!r) return;
+      const s = draft(r);
+      const fields = [...event.target.querySelectorAll('[data-finger-length]')];
+      const lengths = fields.map(field => wallLength(field.value));
+      const showError = message => {
+        s.error = message;
+        app.querySelector('[data-finger-error]').textContent = message;
+      };
+      const invalid = lengths.findIndex(length => !length);
+      if (invalid >= 0) {
+        fields[invalid].setAttribute('aria-invalid', 'true');
+        fields[invalid].focus();
+        showError('Введите длину стены ' + (invalid + 1) + ' в метрах, до трёх знаков после запятой.');
+        return;
+      }
+      const fitted = buildWalls(s.points, lengths);
+      if (!fitted || !geometry({...r, ...fitted}).closed) {
+        showError('По этим длинам контур не замыкается. Проверьте длины и порядок стен. Можно вернуться к эскизу кнопкой «Отменить».');
+        return;
+      }
+      const old = {walls: r.walls, closed: r.closed, drawingHeading: r.drawingHeading, sketchAngles: r.sketchAngles};
+      Object.assign(r, fitted, {closed: true, sketchAngles: lengths.length > 3});
+      if (!save()) {
+        Object.assign(r, old);
+        showError('Помещение не удалось сохранить. Эскиз и размеры доступны для повторной попытки.');
+        return;
+      }
+      drafts.delete(r);
+      onSaved();
+      redraw();
+      notify('Помещение добавлено на общий план');
+    });
+    return {active, selector, editor};
+  }
+  return {install};
+})();

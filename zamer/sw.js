@@ -1,9 +1,9 @@
-const RELEASE = '3.8.4-web-20261212.2';
+const RELEASE = '3.8.5-web-20261215.1';
 const scope = self.registration.scope;
 const cachePrefix = 'zamer-media-export:' + scope + ':';
 const cacheName = cachePrefix + RELEASE;
 const shell = [
-  './', 'index.html', 'three.min.js', 'jszip.min.js', 'media-zip.js',
+  './', 'index.html', 'three.min.js', 'jszip.min.js', 'media-zip.js', 'finger-sketch.js',
   'engineering.js', 'door-link.js', 'wall-thickness.js', 'eng-views.js', 'drawing-reader.js',
   'drawing-project.js', 'drawing-dialog.js', 'pro-pdf.js', 'pro-sheets.js', 'pro-docs.js',
   'assets/Roboto-Regular.ttf', 'pdf-local.js', 'pdf-worker.js',
@@ -11,7 +11,7 @@ const shell = [
   'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', '../gate.js', '../hub.js'
 ];
 const shellUrls = new Set(shell.map(path => new URL(path, scope).href));
-const critical = new Set(['./','index.html','pro-sheets.js','pro-docs.js','engineering.js','eng-views.js','door-link.js']);
+const critical = new Set(['./','index.html','pro-sheets.js','pro-docs.js','engineering.js','eng-views.js','door-link.js','finger-sketch.js']);
 self.addEventListener('install', event => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName);
