@@ -1,4 +1,4 @@
-/* 3.8.6-web-20261215.1 */
+/* 3.8.7-web-20261215.2 */
 'use strict';
 const FingerSketch = (() => {
   const MIN_POINT_DISTANCE = 9;
@@ -294,11 +294,6 @@ const FingerSketch = (() => {
         return;
       }
       drafts.delete(r);
-      if (!save()) {
-        showError('Не удалось сохранить комнату. Проверьте память устройства и повторите.');
-        Object.assign(r, old);
-        return;
-      }
       if (onNext) onNext(r);
       onSaved();
       redraw();

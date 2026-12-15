@@ -1,36 +1,52 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.7</title>
-<style>body{font:17px/1.5 system-ui,sans-serif;background:#f4f3f0;color:#222;margin:0;padding:24px}main{max-width:480px;margin:12vh auto;background:white;border-radius:16px;padding:24px}button,a{display:block;padding:12px;margin:12px 0;font:inherit}button{background:#e0620d;color:white;border:0;border-radius:10px;width:100%}a{color:#235a9f}</style></head>
+<style>[hidden]{display:none!important}body{font:17px/1.5 system-ui,sans-serif;background:#f4f3f0;color:#222;margin:0;padding:24px}main{max-width:480px;margin:12vh auto;background:white;border-radius:16px;padding:24px}button,a{display:block;padding:12px;margin:12px 0;font:inherit}button{background:#e0620d;color:white;border:0;border-radius:10px;width:100%}a{color:#235a9f}</style></head>
 <body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.7 · 15.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
 <script>
-const release='3.8.7-web-20261215.1',root=new URL('zamer/',location.href),status=document.getElementById('status'),retry=document.getElementById('retry');
-async function update(){
- retry.hidden=true;
- try{
-  if(!('serviceWorker' in navigator))throw Error('Браузер не поддерживает автономное обновление');
-  status.textContent='Загружаю и проверяю файлы новой версии…';
-  const swUrl=new URL('sw.js?v='+release,root);
-  const response=await fetch(swUrl,{cache:'no-store',credentials:'same-origin'});
-  if(!response.ok)throw Error('Не удалось загрузить обновление. Проверьте соединение и повторите.');
-  const source=await response.text();
-  if(!source.includes("const RELEASE = '"+release+"'"))throw Error('Сервер ещё готовит обновление. Повторите проверку через минуту.');
-  const reg=await navigator.serviceWorker.register(swUrl,{scope:root.href,updateViaCache:'none'});
-  await reg.update();
-  const worker=reg.installing||reg.waiting||reg.active;
-  if(worker&&worker.state!=='activated'){
-   await new Promise((resolve,reject)=>{
-    const timer=setTimeout(()=>reject(Error('Установка занимает больше времени. Нажмите «Повторить проверку».')),60000);
-    worker.addEventListener('statechange',()=>{
-     if(worker.state==='activated'){clearTimeout(timer);resolve()}
-     else if(worker.state==='redundant'){clearTimeout(timer);reject(Error('Не удалось установить файлы новой версии. Повторите проверку.'))}
-    });
-   });
-  }
-  const active=reg.active;
-  if(!active||active.state!=='activated')throw Error('Новая версия ещё устанавливается. Повторите проверку.');
-  status.textContent='WEB 3.8.7 установлена. Открываю приложение…';
-  location.replace(new URL('?v='+release,root));
- }catch(e){status.textContent=e.message||'Не удалось проверить обновление. Проверьте соединение и повторите.';retry.hidden=false;}
+const release='3.8.7-web-20261215.2';
+const root=new URL('zamer/',location.href);
+const statusText=document.getElementById('status');
+const retry=document.getElementById('retry');
+let busy=false;
+function bounded(promise,ms){
+ return new Promise((resolve,reject)=>{
+  const timer=setTimeout(()=>reject(Error('Проверка заняла слишком много времени. Повторите попытку.')),ms);
+  promise.then(value=>{clearTimeout(timer);resolve(value)},error=>{clearTimeout(timer);reject(error)});
+ });
 }
-retry.onclick=update;update();
+function version(worker){
+ return new Promise(resolve=>{
+  if(!worker||worker.state!=='activated')return resolve(null);
+  const channel=new MessageChannel();
+  const finish=value=>{clearTimeout(timer);channel.port1.close();resolve(value)};
+  const timer=setTimeout(()=>finish(null),1000);
+  channel.port1.onmessage=event=>finish(event.data);
+  try{worker.postMessage('zamer-release',[channel.port2])}catch(e){finish(null)}
+ });
+}
+async function update(){
+ if(busy)return;
+ busy=true;retry.hidden=true;
+ try{
+  if(!('serviceWorker' in navigator))throw Error('Браузер не поддерживает автономное обновление.');
+  statusText.textContent='Загружаю и проверяю файлы новой версии…';
+  const swUrl=new URL('sw.js?v='+release,root);
+  const reg=await bounded(navigator.serviceWorker.register(swUrl,{scope:root.href,updateViaCache:'none'}),30000);
+  await bounded(reg.update(),30000);
+  const deadline=Date.now()+60000;
+  while(Date.now()<deadline){
+   if(await version(reg.active)===release){
+    statusText.textContent='WEB 3.8.7 установлена. Открываю приложение…';
+    location.replace(new URL('?v='+release,root));
+    return;
+   }
+   if(reg.installing?.state==='redundant')throw Error('Не удалось загрузить все файлы обновления. Повторите попытку.');
+   await new Promise(resolve=>setTimeout(resolve,300));
+  }
+  throw Error('Обновление не завершилось. Проверьте соединение и повторите попытку.');
+ }catch(error){statusText.textContent=error.message;retry.hidden=false}
+ finally{busy=false}
+}
+retry.onclick=update;
+update();
 </script></body></html>
