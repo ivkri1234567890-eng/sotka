@@ -1,27 +1,36 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.6</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.7</title>
 <style>body{font:17px/1.5 system-ui,sans-serif;background:#f4f3f0;color:#222;margin:0;padding:24px}main{max-width:480px;margin:12vh auto;background:white;border-radius:16px;padding:24px}button,a{display:block;padding:12px;margin:12px 0;font:inherit}button{background:#e0620d;color:white;border:0;border-radius:10px;width:100%}a{color:#235a9f}</style></head>
-<body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.6 · 15.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
+<body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.7 · 15.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
 <script>
-const release='3.8.6-web-20261215.1',root=new URL('zamer/',location.href),status=document.getElementById('status'),retry=document.getElementById('retry');
-function version(worker){return new Promise(resolve=>{if(!worker||worker.state!=='activated')return resolve(null);const m=new MessageChannel(),timer=setTimeout(()=>{m.port1.close();resolve(null)},700);m.port1.onmessage=e=>{clearTimeout(timer);m.port1.close();resolve(e.data)};worker.postMessage('zamer-release',[m.port2]);})}
+const release='3.8.7-web-20261215.1',root=new URL('zamer/',location.href),status=document.getElementById('status'),retry=document.getElementById('retry');
 async function update(){
  retry.hidden=true;
  try{
   if(!('serviceWorker' in navigator))throw Error('Браузер не поддерживает автономное обновление');
   status.textContent='Загружаю и проверяю файлы новой версии…';
-  const reg=await navigator.serviceWorker.register(new URL('sw.js?v='+release,root),{scope:root.href,updateViaCache:'none'});
-  await reg.update().catch(()=>{});
-  const deadline=Date.now()+60000;
-  while(Date.now()<deadline){
-   if(await version(reg.active)===release){
-    status.textContent='WEB 3.8.6 установлена. Открываю приложение…';
-    location.replace(new URL('?v='+release,root));return;
-   }
-   await new Promise(resolve=>setTimeout(resolve,300));
+  const swUrl=new URL('sw.js?v='+release,root);
+  const response=await fetch(swUrl,{cache:'no-store',credentials:'same-origin'});
+  if(!response.ok)throw Error('Не удалось загрузить обновление. Проверьте соединение и повторите.');
+  const source=await response.text();
+  if(!source.includes("const RELEASE = '"+release+"'"))throw Error('Сервер ещё готовит обновление. Повторите проверку через минуту.');
+  const reg=await navigator.serviceWorker.register(swUrl,{scope:root.href,updateViaCache:'none'});
+  await reg.update();
+  const worker=reg.installing||reg.waiting||reg.active;
+  if(worker&&worker.state!=='activated'){
+   await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('Установка занимает больше времени. Нажмите «Повторить проверку».')),60000);
+    worker.addEventListener('statechange',()=>{
+     if(worker.state==='activated'){clearTimeout(timer);resolve()}
+     else if(worker.state==='redundant'){clearTimeout(timer);reject(Error('Не удалось установить файлы новой версии. Повторите проверку.'))}
+    });
+   });
   }
-  throw Error('Новая версия ещё не установилась. Проверьте подключение и повторите.');
- }catch(e){status.textContent=e.message;retry.hidden=false;}
+  const active=reg.active;
+  if(!active||active.state!=='activated')throw Error('Новая версия ещё устанавливается. Повторите проверку.');
+  status.textContent='WEB 3.8.7 установлена. Открываю приложение…';
+  location.replace(new URL('?v='+release,root));
+ }catch(e){status.textContent=e.message||'Не удалось проверить обновление. Проверьте соединение и повторите.';retry.hidden=false;}
 }
 retry.onclick=update;update();
 </script></body></html>
