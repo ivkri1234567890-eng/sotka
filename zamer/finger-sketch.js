@@ -1,4 +1,4 @@
-/* 3.8.5-web-20261215.1 */
+/* 3.8.6-web-20261215.1 */
 'use strict';
 const FingerSketch = (() => {
   const MIN_POINT_DISTANCE = 9;
@@ -109,9 +109,15 @@ const FingerSketch = (() => {
     }
     return null;
   }
-  function install({app, project, room, navigation, header, redraw, geometry, save, onSaved, notify, escape}) {
+  function install({app, project, room, navigation, header, redraw, geometry, save, onSaved, onNext, notify, escape}) {
     const mode = new WeakMap(), drafts = new WeakMap();
-    let gesture;
+    let gesture, previewFrame = 0;
+    function drawPreview() {
+      previewFrame = 0;
+      if (!gesture?.board.isConnected) return;
+      const {board, points, r} = gesture;
+      board.querySelector('[data-finger-lines]').innerHTML = boardMarkup(draft(r), [...draft(r).points, ...simplify(points)]);
+    }
     const active = () => {
       const r = room();
       return navigation().view === 'room' && mode.get(project()) === 'finger' && r && !r.walls.length ? r : null;
@@ -156,7 +162,7 @@ const FingerSketch = (() => {
         '<rect width="100%" height="100%" fill="url(#finger-grid)"/><g data-finger-lines>' + boardMarkup(s) + '</g></svg>' +
         '<div class="chips finger-actions"><button type="button" class="chip" data-finger-action="undo"' + (s.points.length ? '' : ' disabled') + '>Отменить</button>' +
         '<button type="button" class="chip" data-finger-action="clear"' + (s.points.length ? '' : ' disabled') + '>Очистить</button>' +
-        '<button type="button" class="chip" data-finger-action="close"' + (s.closed || s.points.length < 3 ? ' disabled' : '') + '>Замкнуть контур</button></div>' +
+        '<button type="button" class="chip" data-finger-action="close"' + (s.closed || s.points.length < 3 ? ' disabled' : '') + '>Контур замкнут</button></div>' +
         (s.closed ? '<form data-finger-form><p class="small muted">Укажите длину каждой стены в метрах, например 3,245. Углы приблизительные. После сохранения их можно уточнить диагоналями.</p>' +
           '<div class="grid2">' + s.points.map((_, i) => '<label class="f">Стена ' + (i + 1) + ', м<input data-finger-length="' + i +
             '" inputmode="decimal" maxlength="9" autocomplete="off" value="' + escape(s.values[i] || '') + '"></label>').join('') + '</div>' +
@@ -189,10 +195,8 @@ const FingerSketch = (() => {
     app.addEventListener('pointermove', event => {
       if (gesture?.id !== event.pointerId || !gesture.board.isConnected) return;
       const {board, points, r} = gesture, at = point(event, board);
-      if (distance(points.at(-1), at) < 3 || points.length >= 2048) return;
-      points.push(at);
-      const s = draft(r);
-      board.querySelector('[data-finger-lines]').innerHTML = boardMarkup(s, [...s.points, ...simplify(points)]);
+      if (distance(points.at(-1), at) >= 1.5 && points.length < 2048) points.push(at);
+      if (!previewFrame) previewFrame = requestAnimationFrame(drawPreview);
     });
     const cancelGesture = event => {
       if (gesture?.id !== event.pointerId) return;
@@ -290,9 +294,15 @@ const FingerSketch = (() => {
         return;
       }
       drafts.delete(r);
+      if (!save()) {
+        showError('Не удалось сохранить комнату. Проверьте память устройства и повторите.');
+        Object.assign(r, old);
+        return;
+      }
+      if (onNext) onNext(r);
       onSaved();
       redraw();
-      notify('Помещение добавлено на общий план');
+      notify('Контур сохранён. Можно добавить следующее помещение.');
     });
     return {active, selector, editor};
   }
