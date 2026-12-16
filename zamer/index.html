@@ -2916,10 +2916,54 @@ function v3d27(p){const plan=plan5d27(p),day=Math.min(num(UI.d5day),plan.total),
 let V3=null;
 function sceneFloors3(p){return hasFloors(p)?roomsByFloor(p):[]}
 function sceneFloor3(p){const floors=sceneFloors3(p);return floors.find(g=>g.f.id===UI.viewFloor3)||floors[0]}
+function sketchParts(grp,T){
+ const parts=[];let total=0;
+ grp.updateMatrixWorld(true);
+ grp.traverseVisible(m=>{
+  if(!m.isMesh)return;
+  const g=m.geometry,a=g.attributes.position,idx=g.index,points=[],faces=[],ids=new Map(),v=new T.Vector3();
+  const vertex=i=>{
+   v.fromBufferAttribute(a,idx?idx.getX(i):i).applyMatrix4(m.matrixWorld);
+   const p=[v.x,-v.z,v.y].map(x=>Math.round(x*1e5)/100);
+   if(!p.every(x=>Number.isFinite(x)&&Math.abs(x)<1e7))throw Error('Проверьте координаты');
+   const key=p.join(',');
+   if(!ids.has(key))ids.set(key,points.push(p)-1);
+   return ids.get(key)
+  };
+  for(let i=0;i<(idx||a).count;i+=3){
+   const f=[vertex(i),vertex(i+1),vertex(i+2)];
+   if(new Set(f).size!==3)continue;
+   if(++total>200000)throw Error('Слишком много граней');
+   faces.push(f)
+  }
+  if(faces.length)parts.push({points,faces})
+ });
+ if(!parts.length||parts.length>10000)throw Error('Проверьте количество объектов и замыкание комнат');
+ return parts
+}
+function sketchPanel(cv,p,grp,T,floor){
+ const host=cv.parentElement;
+ if(host.nextElementSibling?.classList.contains('sketch-panel'))host.nextElementSibling.remove();
+ const d=document.createElement('details');d.className='sketch-panel';
+ d.innerHTML='<summary style="padding:12px">SketchUp · пробный экспорт</summary><p>Только видимая геометрия этажа. Проверьте толщины стен и пороги. Без текстур и размеров.</p><button type="button" class="chip">Скачать 3D (.json)</button> <button type="button" class="chip">Плагин (.rbz)</button><p class="small">На компьютере установите RBZ через диспетчер расширений SketchUp. В меню расширений выберите «Замер НН — импорт 3D» и откройте JSON.</p>';
+ host.after(d);
+ const [model,plugin]=d.querySelectorAll('button');
+ model.onclick=()=>{try{
+ if(p.rooms.some(r=>!geo(r).closed))throw Error('Сначала замкните контуры комнат на этаже');
+ const name=[p.name,floor?.f.name].filter(Boolean).join(' — ')||'Замер';
+ outFile(name+' SketchUp.json','application/json',new TextEncoder().encode(JSON.stringify({format:'zamer-mm-1',name,parts:sketchParts(grp,T)})),'save')
+ }catch(e){alert(e.message)}};
+ plugin.onclick=async()=>{try{
+ const z=new JSZip();
+ z.file('zamer_nn.rb',"require 'sketchup.rb'\nrequire 'extensions.rb'\nunless file_loaded?(__FILE__)\n  ext = SketchupExtension.new('Замер НН', 'zamer_nn/import')\n  ext.version = '0.1.0'\n  Sketchup.register_extension(ext, true)\n  file_loaded(__FILE__)\nend\n");
+ z.file('zamer_nn/import.rb',"# encoding: UTF-8\nrequire 'sketchup.rb'\nrequire 'json'\nmodule ZamerNN\n  module Import\n    def self.run\n      path = UI.openpanel('Модель Замера', nil, '*.json')\n      return unless path\n      started = false\n      data = JSON.parse(File.read(path, encoding: 'UTF-8'))\n      parts = data.fetch('parts')\n      raise 'Нужен файл из раздела 3D' unless data['format'] == 'zamer-mm-1' && parts.is_a?(Array) && parts.size.between?(1,10000)\n      model = Sketchup.active_model\n      raise 'Закройте редактирование группы' unless model.active_path.nil?\n      model.start_operation('Импорт Замера', true)\n      started = true\n      root = model.entities.add_group\n      root.name = data.fetch('name').to_s\n      count = 0\n      parts.each_with_index do |part,i|\n        points = part.fetch('points').map do |p|\n          raise 'Ошибка координат' unless p.size == 3 && p.all? { |v| v.is_a?(Numeric) && v.abs < 10000000 }\n          Geom::Point3d.new(*p.map { |v| v.mm })\n        end\n        mesh = Geom::PolygonMesh.new(points.size,0)\n        ids = points.map { |pt| mesh.add_point(pt) }\n        part.fetch('faces').each do |tri|\n          count += 1\n          raise 'Ошибка сетки' unless count <= 200000 && tri.size == 3 && tri.all? { |j| j.is_a?(Integer) && j.between?(0,ids.size-1) }\n          mesh.add_polygon(*tri.map { |j| ids[j] })\n        end\n        group = root.entities.add_group\n        group.name = \"Элемент #{i+1}\"\n        raise \"Ошибка элемента #{i+1}\" unless group.entities.fill_from_mesh(mesh,true,0)\n        raise \"Потеря граней в элементе #{i+1}\" unless group.entities.grep(Sketchup::Face).size == part['faces'].size\n      end\n      model.commit_operation\n      started = false\n      model.active_view.zoom(root)\n    rescue StandardError => e\n      model.abort_operation if started\n      UI.messagebox(\"Импорт Замера: #{e.message}\")\n    end\n    unless file_loaded?(__FILE__)\n      UI.menu('Plugins').add_item('Замер НН — импорт 3D') { run }\n      file_loaded(__FILE__)\n    end\n  end\nend\n");
+ outFile('ZamerNN.rbz','application/octet-stream',await z.generateAsync({type:'uint8array'}),'save')
+ }catch(e){alert(e.message)}}
+}
 async function mount3d27(p){const floor=sceneFloor3(p);if(floor)p={...p,displayFloor:floor.f.id,rooms:floor.rooms,sceneSchedule:plan5d27(p)};const cv=document.getElementById('c3d27');if(!cv)return;let T;try{T=await loadThree27()}catch(e){cv.parentElement.innerHTML='<p class="small muted" style="padding:20px">3D недоступно: '+esc(e.message)+'</p>';return}
  if(!cv.isConnected)return;if(V3){V3.stop();V3=null}const W=cv.clientWidth,H=cv.clientHeight;let ren;try{ren=new T.WebGLRenderer({canvas:cv,antialias:true})}catch{cv.parentElement.textContent='3D недоступно: браузеру требуется WebGL. План и чертежи доступны в соседних вкладках.';return}ren.setPixelRatio(Math.min(2,window.devicePixelRatio||1));ren.setSize(W,H,false);ren.setClearColor(0xeef1f4);
  const sc=new T.Scene();sc.add(new T.HemisphereLight(0xffffff,0x8a8a8a,.85));const dl=new T.DirectionalLight(0xffffff,.55);dl.position.set(6,12,4);sc.add(dl);
- const grp=new T.Group();sc.add(grp);const box=build3d27(T,p,grp);const cx=(box[0]+box[2])/2,cz=(box[1]+box[3])/2,span=Math.max(box[2]-box[0],box[3]-box[1],3);
+ const grp=new T.Group();sc.add(grp);const box=build3d27(T,p,grp);sketchPanel(cv,p,grp,T,floor);const cx=(box[0]+box[2])/2,cz=(box[1]+box[3])/2,span=Math.max(box[2]-box[0],box[3]-box[1],3);
  const cam=new T.PerspectiveCamera(50,W/H,.05,200);const fitK=1/Math.max(.45,Math.min(1,W/H)),st={th:.75,ph:.95,r:span*1.35*fitK,tx:cx,ty:0,tz:cz,fp:false};
  const view=UI.v3view||'iso';if(view==='top'){st.ph=.02;st.r=span*1.25*fitK}if(view==='in'){st.fp=true;const r0=p.rooms.find(r=>geo(r).closed);const G=roomGlobal(p,r0),c=roomCentroid(geo(r0).contour.slice(0,-1).map(G));st.tx=c[0];st.tz=c[1];st.ty=1.55;st.r=.01;st.ph=1.45}
  const place=()=>{const r=st.r;cam.position.set(st.tx+r*Math.sin(st.ph)*Math.sin(st.th),st.ty+r*Math.cos(st.ph),st.tz+r*Math.sin(st.ph)*Math.cos(st.th));cam.lookAt(st.tx,st.ty,st.tz)};
