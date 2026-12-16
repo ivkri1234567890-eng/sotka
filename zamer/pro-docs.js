@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.7-web-20261215.2';
+  const RELEASE='3.8.8-web-20261216.1';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -387,7 +387,7 @@
       const txt=(x,z,s,layer=S.LAYER.TEXT)=>items.push({t:'text',x:x0+x,y:-z,s:String(s),size:90,anchor:'middle',layer});
       txt(L/2,Math.max(h1,h2)+200,'Стена '+(i+1)+(e.curve?' L='+Math.round(L)+' R='+Math.round(e.radius*1000):''));
       txt(-160,h1/2,h1,S.LAYER.H);txt(L+160,h2/2,h2,S.LAYER.H);txt(L/2,m.points.some(pt=>pt.edge===i&&pt.electric&&!pt.electric.legacy)?-920:-480,Math.round(L),S.LAYER.DIM);
-      for(const o of S.openingIntervals(m,i)){const z=o.type==='window'?o.sill:0;if(z==null)continue;items.push({t:'rect',x:x0+o.offset*1000,y:-(z+o.h)*1000,w:o.w*1000,h:o.h*1000,sw:.18,layer:S.LAYER.OPEN});if(o.panoramic)txt((o.offset+o.w/2)*1000,(o.h+z)*1000+90,'Остекление в пол '+S.mm(o.w)+'×'+S.mm(o.h),S.LAYER.OPEN);}
+      for(const o of S.openingIntervals(m,i)){const z=o.type==='window'?o.sill:(o.sill??0);if(z==null)continue;items.push({t:'rect',x:x0+o.offset*1000,y:-(z+o.h)*1000,w:o.w*1000,h:o.h*1000,sw:.18,layer:S.LAYER.OPEN});if(o.panoramic)txt((o.offset+o.w/2)*1000,(o.h+z)*1000+90,'Остекление в пол '+S.mm(o.w)+'×'+S.mm(o.h),S.LAYER.OPEN);}
       for(const [a,b] of S.chainSegments(m,i)){line(P(a*1000,-220),P(b*1000,-220));line(P(a*1000,0),P(a*1000,-220));line(P(b*1000,0),P(b*1000,-220));txt((a+b)*500,-190,Math.round(b*1000)-Math.round(a*1000),S.LAYER.DIM);}
       for(const rd of m.radiators.filter(rd=>rd.edge===i&&rd.topOk)){
         S.radiatorElevation(rd,x0,0,1,items,{unit:40});
@@ -437,7 +437,7 @@
       for(const [i,e] of m.edges.entries()){const ops=m.openings.filter(o=>o.edge===i).sort((a,b)=>a.offset-b.offset);for(let j=1;j<ops.length;j++)if(ops[j].offset<ops[j-1].offset+ops[j-1].w-.001)errors.push(r.name+': проёмы пересекаются на стене '+(i+1));}
       if(r.sketchAngles)warnings.push(r.name+': углы рассчитаны по эскизу, уточните диагонали');
       if(m.diagonals.some(d=>d.conflict))warnings.push(r.name+': невязка диагонали '+proGeometry(r).gap+' мм — требует проверки');
-      for(const o of m.openings){const e=m.edges[o.edge],z=o.type==='window'?o.sill:0;
+      for(const o of m.openings){const e=m.edges[o.edge],z=o.type==='window'?o.sill:(o.sill??0);
         if(!e||!(o.w>0&&o.h>0&&o.offset>=0&&o.offset+o.w<=e.len+.001)){errors.push(r.name+': проём №'+(o.index+1)+' выходит за границы стены');continue;}
         if(z==null){warnings.push(r.name+': высота подоконника не измерена');continue;}
         const h=t=>(m.heights[o.edge]+(m.heights[(o.edge+1)%m.heights.length]-m.heights[o.edge])*t)/1000;

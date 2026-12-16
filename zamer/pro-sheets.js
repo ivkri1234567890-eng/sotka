@@ -73,7 +73,7 @@ window.SurveyDetail=(()=>{
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
-  const RELEASE='3.8.7-web-20261215.2';
+  const RELEASE='3.8.8-web-20261216.1';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */
@@ -321,7 +321,7 @@ window.SurveyDetail=(()=>{
     const unit=opt.unit||1,P=(d,z)=>[ax+d*1000*k,baseY-z*1000*k];
     for(const v of (r.reveals||[]).filter(v=>v.ok&&v.edge===i)){
       const ops=r.openings.filter(o=>o.grp===v.grp),first=ops.find(o=>o.type===v.first),last=ops.find(o=>o.type!==v.first);if(!first||!last)continue;
-      for(const [o,d,f] of [[first,v.start,v.frameStart],[last,v.end,v.frameEnd]]){const z=o.type==='window'?o.sill:0;if(z==null)continue;segLine(items,P(d,z),P(d,z+o.h),LAYER.OPEN,.16,'#555','1.2 1.2');segLine(items,P(d,z),P(f,z),LAYER.OPEN,.16);segLine(items,P(d,z+o.h),P(f,z+o.h),LAYER.OPEN,.16);}
+      for(const [o,d,f] of [[first,v.start,v.frameStart],[last,v.end,v.frameEnd]]){const z=o.type==='window'?o.sill:(o.sill??0);if(z==null)continue;segLine(items,P(d,z),P(d,z+o.h),LAYER.OPEN,.16,'#555','1.2 1.2');segLine(items,P(d,z),P(f,z),LAYER.OPEN,.16);segLine(items,P(d,z+o.h),P(f,z+o.h),LAYER.OPEN,.16);}
       if(unit!==1){const q=P((v.start+v.end)/2,Math.max(...ops.map(o=>o.h+(o.sill||0)))+.14);items.push({t:'text',x:q[0],y:q[1],s:'Раскрытие '+mm(v.inside)+' / рама '+mm(v.frame)+'; окно '+mm(v.window)+' / дверь '+mm(v.door),size:65,anchor:'middle',layer:LAYER.DIM});}
     }
   }
@@ -534,7 +534,7 @@ window.SurveyDetail=(()=>{
     const opRows=[],opCount={door:0,window:0};
     if(!engineering)for(const o of room.openings||[]){const mark=(o.type==='door'?'Д-':'О-')+(++opCount[o.type==='door'?'door':'window']),L=room.edges[o.edge]?.len;
       if(L>0&&o.offset>=0&&o.offset+o.w<=L+.001){const v=T(edgeAt(room,o.edge,(o.offset+o.w/2)/L)),d=outward(room,o.edge,.5);labelAt(items,mark,shift(v,d,5),LAYER.OPEN,v,d,2.2,region);}
-      opRows.push([mark,o.type==='door'?(o.passage?'проём':'дверь'):(o.panoramic?'остекл. в пол':'окно'),mm(o.w)+' × '+mm(o.h),o.type==='window'?mm(o.sill):'—',o.type==='door'&&!o.passage?mm(o.leafW):'—',o.open||'—']);
+      opRows.push([mark,o.type==='door'?(o.passage?'проём':'дверь'):(o.panoramic?'остекл. в пол':'окно'),mm(o.w)+' × '+mm(o.h),o.type==='window'||o.sill?mm(o.sill):'—',o.type==='door'&&!o.passage?mm(o.leafW):'—',o.open||'—']);
     }
     if(engineering)for(let i=0;i<n;i++){
       const v=T(edgeAt(room,i,.5)),d=outward(room,i,.5);labelAt(items,'Ст. '+(i+1),shift(v,d,Math.max(7,(room.edges[i].thickness||.2)*k+4)),LAYER.TEXT,v,d,2.1,region);
@@ -661,7 +661,7 @@ window.SurveyDetail=(()=>{
         if(!(o.w>0&&o.h>0&&o.offset>=0&&o.offset+o.w<=edge.len+.001)||o.type==='window'&&o.sill==null)return;
         const ow = o.w * 1000 * kx, oh = o.h * 1000 * ky;
         const off = (o.offset || 0) * 1000 * kx;
-        const sill = o.type === 'window' ? (o.sill ?? 0) * 1000 * ky : 0;
+        const sill = (o.sill ?? 0) * 1000 * ky;
         const rx = ax + off, ry = baseY - sill - oh;
         items.push({ t: 'rect', x: rx, y: ry, w: ow, h: oh, sw: W_THIN, line: INK.wall });
         const label=(o.panoramic?'Остекление в пол · ':'')+Math.round((o.w || 0)*1000)+'×'+Math.round((o.h || 2.1)*1000); const lx=rx+ow/2,ly=ry-2; items.push({t:'text',x:lx,y:ly,s:label,size:2.1,anchor:'middle',color:INK.note,layer:LAYER.OPEN,box:box(label,lx,ly,2.1,'middle'),out:[0,-1],region,source:[lx,ry]});

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.7</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.8</title>
 <style>[hidden]{display:none!important}body{font:17px/1.5 system-ui,sans-serif;background:#f4f3f0;color:#222;margin:0;padding:24px}main{max-width:480px;margin:12vh auto;background:white;border-radius:16px;padding:24px}button,a{display:block;padding:12px;margin:12px 0;font:inherit}button{background:#e0620d;color:white;border:0;border-radius:10px;width:100%}a{color:#235a9f}</style></head>
-<body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.7 · 15.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
+<body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.8 · 16.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
 <script>
-const release='3.8.7-web-20261215.2';
+const release='3.8.8-web-20261216.1';
 const root=new URL('zamer/',location.href);
 const statusText=document.getElementById('status');
 const retry=document.getElementById('retry');
@@ -36,7 +36,7 @@ async function update(){
   const deadline=Date.now()+60000;
   while(Date.now()<deadline){
    if(await version(reg.active)===release){
-    statusText.textContent='WEB 3.8.7 установлена. Открываю приложение…';
+    statusText.textContent='WEB 3.8.8 установлена. Открываю приложение…';
     location.replace(new URL('?v='+release,root));
     return;
    }
