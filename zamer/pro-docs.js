@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.9-web-20261220.2';
+  const RELEASE='3.8.9-web-20261220.3';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
