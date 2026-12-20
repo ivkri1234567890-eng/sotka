@@ -3,11 +3,11 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.8.9-web-20261220.3</title>
-<meta name="zamer-release" content="3.8.9-web-20261220.3">
+<title>Замер — WEB 3.8.9-web-20261220.4</title>
+<meta name="zamer-release" content="3.8.9-web-20261220.4">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="finger-sketch.js?v=3.8.9-web-20261220.3"></script>
+<script src="finger-sketch.js?v=3.8.9-web-20261220.4"></script>
 <style>
 .finger-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .finger-choice .chip,.finger-actions .chip{min-height:44px}
@@ -16,17 +16,17 @@
 .finger-editor .finger-actions,.finger-editor form .btn,.finger-editor [data-finger-error]:not(:empty){margin-top:10px}
 .finger-editor [aria-invalid="true"]{border-color:var(--bad)}
 </style>
-<script src="engineering.js?v=3.8.9-web-20261220.3"></script>
-<script src="door-link.js?v=3.8.9-web-20261220.3"></script>
+<script src="engineering.js?v=3.8.9-web-20261220.4"></script>
+<script src="door-link.js?v=3.8.9-web-20261220.4"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js?v=3.8.9-web-20261220.3"></script>
+<script src="eng-views.js?v=3.8.9-web-20261220.4"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="voice-measure.js?v=3.8.9-web-20261220.3" defer></script>
-<script src="pro-sheets.js?v=3.8.9-web-20261220.3"></script>
-<script src="pro-docs.js?v=3.8.9-web-20261220.3"></script>
+<script src="voice-measure.js?v=3.8.9-web-20261220.4" defer></script>
+<script src="pro-sheets.js?v=3.8.9-web-20261220.4"></script>
+<script src="pro-docs.js?v=3.8.9-web-20261220.4"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -967,7 +967,7 @@ function snapFor(p,r,x,y,thr){
    geo(r).segments.forEach((sg2,si2)=>{const m=itemRef(r,'wall',si2);if(m)consider('wall',m,w,{gap:100})})})}
  return best}
 function linkLabel(p,e){const r=p.rooms.find(x=>x.id===e.room);if(!r)return '—';
- const k=e.kind||'door';return r.name+' · '+(k==='door'?'дверь '+(e.i+1):'стена '+(e.i+1))}
+ const k=e.kind||'door';return r.name+' · '+(k==='door'?aptDoorLabel(r,e.i).split(' · ')[0]:'стена '+(e.i+1))}
 function linkSummary(p,l){
  const ra=p.rooms.find(r=>r.id===l.a.room),rb=p.rooms.find(r=>r.id===l.b.room);
  const A=ra&&worldItem(p,ra,l.a.kind||'door',l.a.i),B=rb&&worldItem(p,rb,l.b.kind||'door',l.b.i);
@@ -981,6 +981,42 @@ function linkSummary(p,l){
 function aptRefDescription(p,a){const r=p.rooms.find(r=>r.id===a.room);return (r?.name||'помещение')+' / '+(a.kind==='wall'?'стена '+(a.i+1):aptDoorLabel(r,a.i))}
 const aptViewKey=p=>p.id+'|'+(p.displayFloor||(hasFloors(p)?aptFloor(p):''))+'|'+JSON.stringify([p.rooms.filter(r=>!hasFloors(p)||aptRoomFloor(p,r)===(p.displayFloor||aptFloor(p))).map(r=>[r.id,r.walls,r.ops]),p.links||[],p.doorLinks||[]]);
 const aptCurrentChoice=p=>UI.aptChoice?.key===aptViewKey(p)?UI.aptChoice.choices[UI.aptChoice.at]:null;
+function aptLinkItems(r,kind,occupied=new Set()){
+ if(!r)return [];
+ const items=kind==='door'?(r.ops||[]).map((_,i)=>i).filter(i=>aptDoorOK(r,i)):(r.walls||[]).map((_,i)=>i);
+ return items.map(i=>({i,free:kind!=='door'||!occupied.has(aptRefKey({room:r.id,kind,i})),label:kind==='door'?aptDoorLabel(r,i):'Стена '+(i+1)+' · '+mm(wlen(r,i))+' мм'}))
+}
+function aptLinkPanel(p,rooms,links){
+ const kind=UI.linkType==='wall'?'wall':'door',door=kind==='door',term=door?'дверь':'стену',claim=door?'дверью':'стеной';
+ const taken=new Set(aptExplicitLinks(p).filter(l=>l.type==='door').flatMap(l=>[aptRefKey(l.a),aptRefKey(l.b)]));
+ const findRoom=id=>rooms.find(r=>r.id===id);
+ const available=rooms.filter(r=>aptLinkItems(r,kind,taken).some(x=>x.free));
+ const valid=ref=>ref?.kind===kind&&findRoom(ref.room);
+ const A=valid(UI.lkA)?UI.lkA:null,B=valid(UI.lkB)&&UI.lkB.room!==A?.room?UI.lkB:null;
+ const choice=ref=>aptLinkItems(findRoom(ref?.room),kind,taken).find(x=>x.free&&x.i===ref?.i);
+ const readyA=!!choice(A),readyB=!!choice(B);
+ const roomSelect=(k,ref,skip)=>'<label class="f">Помещение<select data-f="lk-room'+k+'"><option value="">Выберите помещение</option>'+available.filter(r=>r.id!==skip).map(r=>'<option value="'+esc(r.id)+'"'+(ref?.room===r.id?' selected':'')+'>'+esc(r.name)+'</option>').join('')+'</select></label>';
+ const doorSelect=(k,ref)=>{
+  if(!ref)return '';
+  const items=aptLinkItems(findRoom(ref.room),kind,taken),selected=choice(ref);
+  if(!items.some(x=>x.free))return '<p class="small muted">Нет свободных элементов. Если нужно изменить стык, сначала удалите прежнюю связь.</p>';
+  return '<label class="f">'+(door?'Дверь / проём':'Стена')+'<select data-f="lk-item'+k+'"><option value="">Выберите '+term+'</option>'+items.map(x=>'<option value="'+x.i+'"'+(x.i===ref.i&&x.free?' selected':'')+(!x.free?' disabled':'')+'>'+esc(x.label)+(x.free?'':' · уже связана')+'</option>').join('')+'</select></label>'+(selected?'<p class="small muted" style="margin:2px 0 0">'+esc(selected.label)+'</p>':'<p class="small muted" style="margin:2px 0 0">Номер совпадает с подписью на общем плане.</p>')
+ };
+ let h='<div class="card" id="apt-links"><h3>Связи помещений</h3><p class="small muted" style="margin:4px 0 12px">'+(door?'Укажите один и тот же дверной проём с двух сторон. Размеры не меняются.':'Выберите две стены, которые граничат друг с другом. Размеры не меняются.')+'</p>';
+ if(available.length<2)h+='<p class="small muted">Чтобы создать ещё один стык, нужны два помещения со свободными '+(door?'дверями или проёмами':'стенами')+'.</p>';
+ else {
+  h+='<div class="apt-link-step"><b>1. Откуда</b>'+roomSelect('A',A,null)+doorSelect('A',A)+'</div>';
+  if(readyA)h+='<div class="apt-link-step" style="margin-top:12px"><b>2. Куда</b>'+roomSelect('B',B,A.room)+doorSelect('B',B)+'</div>';
+  if(readyA&&readyB){
+   h+='<p class="small" role="status" style="margin:10px 0"><b>Стык:</b> '+esc(findRoom(A.room).name)+' ↔ '+esc(findRoom(B.room).name)+'</p>';
+   h+='<details style="margin:6px 0 10px"'+(UI.linkGap>0?' open':'')+'><summary class="small">Измерена толщина перегородки?</summary><label class="f">Толщина, мм <input inputmode="decimal" data-f="linkgap" value="'+(UI.linkGap||'')+'" placeholder="Не измерена"></label><p class="small muted">Пустое поле: не добавляем в план отступ на толщину.</p></details>';
+   h+='<button type="button" class="btn wide" data-a="lkadd">Состыковать комнаты</button>';
+  }else if(readyA)h+='<p class="small muted" role="status" style="margin:10px 0 0">Укажите соседнее помещение и его '+term+'.</p>';
+ }
+ h+='<button type="button" class="chip" style="margin-top:12px" data-a="lktype" data-t="'+(door?'wall':'door')+'">'+(door?'Другой способ: по стене':'Вернуться к стыковке по дверям')+'</button>';
+ if(links.length)h+='<h4 style="margin:14px 0 4px">Сохранённые стыки</h4><p class="small muted">Чтобы изменить пару, разъедините её и выберите заново.</p><table style="margin-top:6px">'+links.map(l=>'<tr><td>'+esc(linkLabel(p,l.a))+'<br><span class="small muted">↔ '+esc(linkLabel(p,l.b))+(l.gap?' · отступ '+l.gap+' мм':'')+'</span></td><td class="small">'+esc(linkSummary(p,l))+'</td><td class="n"><button class="icon" data-a="lkdel" data-id="'+esc(l.id)+'" aria-label="Разъединить '+esc(linkLabel(p,l.a))+' и '+esc(linkLabel(p,l.b))+'">×</button></td></tr>').join('')+'</table>';
+ return h+'</div>';
+}
 /* Экран общего обмерного плана */
 function apartmentPlan(p){
  const rooms=p.rooms.filter(r=>geo(r).closed);
@@ -988,17 +1024,7 @@ function apartmentPlan(p){
  if(!rooms.some(r=>r.id===UI.layoutRoom))UI.layoutRoom=rooms[0].id;
  const r=rooms.find(x=>x.id===UI.layoutRoom)||rooms[0],l=placement(p,r),links=linksOf(p),rep=layoutReport(p),unlinked=new Set(rep.filter(x=>x.kind==='unlinked').map(x=>x.rid));
  const corrections=window.ProDocs?.automaticDoorCorrections?.(p)||[];
- UI.linkType=UI.linkType||'door';if(UI.linkGap==null)UI.linkGap=0;
- const kind=UI.linkType,valid=e=>e&&e.kind===kind&&rooms.some(r=>r.id===e.room),A=valid(UI.lkA)?UI.lkA:null,B=valid(UI.lkB)?UI.lkB:null;
  const choice=aptCurrentChoice(p);
- const itemsFor=room=>{const rr=p.rooms.find(q=>q.id===room);if(!rr)return[];
-  return kind==='door'?(rr.ops||[]).map((o,i)=>({o,i})).filter(x=>aptDoorOK(rr,x.i))
-   :(rr.walls||[]).map((w,i)=>({w,i}))};
- const itemLabel=(room,it)=>{const rr=p.rooms.find(q=>q.id===room);
-  return kind==='door'?aptDoorLabel(rr,it.i):('Стена '+(it.i+1)+' · '+mm(wlen(rr,it.i))+' мм')};
- const itemName=it=>kind==='door'?('Дверь '+(it.i+1)):('Стена '+(it.i+1));
- const pick=(room,it)=>{if(kind==='door')UI.lkA={room,kind:'door',i:it.i};else UI.lkA={room,kind:'wall',i:it.i}};
- const selA=UI.lkA,selB=UI.lkB;
  const doorCount=rr=>(rr.ops||[]).filter(o=>o.type==='door').length;
  const cross=[];
  for(let i=0;i<rooms.length;i++)for(let j=i+1;j<rooms.length;j++)if(polyOverlap(roomWorldPts(p,rooms[i]),roomWorldPts(p,rooms[j])))cross.push(rooms[i].id+'|'+rooms[j].id);
@@ -1017,15 +1043,7 @@ function apartmentPlan(p){
  <div class="chips" style="margin-top:8px" aria-label="Подвинуть помещение на 50 мм">${[[-1,0,'←'],[0,-1,'↑'],[0,1,'↓'],[1,0,'→']].map(([x,y,key])=>`<button class="chip" data-a="aptnudge" data-x="${x}" data-y="${y}" aria-label="Сдвинуть ${key} на 50 мм">${key} 50 мм</button>`).join('')}</div>
  <label class="f" style="margin-top:8px">Точный угол, °<input inputmode="decimal" data-f="layout.rot" value="${fmt(l.rot,2)}"></label>
  <button class="btn sec" style="margin-top:8px" data-a="sameWall" ${doorCount(r)?'':'disabled'}>Приставить к соседней стене</button></div>`;
- h+=`<div class="card" id="apt-links"><h3>Связи помещений</h3><p class="small muted">Выберите конкретную дверь (или стену) в каждом помещении. Дверь можно опознать по номеру, стене, ширине и отступу от начала стены.</p>
- <div class="chips">${Object.entries(LINK_TYPES).map(([k,n])=>`<button class="chip" data-a="lktype" data-t="${k}" aria-pressed="${kind===k}">${n}</button>`).join('')}</div>
- <div class="small muted" style="margin-top:8px">Первое помещение</div><div class="chips">${rooms.map(x=>`<button class="chip" data-a="lkroomA" data-id="${x.id}" aria-pressed="${A&&A.room===x.id}">${esc(x.name)}</button>`).join('')}</div>
- <div class="chips" style="margin-top:4px">${A?itemsFor(A.room).map(it=>`<button class="chip" data-a="lkitemA" data-i="${it.i}" aria-pressed="${A.i===it.i}">${itemLabel(A.room,it)}</button>`).join('')||'<span class="small muted">В этом помещении нет подходящих элементов</span>':''}</div>
- <div class="small muted" style="margin-top:8px">Второе помещение</div><div class="chips">${rooms.map(x=>`<button class="chip" data-a="lkroomB" data-id="${x.id}" aria-pressed="${B&&B.room===x.id}">${esc(x.name)}</button>`).join('')}</div>
- <div class="chips" style="margin-top:4px">${B&&B.room?itemsFor(B.room).map(it=>`<button class="chip" data-a="lkitemB" data-i="${it.i}" aria-pressed="${B.i===it.i}">${itemLabel(B.room,it)}</button>`).join('')||'<span class="small muted">В этом помещении нет подходящих элементов</span>':''}</div>
- <label class="f" style="margin-top:8px">Толщина перегородки, мм (если измерена)<input inputmode="numeric" data-f="linkgap" value="${UI.linkGap}"></label>
- <button class="btn" style="margin-top:8px" data-a="lkadd" ${A&&B&&A.i>=0&&B.i>=0&&A.room!==B.room?'':'disabled'}>Связать помещения</button>
- ${links.length?`<table style="margin-top:10px">${links.map(x=>`<tr><td>${esc(linkLabel(p,x.a))}<br><span class="small muted">↔ ${esc(linkLabel(p,x.b))} · ${x.gap||0} мм</span></td><td class="small">${esc(linkSummary(p,x))}</td><td class="n"><button class="icon" data-a="lkdel" data-id="${esc(x.id)}" aria-label="Удалить связь">×</button></td></tr>`).join('')}</table>`:'<p class="small muted" style="margin-top:8px">Ручные связи не заданы. Совпадающие участки подтверждённых стен учитываются при проверке плана.</p>'}</div>`;
+ h+=aptLinkPanel(p,rooms,links);
  h+=`<div class="card"><h3>Проверка плана</h3>${corrections.length?`<div class="ok28">Связи дверей уточнены по фактическим стыкам. Замеры и комнаты остаются на месте.</div>${corrections.map(c=>`<p class="small muted">${esc(c.a.room)} → ${esc(c.a.neighbor)}; ${esc(c.b.room)} → ${esc(c.b.neighbor)}.</p>`).join('')}<p class="small muted">Для сохранения нажмите «Подтвердить план» или «Собрать и проверить».</p>`:''}${rep.length?rep.map(x=>`<p class="small ${x.kind==='unlinked'||x.kind==='open'?'muted':'warn'}" style="margin:4px 0">${esc(x.msg)}</p>`).join(''):'<p class="small muted">Замечаний нет: помещения не пересекаются, связанные двери и стены совпадают.</p>'}</div>`;
  return h}
 /* Proven stale links are removed only on an explicit plan action; PDF/DXF
@@ -1081,7 +1099,7 @@ handleUpgradeAction23=function(action,button,room){
    toast(added.length?'План подтверждён. Сохранены стыки дверей: '+added.length:corrections.length?'План подтверждён. Исправлены связи дверей: '+corrections.length:'План подтверждён');return true}
   if(action==='rotstep'){UI.aptChoice=null;const r=p.rooms.find(x=>x.id===UI.layoutRoom);if(!r)return true;const l=placement(p,r);
    l.rot=norm360(r3(l.rot+num(button.dataset.t)));l.status='draft';l.auto=0;save();render();return true}
-  if(action==='lktype'){UI.linkType=button.dataset.t;UI.lkA=null;UI.lkB=null;render();return true}
+  if(action==='lktype'){UI.linkType=button.dataset.t==='wall'?'wall':'door';UI.lkA=null;UI.lkB=null;UI.linkGap=0;render();return true}
   if(action==='lkroomA'||action==='lkroomB'){
    const rr=p.rooms.find(x=>x.id===button.dataset.id);if(!rr)return true;const kind=UI.linkType||'door';
    UI[action==='lkroomA'?'lkA':'lkB']={room:rr.id,kind,i:-1};render();return true}
@@ -1097,7 +1115,7 @@ handleUpgradeAction23=function(action,button,room){
    const v=hasFloors(p)?floorView(p,aptFloor(p)):p,res=aptAssemblyChoices(v,false)[0];
    if(res?.layout)p.layout=res.layout;
    if(!res?.links||!save()){p.layout=oldLayout;p.links=oldLinks;toast('Связь не сохранилась. План не изменился.');return true}
-   UI.aptChoice=null;render();toast('Связь добавлена. Замеры не изменились.');return true}
+   UI.aptChoice=null;UI.lkA=null;UI.lkB=null;UI.linkGap=0;render();toast('Связь добавлена. Замеры не изменились.');return true}
   if(action==='lkdel'){const id=button.dataset.id,before=p.links;p.links=linksOf(p).filter(x=>x.id!==id);if(!save()){p.links=before;toast('Не удалось удалить связь');return true}UI.aptChoice=null;render();toast('Связь удалена');return true}
   if(action==='xapt'){outFile(p.name+' — общий обмерный план (собранный).dxf','application/dxf',planDXF(p),button.dataset.m||'save');return true}
   if(action==='aptzoom'){const t=button.dataset.t;
@@ -1112,7 +1130,26 @@ handleUpgradeAction23=function(action,button,room){
  return oldActionPlan(action,button,room)};
 const oldChangePlan=handleUpgradeChange23;
 handleUpgradeChange23=function(event){const f=event.target.dataset.f||'',p=P();
- if(f==='linkgap'&&p){UI.linkGap=Math.max(0,Math.min(1000,num(event.target.value)));render();return true}
+ if(f==='linkgap'&&p){UI.linkGap=Math.max(0,Math.min(1000,num(event.target.value)));event.target.value=UI.linkGap?String(UI.linkGap):'';return true}
+ const formField=/^lk-(room|item)([AB])$/.exec(f);
+ if(formField&&p){
+  const [,type,side]=formField,key=side==='A'?'lkA':'lkB',kind=UI.linkType==='wall'?'wall':'door',raw=event.target.value;
+  const v=hasFloors(p)?floorView(p,aptFloor(p)):p;
+  const taken=new Set(aptExplicitLinks(v).filter(l=>l.type==='door').flatMap(l=>[aptRefKey(l.a),aptRefKey(l.b)]));
+  const names=v.rooms.filter(r=>geo(r).closed),find=id=>names.find(r=>r.id===id);
+  if(type==='room'){
+   const r=find(raw),other=side==='A'?UI.lkB:UI.lkA;
+   const items=aptLinkItems(r,kind,taken).filter(x=>x.free);
+   if(side==='B'&&r?.id===other?.room){render();return true}
+   UI[key]=r&&items.length?{room:r.id,kind,i:items.length===1?items[0].i:-1}:null;
+   if(side==='A')UI.lkB=null;
+  }else if(UI[key]?.kind===kind){
+   const items=aptLinkItems(find(UI[key].room),kind,taken);
+   UI[key].i=raw!==''&&items.some(x=>x.free&&x.i===Number(raw))?Number(raw):-1;
+   if(side==='A'&&UI[key].i<0)UI.lkB=null;
+  }
+  UI.linkGap=0;render();return true
+ }
  if(f.startsWith('layout.')&&p){const r=p.rooms.find(x=>x.id===UI.layoutRoom),v=event.target.value.trim(),n=f==='layout.rot'?Number(v.replace(',','.')):fromMm(v);
   if(!r||!v||!Number.isFinite(n)||Math.abs(n)>10000){toast(f==='layout.rot'?'Введите угол в градусах':'Введите координату в миллиметрах');render();return true}
   const l=placement(p,r);l[f.slice(7)]=r3(n);l.status='draft';l.auto=0;save();render();return true}
@@ -3123,23 +3160,70 @@ function buildSurveyDoorLeaf(T,grp,G,seg,sign,op,yb,yt,a0,a1) {
  panel.rotation.y=-theta;panel.userData.surveyDoor='leaf';grp.add(panel);
 }
 
+/* Only a render-space cap. Room placement, links and measurements never change. */
+function survey3dWallCap(seg,G,sign,owner,footprints,depth){
+ const L=seg.length;if(seg.curve||!(L>.001))return null;
+ const A=G(seg.at(0)),B=G(seg.at(1)),ux=(B[0]-A[0])/L,uz=(B[1]-A[1])/L,nx=uz*sign,nz=-ux*sign;
+ const along=q=>(q[0]-A[0])*ux+(q[1]-A[1])*uz,gap=q=>(q[0]-A[0])*nx+(q[1]-A[1])*nz;
+ const bands=[],cuts=[];
+ for(const face of footprints){
+  if(face.r===owner)continue;
+  for(let i=0;i<face.pts.length;i++){
+   const C=face.pts[i],D=face.pts[(i+1)%face.pts.length],dx=D[0]-C[0],dz=D[1]-C[1],d=Math.hypot(dx,dz);
+   if(d<.001||(dz*nx-dx*nz)*face.sign/d>-.02)continue; // only an entry face of the other room
+   const c=along(C),e=along(D),gc=gap(C),ge=gap(D);if(Math.abs(c-e)<.001)continue;
+   const m=(ge-gc)/(e-c),b=gc-m*c;let a=Math.max(0,Math.min(c,e)),z=Math.min(L,Math.max(c,e));
+   if(Math.abs(m)<1e-8){if(b<-.001||b>=depth)continue;}
+   else {const v=(-.001-b)/m,w=(depth-b)/m;a=Math.max(a,Math.min(v,w));z=Math.min(z,Math.max(v,w));}
+   if(z-a<.0005)continue;
+   const k=Math.abs(m)<1e-6?.5:1; // facing parallel faces share the physical gap
+   bands.push({a,z,m:m*k,b:b*k});cuts.push(a,z);
+  }
+ }
+ if(!bands.length)return null;
+ for(let i=0;i<bands.length;i++)for(let j=i+1;j<bands.length;j++){
+  const a=bands[i],b=bands[j];if(Math.abs(a.m-b.m)<1e-8)continue;
+  const x=(b.b-a.b)/(a.m-b.m);if(x>Math.max(a.a,b.a)&&x<Math.min(a.z,b.z))cuts.push(x);
+ }
+ return {cuts,at(s,t0,t1){let band=null,best=depth;for(const b of bands){const d=b.m*s+b.b;if(s>=b.a&&s<=b.z&&d<best){best=d;band=b;}}return band?[t0,t1].map(t=>Math.max(0,Math.min(depth,band.m*t+band.b))):[depth,depth]}};
+}
+function survey3dWallPart(T,grp,A,B,out,sign,len,ang,y0,y1,d0,d1,material,pad){
+ if(Math.max(d0,d1)<1e-5){
+  const m=new T.Mesh(new T.PlaneGeometry(len,y1-y0),material);m.position.set((A[0]+B[0])/2,(y0+y1)/2,(A[1]+B[1])/2);m.rotation.y=-ang+(sign>0?0:Math.PI);grp.add(m);return;
+ }
+ if(Math.abs(d0-d1)<1e-7){
+  const m=new T.Mesh(new T.BoxGeometry(len+pad,y1-y0,d0),material);m.position.set((A[0]+B[0])/2+out[0]*d0/2,(y0+y1)/2,(A[1]+B[1])/2+out[1]*d0/2);m.rotation.y=-ang;grp.add(m);return;
+ }
+ const foot=[A,B,[B[0]+out[0]*d1,B[1]+out[1]*d1],[A[0]+out[0]*d0,A[1]+out[1]*d0]],v=[...foot.map(p=>[p[0],y0,p[1]]),...foot.map(p=>[p[0],y1,p[1]])],center=v[0].map((_,i)=>v.reduce((s,p)=>s+p[i]/8,0)),pts=[];
+ for(const f of [[0,1,2,3],[4,5,6,7],[0,1,5,4],[1,2,6,5],[2,3,7,6],[3,0,4,7]]){
+  for(const [ia,ib,ic] of [[f[0],f[1],f[2]],[f[0],f[2],f[3]]]){
+   const a=v[ia],b=v[ib],c=v[ic],x=b.map((p,i)=>p-a[i]),y=c.map((p,i)=>p-a[i]),n=[x[1]*y[2]-x[2]*y[1],x[2]*y[0]-x[0]*y[2],x[0]*y[1]-x[1]*y[0]];
+   if(Math.hypot(...n)<1e-9)continue;
+   pts.push(...a,...(n.reduce((s,k,i)=>s+k*(a[i]-center[i]),0)>=0?[...b,...c]:[...c,...b]));
+  }
+ }
+ const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(pts,3));g.computeVertexNormals();grp.add(new T.Mesh(g,material));
+}
+
 function build3d27(T,p,grp){const plan=UI.v3fin?null:(p.sceneSchedule||plan5d27(p)),pr=plan&&plan.list.length?progress27(plan,num(UI.d5day)):null;const rooms=p.rooms.filter(r=>geo(r).closed);let bx=[1e9,1e9,-1e9,-1e9];const TH=.1,shared=window.ProDocs?ProDocs.derivedOpeningMap(p):null;
  const mat=c=>new T.MeshLambertMaterial({color:c});const tl=new T.TextureLoader();
+ const footprints=rooms.map(r=>{const g=geo(r),G=roomGlobal(p,r);return {r,pts:g.contour.map(G),sign:g.sign};});
  for(const r of rooms){const G=roomGlobal(p,r),g=geo(r),H=num(r.h)||2.7,col=colors27(p,r,pr),sign=g.sign;
   const poly=[];g.segments.forEach(seg=>sampleSeg27(seg,seg.length*6).slice(0,-1).forEach(q=>poly.push(G(q))));poly.forEach(q=>{bx=[Math.min(bx[0],q[0]),Math.min(bx[1],q[1]),Math.max(bx[2],q[0]),Math.max(bx[3],q[1])]});
   const sh=new T.Shape(poly.map(q=>new T.Vector2(q[0],-q[1])));const fl=new T.Mesh(new T.ShapeGeometry(sh),mat(col.floor));fl.rotation.x=-Math.PI/2;grp.add(fl);
   const wm=mat(col.wall),rvAll=reveals28(r),rvByGrp=new Map(rvAll.map(v=>[v.grp,v]));
   const showDoor=o=>{const i=(r.ops||[]).indexOf(o);const link=i>=0&&window.DoorLink?DoorLink.linkOfOpening(p,r.id,i):null;return !link||link.a.rid===r.id;};
-  g.segments.forEach((seg,wi)=>{const L=seg.length,n=seg.curve?Math.max(6,Math.ceil(L*4)):1,faceParts=[],rv=rvAll.filter(v=>v.ok&&v.edge===wi),th=Math.max(TH,...rv.flatMap(v=>[v.depthStart,v.depthEnd]));
+  g.segments.forEach((seg,wi)=>{const L=seg.length,n=seg.curve?Math.max(6,Math.ceil(L*4)):1,faceParts=[],rv=rvAll.filter(v=>v.ok&&v.edge===wi),th=Math.max(TH,...rv.flatMap(v=>[v.depthStart,v.depthEnd])),cap=survey3dWallCap(seg,G,sign,r,footprints,th);
    const ops=(shared?ProDocs.renderOpenings(p,r,shared):r.ops||[]).filter(o=>num(o.wall)===wi+1).map(o=>{const v=rvByGrp.get(o.grp);if(v&&!v.ok)return null;const a=opAt(r,o);if(!a)return null;const yb=o.type==='door'?num(o.sill||0):o.sill!=null?num(o.sill):.85,m=v?.members.find(x=>x.type===o.type);
    return{a0:v?(o.type===v.first?v.start:m.offset):a.off,a1:v?(o.type===v.first?m.offset+m.w:v.end):a.off+a.w,yb,yt:Math.min(H,yb+num(o.h)),type:o.type,source:o,reveal:v,member:m}}).filter(Boolean);
    for(const op of ops)if(op.type==='door'&&!op.reveal&&showDoor(op.source))buildSurveyDoorLeaf(T,grp,G,seg,sign,op.source,op.yb,op.yt,op.a0,op.a1);
-   for(let i=0;i<n;i++){const d0=L*i/n,d1=L*(i+1)/n,cuts=[d0,d1];for(const o of ops){if(o.a0>d0&&o.a0<d1)cuts.push(o.a0);if(o.a1>d0&&o.a1<d1)cuts.push(o.a1);if(o.source.arch&&o.source.archRise>0)for(let k=1;k<24;k++){const cut=o.a0+(o.a1-o.a0)*k/24;if(cut>d0&&cut<d1)cuts.push(cut)}}cuts.sort((a,b)=>a-b);
+   for(let i=0;i<n;i++){const d0=L*i/n,d1=L*(i+1)/n,cuts=[d0,d1,...(cap?.cuts||[]).filter(s=>s>d0&&s<d1)];for(const o of ops){if(o.a0>d0&&o.a0<d1)cuts.push(o.a0);if(o.a1>d0&&o.a1<d1)cuts.push(o.a1);if(o.source.arch&&o.source.archRise>0)for(let k=1;k<24;k++){const cut=o.a0+(o.a1-o.a0)*k/24;if(cut>d0&&cut<d1)cuts.push(cut)}}cuts.sort((a,b)=>a-b);
     for(let j=0;j<cuts.length-1;j++){const s0=cuts[j],s1=cuts[j+1];if(s1-s0<1e-4)continue;const mid=(s0+s1)/2,op=ops.find(o=>mid>o.a0&&mid<o.a1);const v=op?Math.min(1,Math.abs((2*mid-op.a0-op.a1)/(op.a1-op.a0))):0;
      const rise=op?.source.arch&&op.source.archRise>0?Math.min(op.yt-op.yb,Number(op.source.archRise)):0;
      const top=op?op.yt-rise*(1-Math.sqrt(1-v*v)):0,parts=op?[[0,op.yb],[top,H]]:[[0,H]];
      const A=G(seg.at(s0/L)),B=G(seg.at(s1/L)),tg=seg.tangent(mid/L),nl=[tg[1]*sign,-tg[0]*sign],q0=seg.at(mid/L),qo=G([q0[0]+nl[0],q0[1]+nl[1]]),qc=G(q0),out=[qo[0]-qc[0],qo[1]-qc[1]],len=Math.hypot(B[0]-A[0],B[1]-A[1]),ang=Math.atan2(B[1]-A[1],B[0]-A[0]);
-     for(const[y0,y1]of parts){if(y1-y0<1e-3)continue;faceParts.push([s0,s1,y0,y1]);const m=new T.Mesh(new T.BoxGeometry(len+(op?0:.002),y1-y0,th),wm);m.position.set((A[0]+B[0])/2+out[0]*th/2,(y0+y1)/2,(A[1]+B[1])/2+out[1]*th/2);m.rotation.y=-ang;grp.add(m)}
+     const depths=cap?.at(mid,s0,s1)||[th,th];
+     for(const[y0,y1]of parts){if(y1-y0<1e-3)continue;faceParts.push([s0,s1,y0,y1]);survey3dWallPart(T,grp,A,B,out,sign,len,ang,y0,y1,...depths,wm,op||cap?0:.002)}
      if(op&&op.type==='window'&&!op.reveal){const gl=new T.Mesh(new T.PlaneGeometry(len,op.yt-op.yb),new T.MeshLambertMaterial({color:0x9ccbe8,transparent:true,opacity:.45,side:T.DoubleSide}));gl.position.set((A[0]+B[0])/2+out[0]*TH*.6,(op.yb+op.yt)/2,(A[1]+B[1])/2+out[1]*TH*.6);gl.rotation.y=-ang;grp.add(gl);
       if(op.yb>0){const sill=new T.Mesh(new T.BoxGeometry(len,.03,.22),mat(0xffffff));sill.position.set((A[0]+B[0])/2-out[0]*.06,op.yb,(A[1]+B[1])/2-out[1]*.06);sill.rotation.y=-ang;grp.add(sill)}}}}
    /* Splayed jambs and frame at the actually measured depth, both sides independent. */
@@ -4099,7 +4183,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261220.3',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261220.4',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
