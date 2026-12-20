@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.9-web-20261220.5';
+  const RELEASE='3.8.9-web-20261220.6';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -79,7 +79,7 @@
       if(e.surface==='Стена'&&seg&&e.offset!=null)points.push({...e,mark:'И-'+String(e.markNo||e.id).padStart(3,'0'),edge:wi,offset:e.end?seg.len-e.offset:Number(e.offset),riserOffset:measured(e.riserOffset)==null?null:e.end?seg.len-e.riserOffset:Number(e.riserOffset),height:measured(e.height)});
       else if(e.x!=null&&e.y!=null)points.push({...e,mark:'И-'+String(e.markNo||e.id).padStart(3,'0'),edge:null,x:Number(e.x),y:Number(e.y),height:measured(e.height)});
     }
-    return {id:r.id,name:r.name||'Помещение',number:(p?.rooms||[]).indexOf(r)+1,pts,edges,sign:Math.sign(m.signedArea)||1,metrics:{area:m.area,perimeter:m.perimeter},heights:proHeights(r),hM:Number(r.h)||2.7,floorZmm:r.floorZmm,
+    return {id:r.id,name:r.name||'Помещение',number:(p?.rooms||[]).indexOf(r)+1,pts,edges,sign:Math.sign(m.signedArea)||1,metrics:{area:m.area,perimeter:m.perimeter},heights:proHeights(r),levels:ProSheets.levelSurvey(r),hM:Number(r.h)||2.7,floorZmm:r.floorZmm,
       diagonals:drawingDiagonals(r),columns:r.columns||[],radiators,reveals,openings:(r.ops||[]).map((o,i)=>{const edge=Number(o.wall)-1,v=reveals.find(v=>v.grp===o.grp),member=v?.ok?v.members.find(x=>x.type===o.type):null,w=member?.w??measured(o.w),L=edges[edge]?.len;return {...o,index:i,edge,w,h:measured(o.h),offset:member?.offset??measured(o.offset)??(L-w)/2,sill:measured(o.sill)}}).filter(o=>!reveals.some(v=>v.grp===o.grp&&!v.ok)),points};
   }
   const proProject = p => ({
@@ -338,6 +338,7 @@
         if(Number.isFinite(r.floorZmm)&&r.floorZmm!==0){const c=S.bbox(S.contourOf(r).map(P));items.push({t:'text',x:(c.x0+c.x1)/2,y:c.y1-3,s:'Ур. пола '+(r.floorZmm/1000).toFixed(3),size:2,anchor:'middle',layer:S.LAYER.H});}
         continue;
       }
+      S.levelMarks(r,P,items,{size:95});
       r.heights.forEach((h,i)=>{const q=P(r.pts[i]);items.push({t:'text',x:q[0]+70,y:q[1]-70,s:'h'+(i+1)+'='+h,size:80,layer:S.LAYER.H});});
       r.points.forEach((pt,i)=>{if(S.isFixture(pt)||['vertical','horizontal'].includes(S.route(pt))||pt.electric&&S.electricDrawn(pt))return;const e=r.edges[pt.edge],q=e&&pt.offset!=null&&pt.offset>=0&&pt.offset<=e.len?P(e.at(pt.offset/e.len)):pt.edge==null&&pt.x!=null&&pt.y!=null?P([pt.x,pt.y]):null;if(!q)return;items.push({t:'circle',cx:q[0],cy:q[1],r:25,sw:.18,layer:S.LAYER.MEP});if(pt.group)items.push({t:'circle',cx:q[0],cy:q[1],r:17,sw:.18,layer:'ENG_'+pt.group.toUpperCase()});items.push({t:'text',x:q[0]+40,y:q[1]-40,s:S.pipeMark(pt)+' '+S.pointDetails(pt),size:70,layer:S.LAYER.MEP});});
       for(const d of r.diagonals){const a=P(r.pts[d.a]),b=P(r.pts[d.b]);S.segLine(items,a,b,S.LAYER.DIM,.14,'#888','1.2 1.2');items.push({t:'text',x:(a[0]+b[0])/2+50,y:(a[1]+b[1])/2-50,s:S.diagonalLabel(d),size:75,layer:S.LAYER.DIM});}
@@ -400,12 +401,30 @@
   }
   function modelDXF(p,roomId){
     assertExport(p);const groups=floorModels(p),items=[],derived=roomId?derivedOpeningMap(p,groups):null;let dx=0;
+    let sheetX=0;const sheets=[];
     for(const g of groups){const entries=roomId?g.entries.filter(a=>a.r.id===roomId):g.entries;if(!entries.length)continue;
       if(roomId)for(const a of entries){a.options={...a.options,skipDoor:()=>false};addDerivedOpenings(a.room,a.r,derived);}
       const b=ProSheets.bbox(entries.flatMap(a=>ProSheets.contourOf(a.room).map(a.G))),T=q=>[(q[0]-b.x0)*1000+dx,(q[1]-b.y0)*1000];
       overallItems({...g,entries,roomOnly:!!roomId},T,items,40);
+      for(const {room} of entries)if(room.levels)for(const sheet of levelInputs(room))sheets.push(ProSheets.levelSheet({...sheet,room,stamp:false}));
       if(!roomId){let y=-1200;for(const note of [...(g.common?.some(v=>v.th==null)?['Общая стена показана условно, толщина не измерена']:[]),...(g.common?.some(v=>v.openings.some(o=>o.oneSided))?['Проёмы на общих стенах показаны по одному замеру']:[]),'Обмер на высоте 0,9–1,2 м; площади по внутреннему контуру.']){items.push({t:'text',x:dx,y,size:100,s:note,layer:'TEXT'});y-=220;}}dx+=b.w*1000+4000;
-    }return new TextEncoder().encode(ProSheets.dxf({items,h:0}));
+    }
+    // A separate drawing schedule below the plan; original model coordinates/scale are unchanged.
+    let bottom=0;
+    for(const it of items){
+      for(const y of [it.y,it.y1,it.y2,it.cy])if(Number.isFinite(y))bottom=Math.max(bottom,y);
+      for(const [,y] of it.pts||[])bottom=Math.max(bottom,y);
+    }
+    bottom+=1500;
+    const transform=it=>{
+      const j={...it},factor=35;
+      for(const k of ['x','x1','x2','cx'])if(Number.isFinite(j[k]))j[k]=sheetX+j[k]*factor;
+      for(const k of ['y','y1','y2','cy'])if(Number.isFinite(j[k]))j[k]=bottom+j[k]*factor;
+      for(const k of ['r','w','h','size'])if(Number.isFinite(j[k]))j[k]*=factor;
+      if(j.pts)j.pts=j.pts.map(q=>[sheetX+q[0]*factor,bottom+q[1]*factor]);return j;
+    };
+    for(const pg of sheets){items.push(...pg.items.map(transform));sheetX+=(pg.w+20)*35;}
+    return new TextEncoder().encode(ProSheets.dxf({items,h:0}));
   }
   function diagnostics(p,includeCommon=true){
     const warnings=[],errors=[],measurements=[],doorCorrections=[];
@@ -486,6 +505,12 @@
     for(const r of rows){if(y>225)start();wrap(r.title,105).forEach(s=>line(s,true));wrap(r.value,115).forEach(s=>line(s,false));y+=3;}
     return pages;
   }
+  function levelInputs(room){
+    if(!room.levels)return [];
+    const rows=room.levels.rows.filter(r=>r.laser!=null||r.height!=null),batches=[];
+    for(let i=0;i<rows.length;i+=23)batches.push(rows.slice(i,i+23));
+    return batches.map((rows,i)=>({room,rows,part:i+1,parts:batches.length}));
+  }
   function proPages(p){
     const rooms=proRooms(p),project=proProject(p),groups=floorModels(p);if(!rooms.length)return [];
     const derived=derivedOpeningMap(p,groups);
@@ -500,13 +525,14 @@
     })}));
     const wallBatches=room=>{const special=new Set(room.points.filter(p=>p.electric&&!p.electric.legacy).map(p=>p.edge));for(const v of room.reveals||[])if(v.ok)special.add(v.edge);const result=[];let other=[];for(let i=0;i<room.edges.length;i++){if(special.has(i)){if(other.length)result.push(other);other=[];result.push([i]);}else{other.push(i);if(other.length===4){result.push(other);other=[];}}}if(other.length)result.push(other);return result;};
     const elevationCount=models.reduce((sum,r)=>sum+wallBatches(r).length,0);
-    const notes=commentPages(p),qa=diagnostics(p),total=1+groups.length+rooms.length+elevationCount+sections.reduce((n,d)=>n+d.sheets.length,0)+notes.length;
-    const pages=[titlePage(project,rooms,groups.length,total,qa,elevationCount,sections.concat(notes.length?[{title:'Примечания к обмеру',sheets:notes}]:[]))];
+    const levels=models.flatMap(levelInputs),notes=commentPages(p),qa=diagnostics(p),total=1+groups.length+rooms.length+elevationCount+sections.reduce((n,d)=>n+d.sheets.length,0)+notes.length+levels.length;
+    const pages=[titlePage(project,rooms,groups.length,total,qa,elevationCount,sections.concat(levels.length?[{title:'Перепады пола и потолка',sheets:levels}]:[],notes.length?[{title:'Примечания к обмеру',sheets:notes}]:[]))];
     for(const g of groups)pages.push(objectSheet(g,project,pages.length+1,total));
     const input=room=>({project,room,sheet:'A3',sheetNo:pages.length+1,totalSheets:total});
     models.forEach(room=>pages.push(ProSheets.planSheet({...input({...room,points:[]}),discipline:'survey',sheetTitle:'Обмерный план помещения'})));
     models.forEach(room=>{for(const wallIndices of wallBatches(room))pages.push(ProSheets.elevSheet({...input(room),wallIndices}));});
     for(const d of sections)for(const sh of d.sheets)pages.push(ProSheets.planSheet({...input(sh.room),discipline:d.id,sheetTitle:d.title+(sh.parts>1?' ('+sh.part+'/'+sh.parts+')':'')}));
+    for(const level of levels)pages.push(ProSheets.levelSheet({...input(level.room),...level}));
     for(const note of notes){note.items.push(...ProSheets.stamp(254,245,148,{project:project.name,room:'Примечания к обмеру',date:project.date,master:project.master,scale:'—',sheetNo:pages.length+1,total:total}).items);pages.push(note);}
     pages.forEach((pg,i)=>{pg.total=pages.length;pg.no=i+1});return pages;
   }
@@ -687,7 +713,7 @@
     U.docsRoom = idx;
     const r = rooms[idx];
     const project = proProject(p), room = proRoomInput(r, p);
-    const pages=proPages(p),plan=pages.find(pg=>pg.meta.kind==='plan'&&pg.meta.roomId===r.id),elevs=pages.filter(pg=>pg.meta.kind==='elev'&&pg.meta.roomId===r.id),engineering=pages.filter(pg=>pg.meta.kind==='engineering'&&pg.meta.roomId===r.id);
+    const pages=proPages(p),plan=pages.find(pg=>pg.meta.kind==='plan'&&pg.meta.roomId===r.id),elevs=pages.filter(pg=>pg.meta.kind==='elev'&&pg.meta.roomId===r.id),engineering=pages.filter(pg=>['levels','engineering'].includes(pg.meta.kind)&&pg.meta.roomId===r.id);
     const geo = proGeometry(r), st = ProSheets.heightStats(proHeights(r));
     const warn = geo.ok ? '' : '<p class="small" style="color:#c0392b;margin:6px 0 0">⚠ Диагонали расходятся на ' + geo.gap + ' мм — проверьте углы (допуск 10 мм).</p>';
     const chips = rooms.map((x, i) => '<button class="chip" data-a="docsroom" data-i="' + i + '" aria-pressed="' + (i === idx) + '">' + doEsc(x.name || ('Помещение ' + (i + 1))) + '</button>').join('');

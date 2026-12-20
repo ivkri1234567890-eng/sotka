@@ -73,7 +73,7 @@ window.SurveyDetail=(()=>{
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
-  const RELEASE='3.8.9-web-20261220.5';
+  const RELEASE='3.8.9-web-20261220.6';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */
@@ -525,6 +525,75 @@ window.SurveyDetail=(()=>{
     const curve=Array.from({length:25},(_,i)=>{const a=Math.PI-i*Math.PI/24;return [x+w/2+Math.cos(a)*w/2,bottom-h+R-Math.sin(a)*R]});
     return {t:'poly',pts:[[x,bottom],...curve,[x+w,bottom]],close:true,w:W_THIN,color:INK.wall,layer:LAYER.OPEN};
   }
+  // Same numbered corners and same interior point as the room-height editor.
+  function levelCenter(poly) {
+    const b=bbox(poly),cross=y=>poly.flatMap((p,i)=>{
+      const q=poly[(i+1)%poly.length];
+      return (p[1]>y)!==(q[1]>y)?[p[0]+(q[0]-p[0])*(y-p[1])/(q[1]-p[1])]:[];
+    }).sort((a,b)=>a-b);
+    const c=centroid(poly),xc=cross(c[1]);
+    if(xc.some((x,i)=>i%2===0&&c[0]>x&&c[0]<xc[i+1]))return c;
+    let best=null,span=0;
+    for(let j=0;j<21;j++){
+      const y=b.y0+b.h*(j+.5)/21,xs=cross(y);
+      for(let i=0;i+1<xs.length;i+=2)if(xs[i+1]-xs[i]>span){span=xs[i+1]-xs[i];best=[xs[i]+span/2,y];}
+    }
+    return best;
+  }
+  const levelSigned=v=>v==null?'—':v>0?'+'+v:String(v);
+  function levelSurvey(r) {
+    const pts=r.walls.map((_,i)=>({key:'c'+(i+1),name:'Угол '+(i+1),mark:'У'+(i+1),i}));
+    pts.push({key:'mid',name:'Центр',mark:'Ц',i:null});
+    const rows=pts.map(p=>{
+      const raw=r.levelFloorMm?.[p.key],h=r.hpts?.[p.key];
+      const laser=Number.isInteger(raw)&&raw>=0&&raw<20000?raw:null;
+      const height=Number.isFinite(h)&&h>.5&&h<20?Math.round(h*1000):null;
+      return {...p,laser,height,bad:laser!=null&&height!=null&&laser>=height};
+    });
+    if(!rows.some(p=>p.laser!=null))return null;
+    const floorRows=rows.filter(p=>p.laser!=null&&!p.bad),
+      min=floorRows.length?Math.min(...floorRows.map(p=>p.laser)):null;
+    for(const p of rows){
+      p.floor=p.laser!=null&&!p.bad?min-p.laser:null;
+      p.ceil=p.floor!=null&&p.height!=null?p.floor+p.height:null;
+    }
+    const range=k=>{const a=rows.map(p=>p[k]).filter(Number.isFinite);return a.length>1?Math.max(...a)-Math.min(...a):null};
+    return {rows,ref:floorRows.find(p=>p.laser===min)?.mark??null,floorRange:range('floor'),ceilRange:range('ceil')};
+  }
+  function levelMarks(room,T,items,opts={}){
+    const v=room.levels;if(!v)return;
+    const {size=2.6,region,marks=null}=opts;
+    const middle=levelCenter(contourOf(room));
+    for(const p of v.rows){
+      if(marks?!marks.has(p.mark):p.laser==null)continue;
+      const local=p.i==null?middle:room.pts[p.i];if(!local)continue;
+      const here=T(local),dir=p.i==null?[0,-1]:outward(room,p.i,0);
+      items.push({t:'circle',cx:here[0],cy:here[1],r:size*.34,sw:.25,layer:'LEVELS',color:'#164e74'});
+      labelAt(items,p.mark,shift(here,dir,size*1.9),'LEVELS',here,dir,size,region);
+    }
+  }
+  function levelSheet(input){
+    const {room,rows}=input,items=[],w=420,h=297,v=room.levels;
+    const t=(x,y,s,size=3.1)=>items.push({t:'text',x,y,s,size,layer:'LEVELS',color:'#222'});
+    items.push({t:'rect',x:8,y:8,w:404,h:281,sw:.5,line:INK.wall,layer:'LEVELS'});
+    t(17,21,'ПЕРЕПАДЫ ПОЛА И ПОТОЛКА',5);
+    t(17,31,room.name+(input.parts>1?' · '+input.part+'/'+input.parts:''),3.7);
+    t(17,43,'Перепад пола: '+(v.floorRange==null?'мало точек':v.floorRange+' мм')+'   ·   Перепад потолка: '+(v.ceilRange==null?'мало пар замеров':v.ceilRange+' мм'),3.6);
+    t(17,51,v.ref?'0 мм — самая высокая из измеренных точек пола ('+v.ref+'). Отметки потолка даны от того же нуля.':'Нет пригодных показаний нивелира для расчёта отметок.');
+    t(17,58,'Замер от пола до одного горизонтального луча. Прочерк — нет замера или расчёта; * — перепроверить.');
+    t(17,65,'Перепады только по измеренным точкам. Схема слева не в масштабе.');
+    const poly=contourOf(room),b=bbox(poly),k=Math.min(143/Math.max(b.w,.001),145/Math.max(b.h,.001));
+    const T=q=>[96+(q[0]-b.x0-b.w/2)*k,146+(q[1]-b.y0-b.h/2)*k];
+    items.push({t:'poly',pts:poly.map(T),close:true,sw:.6,w:.6,color:'#333',layer:'LEVELS'});
+    const marks=[],region={x:12,y:68,w:169,h:166};
+    levelMarks(room,T,marks,{marks:new Set(rows.map(p=>p.mark)),region});
+    declash(marks,[],{w,h,bounds:region});items.push(...marks);
+    const show=v=>v??'—';
+    const cols=[['Точка',28],['Высота',34],['От пола до луча',39],['Отм. пола',38],['Отм. потолка',45]];
+    items.push(...table(192,75,cols.map(([title,w],i)=>({title,w,align:i?'end':undefined})),rows.map(p=>[p.mark,show(p.height),p.bad?p.laser+' *':show(p.laser),levelSigned(p.floor),levelSigned(p.ceil)]),{title:'Ведомость отметок и исходных замеров, мм',grid:true,size:3,rowH:6}).items.map(it=>({...it,layer:'LEVELS'})));
+    if(input.stamp!==false)items.push(...stamp(254,245,148,{project:input.project?.name,room:room.name,discipline:'Перепады пола и потолка',date:input.project?.date,master:input.project?.master,scale:'Схема',sheetNo:input.sheetNo,total:input.totalSheets}).items);
+    return {w,h,items,meta:{kind:'levels',title:'Перепады пола и потолка',room:room.name,roomId:room.id}};
+  }
   function planSheet(input){
     const room=input.room,engineering=['electric','utilities'].includes(input.discipline),hv=heights(room),n=room.pts.length,[PW,PH]=SIZES[input.sheet||'A3'],M=16,tableW=140,tx0=PW-M-tableW+2;
     const drawW=PW-2*M-tableW-8,drawH=PH-2*M-24,rb=bbox(contourOf(room));
@@ -535,6 +604,7 @@ window.SurveyDetail=(()=>{
     const symbols=wallGraphic(room,T,items);items.push(...symbols);if(!engineering)revealNotes(room,T,items,{unit:1,region});
     roomLabel(room,T,items);columnPlan(room,T,items);
     if(!engineering)hv.forEach((h,i)=>{const v=T(room.pts[i]),normal=outward(room,i,0).map(x=>-x),p=shift(v,normal,5);labelAt(items,'h'+sub(i+1)+'='+h,p,LAYER.H,v,normal,2.1,region)});
+    if(!engineering)levelMarks(room,T,items,{region,size:2.5});
     if(!engineering)for(let i=0;i<n;i++){
       const e=room.edges[i],L=e.len,normal=outward(room,i,.5),a=T(edgeAt(room,i,0)),b=T(edgeAt(room,i,1)),off=Math.max(8,(e.thickness||.2)*k+6),A=shift(a,normal,off),B=shift(b,normal,off);
       segLine(items,A,B);segLine(items,a,A);segLine(items,b,B);
@@ -877,6 +947,6 @@ window.SurveyDetail=(()=>{
 
   const sub = d => String(d).replace(/[0-9]/g, ch => '₀₁₂₃₄₅₆₇₈₉'[+ch]);
 
-  window.ProSheets = { RELEASE,columnPlan,openingElevation,revealRows,revealNotes,revealElevation,electricDrawn,electricPlan,electricElevation, isBox,equipmentPlan,equipmentElevation,pipeMark,riserMark,fixtureMark,pointDetails,isFixture,route, diagonalLabel, radiatorPlan, radiatorElevation, pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
+  window.ProSheets = { RELEASE,levelSurvey,levelCenter,levelSigned,levelMarks,levelSheet,columnPlan,openingElevation,revealRows,revealNotes,revealElevation,electricDrawn,electricPlan,electricElevation, isBox,equipmentPlan,equipmentElevation,pipeMark,riserMark,fixtureMark,pointDetails,isFixture,route, diagonalLabel, radiatorPlan, radiatorElevation, pointName, mm, planSheet, elevSheet, heights, heightStats, svg, svgAll, dxf, LAYER, table, stamp, declash, box, mepSymbol, edgeAt, edgePath, contourOf, openingIntervals, wallGraphic, roomLabel, chainSegments, chainDraw, legend, drawPointMarks, segLine, bbox };
 })();
 

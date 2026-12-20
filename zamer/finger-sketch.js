@@ -1,4 +1,4 @@
-/* 3.8.9-web-20261220.5 */
+/* 3.8.9-web-20261220.6 */
 'use strict';
 const FingerSketch = (() => {
   const MIN_POINT_DISTANCE = 9;

@@ -3,11 +3,11 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.8.9-web-20261220.5</title>
-<meta name="zamer-release" content="3.8.9-web-20261220.5">
+<title>Замер — WEB 3.8.9-web-20261220.6</title>
+<meta name="zamer-release" content="3.8.9-web-20261220.6">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="finger-sketch.js?v=3.8.9-web-20261220.5"></script>
+<script src="finger-sketch.js?v=3.8.9-web-20261220.6"></script>
 <style>
 .finger-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .finger-choice .chip,.finger-actions .chip{min-height:44px}
@@ -16,17 +16,17 @@
 .finger-editor .finger-actions,.finger-editor form .btn,.finger-editor [data-finger-error]:not(:empty){margin-top:10px}
 .finger-editor [aria-invalid="true"]{border-color:var(--bad)}
 </style>
-<script src="engineering.js?v=3.8.9-web-20261220.5"></script>
-<script src="door-link.js?v=3.8.9-web-20261220.5"></script>
+<script src="engineering.js?v=3.8.9-web-20261220.6"></script>
+<script src="door-link.js?v=3.8.9-web-20261220.6"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js?v=3.8.9-web-20261220.5"></script>
+<script src="eng-views.js?v=3.8.9-web-20261220.6"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="voice-measure.js?v=3.8.9-web-20261220.5" defer></script>
-<script src="pro-sheets.js?v=3.8.9-web-20261220.5"></script>
-<script src="pro-docs.js?v=3.8.9-web-20261220.5"></script>
+<script src="voice-measure.js?v=3.8.9-web-20261220.6" defer></script>
+<script src="pro-sheets.js?v=3.8.9-web-20261220.6"></script>
+<script src="pro-docs.js?v=3.8.9-web-20261220.6"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -3476,6 +3476,10 @@ function peInner28(r,P,opt){const g=geo(r),sel=opt.sel;let s='';
   const ix=w.mid[0]-w.nx*16,iy=w.mid[1]-w.ny*16;s+=`<circle cx="${f1(ix)}" cy="${f1(iy)}" r="9" fill="${on?'#e0620d':'var(--acc)'}" data-wall28="${w.i+1}"/><text x="${f1(ix)}" y="${f1(iy)}" text-anchor="middle" dominant-baseline="central" font-size="10" font-weight="700" fill="var(--acc-ink,#fff)" pointer-events="none">${w.i+1}</text>`}
  /* corner numbers (corner k = start of wall k) */
  if(P.closed&&opt.corners!==false){const c=roomCentroid(P.contour.slice(0,-1));P.sp.slice(0,r.walls.length).forEach((q,k)=>{const dx=q[0]-c[0],dy=q[1]-c[1],l=Math.hypot(dx,dy)||1,x=q[0]+dx/l*14,y=q[1]+dy/l*14;s+=`<text x="${f1(x)}" y="${f1(y)}" text-anchor="middle" dominant-baseline="central" font-size="10" fill="#777">у${k+1}</text>`})}
+ if(P.closed&&UI.step28==='height'){
+  const c=ProSheets.levelCenter(g.contour.slice(0,-1));
+  if(c){const [x,y]=P.T(c);s+='<g pointer-events="none"><circle cx="'+f1(x)+'" cy="'+f1(y)+'" r="10" fill="#164e74"/><text x="'+f1(x)+'" y="'+f1(y)+'" fill="white" text-anchor="middle" dominant-baseline="central" font-size="12">Ц</text></g>'}
+ }
  s+=itemsSVG28(r,P.T,P.s,{u:1,rid:r.id,sel,hit:opt.hit!==false,derived:true});
  if(sel)s+=selDims28(r,P.T,P.s,sel,1);
  if(!P.closed&&r.walls.length){const rr=P.heading*Math.PI/180,e=P.end;s+=`<circle cx="${e[0]}" cy="${e[1]}" r="6" fill="var(--acc)"/><line x1="${e[0]}" y1="${e[1]}" x2="${e[0]+Math.cos(rr)*26}" y2="${e[1]+Math.sin(rr)*26}" stroke="var(--acc)" stroke-width="2" stroke-dasharray="4 3"/>`}
@@ -3705,7 +3709,7 @@ function catOf28(r,sel){return(items28(r).find(x=>x.src===sel.src&&String(x.i)==
 /* ---------- step-by-step room screen ---------- */
 const STEPS28=[['walls','Стены','📐'],['height','Высота','↕️'],['window','Окна','🪟'],['balcony','Балкон. блок','🚪'],['door','Двери','🚪'],['radiator','Радиаторы','♨️'],['socket','Розетки','🔌'],['switch','Выключатели','🔘'],['light','Свет','💡'],['ac','Кондиционер','❄️'],['photo','Фото','📷'],['engineering','Инж. коммуникации','🔧'],['done','Готово','✅']];
 const HINT28={walls:'Обойдите комнату по часовой стрелке: замер стены → поворот → следующая стена. Когда вернётесь к началу — «Замкнуть».',
- height:'Высоту меряйте в каждом углу и в центре — так видно перепад потолка. Средняя высота пойдёт в расчёты.',
+ height:'Измерьте высоту от пола до потолка в углах и в центре. Чтобы отличить неровность пола от неровности потолка, добавьте замеры нивелиром ниже.',
  window:'Нажмите «+ Окно», затем перетащите его на нужную стену или введите расстояние от угла.',balcony:'Балконный блок — дверь и окно в одном проёме. Выберите, с какой стороны дверь и куда она открывается.',
  door:'Добавьте дверь, открытый проём, арку или колонну. Если он ведёт в соседнюю комнату, перенесите его туда без повторного замера ширины и высоты.',radiator:'Радиатор встаёт под окно. Отметьте трубу-стояк от пола до потолка или нишу (нужны уголки).',
  socket:'Выберите 1-, 2-, 3- или 4-постовую розетку, интернет или ТВ. Новые замеры — от углов до краёв рамки и от пола до нижнего края; вводите её ширину и высоту.',switch:'Выключатель: замерьте от края рамки и выберите расположение постов.',
@@ -3754,10 +3758,30 @@ function thicknessCard28(r){const p=P(),rows=WallThickness.describe(p,r),unk=Wal
  </div>`).join('')}</div>`:'<p class="small muted">Сначала добавьте стены.</p>'}
  <p class="small muted" style="margin:8px 0 0">Для общей стены двух помещений задаётся одно согласованное значение; оно записывается обеим сторонам.</p>
  <details style="margin-top:6px"><summary>Как измерить</summary><p class="small muted">Измеряйте рулеткой в доступном проёме от одной поверхности до другой. Отметьте, входит ли отделка. Пол без доступа не вскрывайте — выберите «Неизвестно».</p></details></details>`}
+function levelFloorStats28(r){
+ const v=ProSheets.levelSurvey(r);if(!v)return 'Заполните хотя бы две точки для расчёта перепада.';
+ const stat=(n,fallback)=>n==null?fallback:n+' мм';
+ const bad=v.rows.filter(p=>p.bad).map(p=>p.mark);
+ return '<b>Перепад пола: '+stat(v.floorRange,'нужно 2 точки')+' · Потолка: '+stat(v.ceilRange,'нужны 2 пары «высота + до луча»')+'</b>'+
+  (v.ref?'<br>Условный ноль — самая высокая из измеренных точек пола ('+v.ref+').':'')+
+  (bad.length?'<br><b class="bad28">Перепроверьте '+bad.join(', ')+': луч должен быть ниже потолка.</b>':'');
+}
+function levelFloorCard28(r){
+ const key=JSON.stringify([R.pid,r.id]),v=ProSheets.levelSurvey(r);
+ const open=(UI.levelFloorOpen?.[key]??!!v)?' open':'';
+ return '<details class="card" data-level-card'+open+'><summary><b>Пол · измерить перепады (необязательно)</b></summary>'+
+  '<p class="small muted">Поставьте лазерный нивелир. В тех же углах и в центре измерьте строго по вертикали от пола до луча. Не перемещайте нивелир между точками одной комнаты. Большее показание означает более низкий пол.</p>'+
+  '<div class="grid3">'+hFields28(r).map(([id,label])=>'<label class="f">'+label+' · до луча, мм<input inputmode="numeric" data-level-floor="'+id+'" value="'+(r.levelFloorMm?.[id]??'')+'" placeholder="—"></label>').join('')+
+  '</div><p class="small" data-level-result aria-live="polite">'+levelFloorStats28(r)+'</p></details>';
+}
+document.addEventListener('toggle',event=>{
+ const d=event.target;if(!(d instanceof HTMLElement)||!d.matches('[data-level-card]')||!d.isConnected)return;
+ const key=JSON.stringify([R.pid,RM()?.id]);(UI.levelFloorOpen??={})[key]=d.open;
+},true);
 function heightCard28(r){const F=hFields28(r),H=r.hpts||{},act=UI.hAct||F[0][0],ble=hasBle28(),st=hStat28(r);
  return`<div class="card"><h3>Высота потолка</h3><div class="grid3">${F.map(([k,n])=>`<label class="f pl-f ${act===k&&ble?'on':''}"><span>${n}, мм</span><span class="row" style="gap:6px;flex-wrap:nowrap"><input inputmode="numeric" data-hp="${k}" value="${H[k]?mm(H[k]):''}">${ble?`<button type="button" class="btn ${act===k?'':'sec'} sm" data-a="hact" data-k="${k}" aria-label="Замер">📏</button>`:''}</span></label>`).join('')}</div>
- ${st?`<div class="stat" style="margin-top:10px"><div><b>${mm(num(r.h))}</b><span>средняя, мм</span></div><div><b>${mm(st.mn)}</b><span>минимум</span></div><div><b>${mm(st.mx)}</b><span>максимум</span></div><div><b class="${st.d>.01?'bad28':''}">${mm(st.d)}</b><span>перепад, мм</span></div></div>${st.d>.01?'<p class="warn" style="margin-top:8px">Перепад больше 10 мм — учтите при натяжном потолке и выравнивании.</p>':''}`:`<p class="small muted">Сейчас в расчётах: ${mm(num(r.h)||2.7)} мм.</p>`}
- <p class="small muted" style="margin:6px 0 0">Номера углов — на плане (у1, у2…). Угол N — начало стены N.</p></div>`}
+ ${st?`<div class="stat" style="margin-top:10px"><div><b>${mm(num(r.h))}</b><span>средняя, мм</span></div><div><b>${mm(st.mn)}</b><span>минимум</span></div><div><b>${mm(st.mx)}</b><span>максимум</span></div><div><b class="${st.d>.01?'bad28':''}">${mm(st.d)}</b><span>разброс высоты, мм</span></div></div>${st.d>.01?'<p class="warn" style="margin-top:8px">Высоты различаются больше чем на 10 мм. По одним высотам нельзя определить, где перепад — на полу или на потолке.</p>':''}`:`<p class="small muted">Сейчас в расчётах: ${mm(num(r.h)||2.7)} мм.</p>`}
+ <p class="small muted" style="margin:6px 0 0">Номера углов — на плане (у1, у2…). Угол N — начало стены N.</p></div>${levelFloorCard28(r)}`}
 function catCard28(r,cat){const C=CAT28[cat],its=items28(r).filter(x=>x.cat===cat);let add='';
  if(cat==='socket')add=`<div class="pl-grid">${SOCK28.map(([t,n])=>`<button class="pl-btn" data-a="add28" data-k="socket" data-t="${t}"><span>🔌</span>${n}-постовая</button>`).join('')}<button class="pl-btn" data-a="add28" data-k="socket" data-t="socket_power"><span>⚡</span>Силовая</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="lan"><span>🌐</span>Интернет</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="tv"><span>📺</span>ТВ</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="radio"><span>📻</span>Радиорозетка</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="intercom"><span>☎</span>Трубка домофона</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="fire_button"><span>🔴</span>Ручной пожарный извещатель</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="panel"><span>🧰</span>Электрощит</button><button class="pl-btn" data-a="add28" data-k="socket" data-t="thermostat"><span>♨️</span>Тёплый пол (терморегулятор)</button></div>`;
  else if(cat==='switch')add=`<div class="pl-grid"><button class="pl-btn" data-a="add28" data-k="switch" data-t="switch"><span>🔘</span>Выключатель</button><button class="pl-btn" data-a="add28" data-k="switch" data-t="switch_pass"><span>🔁</span>Проходной</button></div>`;
@@ -3914,6 +3938,19 @@ document.addEventListener('input',ev=>{if(!ev.target.matches('[data-detail-comme
 const oldChange28=handleUpgradeChange23;
 handleUpgradeChange23=function(event){const el=event.target;
  if(el.dataset.pe){const r=selRoom28(),sel=UI.sel28;if(!r||!sel)return true;const raw=el.value.trim();if(raw===''){const k=el.dataset.pe,o=obj28(r,sel.src,sel.i);if(standaloneWindow28(sel,o)&&['checkW','frameW','frameH'].includes(k)){if(o.windowSurvey){delete o.windowSurvey[k];if(o.cornerPending&&k==='checkW')delete o.cornerPending.aw;save()}}else if(k.startsWith('rv_')){delete doorOf28(r,sel).reveal[k.slice(3)];save()}else if(o?.frameRef==='edge'&&['edgeLeft','edgeRight','bottom','frameW','frameH'].includes(k)){delete o[k];save()}else if(el.dataset.pe==='leafW'){const door=sel.src==='blk'?blkOps28(r,sel.i).find(m=>m.type==='door'):obj28(r,sel.src,sel.i);if(door){delete door.leafW;save()}}render();return true}const v=fromMm(raw);if(set28(r,sel,el.dataset.pe,v)){save();if(window.DoorLink&&sel.src==='op'&&['fl','fr','w','aw','h'].includes(el.dataset.pe)){const p0=P();if(DoorLink.syncEdited(p0,r.id,sel.i).changed)save()}const F=fields28(r,sel).map(f=>f[0]),k=F.indexOf(el.dataset.pe);if(UI.peAct===el.dataset.pe&&F[k+1])UI.peAct=F[k+1]}render();return true}
+ if(el.dataset.levelFloor){
+  const r=RM(),key=el.dataset.levelFloor,raw=el.value.trim(),old=r?.levelFloorMm;
+  if(!r||!hFields28(r).some(([k])=>k===key))return true;
+  if(raw!==''&&(!/^\d+$/.test(raw)||Number(raw)>=20000)){el.value=old?.[key]??'';toast('Укажите целое число в мм от пола до луча');return true}
+  r.levelFloorMm={...old};
+  if(raw==='')delete r.levelFloorMm[key];else r.levelFloorMm[key]=Number(raw);
+  if(!Object.keys(r.levelFloorMm).length)delete r.levelFloorMm;
+  if(!save()){if(old)r.levelFloorMm=old;else delete r.levelFloorMm;el.value=old?.[key]??'';return true}
+  el.value=r.levelFloorMm?.[key]??'';
+  const info=el.closest('[data-level-card]')?.querySelector('[data-level-result]');
+  if(info)info.innerHTML=levelFloorStats28(r);
+  return true;
+ }
  if(el.dataset.hp){const r=RM();if(!r)return true;const raw=el.value.trim();r.hpts=r.hpts||{};if(raw===''){delete r.hpts[el.dataset.hp];const ci=Number(el.dataset.hp.slice(1))-1;if(Array.isArray(r.hv)&&ci>=0)r.hv[ci]=null}else{const v=num(raw)/1000;if(!(v>.5&&v<20)){toast('Высота в миллиметрах, например 2700');render();return true}r.hpts[el.dataset.hp]=r3(v)}hApply28(r);save();render();return true}
  return oldChange28(event)};
 
@@ -3945,6 +3982,7 @@ build3d27=function(T,p,grp){const bx=oldBuild3d28(T,p,grp);const mat=c=>new T.Me
 const oldValidate28=validateBackup;
 validateBackup=function(data){oldValidate28(data);for(const p of data.projects){Eng.validate(p);DrawingProject.validateRef(p)}for(const p of data.projects||[])for(const r of p.rooms||[]){
  if(r.acs!=null&&(!Array.isArray(r.acs)||r.acs.some(x=>!(num(x.wall)>=1&&num(x.w)>=0&&num(x.h)>=0))))throw Error('Повреждены кондиционеры');
+ if(r.levelFloorMm!=null&&(typeof r.levelFloorMm!=='object'||Array.isArray(r.levelFloorMm)||Object.entries(r.levelFloorMm).some(([k,v])=>!(/^(mid|c[1-9][0-9]*)$/.test(k)&&Number.isInteger(v)&&v>=0&&v<20000))))throw Error('Повреждены замеры пола нивелиром');
  if(r.hpts!=null&&(typeof r.hpts!=='object'||Array.isArray(r.hpts)||Object.values(r.hpts).some(v=>!(typeof v==='number'&&v>=0&&v<100))))throw Error('Повреждены высоты потолка');
  for(const pt of r.points||[])if(SurveyDetail.isElectric(pt)){if(pt.posts!=null&&(!Number.isInteger(pt.posts)||pt.posts<1||pt.posts>6))throw Error('Повреждено число постов');if(pt.orientation!=null&&!['single','horizontal','vertical'].includes(pt.orientation))throw Error('Повреждена ориентация постов');for(const k of ['edgeLeft','edgeRight','bottom','frameW','frameH'])if(pt[k]!=null&&(!Number.isFinite(pt[k])||pt[k]<0||pt[k]>1000))throw Error('Повреждены размеры рамки');}
  for(const o of [...(r.ops||[]),...(r.rads||[]),...(r.acs||[]),...(r.points||[])])if(o.comment!=null&&typeof o.comment!=='string')throw Error('Повреждён комментарий элемента');
@@ -4228,7 +4266,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261220.5',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261220.6',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
