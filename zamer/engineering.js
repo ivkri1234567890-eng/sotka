@@ -1,4 +1,4 @@
-/* 3.8.8-web-20261216.1 */
+/* 3.8.9-web-20261220.2 */
 /* Engineering survey. Coordinates and dimensions are stored in metres. */
 const Eng = (() => {
   const groups = {
@@ -6,17 +6,17 @@ const Eng = (() => {
     waste:['Канализация','Вывод, Стояк, Ревизия, Трап, Слив стиральной машины, Инсталляция, Септик, Наружная сеть'],
     power:['Электрика','Розетка, Выключатель, Световой вывод, Силовой вывод, Щит, Коробка, Кабель, Канал, Заземление, Ввод'],
     data:['Слаботочные сети','Интернет, ТВ, Домофон, Сигнализация, Камера, Умный дом'],
-    heat:['Отопление','Радиатор, Полотенцесушитель, Труба, Горизонтальная труба к радиатору, Котёл, Коллектор, Тёплый пол, Терморегулятор, Котельная'],
+    heat:['Отопление','Радиатор, Полотенцесушитель, Труба, Горизонтальная труба к радиатору, Горизонтальная труба к полотенцесушителю, Котёл, Коллектор, Тёплый пол, Терморегулятор, Котельная'],
     air:['Вентиляция','Шахта, Отверстие, Воздуховод, Вытяжка, Кондиционер, Трасса, Дренаж, Дымоход'],
     gas:['Газ','Труба, Кран, Счётчик, Вывод, Оборудование, Ввод'],
-    sanitary:['Сантехника','Ванна, Душевая кабина, Унитаз, Инсталляция'],
+    sanitary:['Сантехника','Ванна, Душевая кабина, Унитаз, Инсталляция, Зеркало, Стиральная машина'],
     other:['Прочее','Короб вертикальный, Короб горизонтальный, Фальшкороб вертикальный, Фальшкороб горизонтальный, Люк, Короб, Ниша, Проходка, Отверстие, Неизвестный, Пользовательский']
   };
   const colors=['#137ab7','#855031','#de7914','#7855a3','#b94a40','#258675','#805c19','#2580a0','#586775'];
   const statuses=['Существующий','Планируемый','Демонтаж'];
   const accuracy=['Требует проверки','Измерено','Приблизительно','Расчётное'];
   const surfaces=['Стена','Пол','Потолок','Фасад','Фундамент','Участок','Без привязки'];
-  const fields={xEdge:'X до ближней грани',yEdge:'Y до ближней грани',heightEdge:'От пола до нижнего края',riserEdge:'От угла до ближнего края стояка',pipeEdge:'От стены до ближайшей поверхности трубы',offset:'От угла до центра',edgeOffset:'От угла до ближнего края',height:'Высота от пола',x:'X от начала комнаты',y:'Y от начала комнаты',width:'Ширина',depth:'Глубина',sizeH:'Высота элемента',diameter:'Диаметр',projection:'Выступ',riserOffset:'От угла до оси стояка',pipeAxis:'От стены до оси трубы'};
+  const fields={meterBottom:'От пола до нижнего края счётчика',meterProjection:'От стены до самого выступающего края счётчика',xEdge:'X до ближней грани',yEdge:'Y до ближней грани',heightEdge:'От пола до нижнего края',riserEdge:'От угла до ближнего края стояка',pipeEdge:'От стены до ближайшей поверхности трубы',offset:'От угла до центра',edgeOffset:'От угла до ближнего края',height:'Высота от пола',x:'X от начала комнаты',y:'Y от начала комнаты',width:'Ширина',depth:'Глубина',sizeH:'Высота элемента',diameter:'Диаметр',projection:'Выступ',riserOffset:'От угла до оси стояка',pipeAxis:'От стены до оси трубы'};
   const pipeButtons=[
     {group:'water',type:'ХВС',title:'Холодная вода'},
     {group:'water',type:'ГВС',title:'Горячая вода'},
@@ -34,7 +34,10 @@ const Eng = (() => {
     {group:'other',type:'Короб горизонтальный',title:'Короб горизонтальный / потолочный'},
     {group:'other',type:'Фальшкороб вертикальный',title:'Фальшкороб вертикальный'},
     {group:'other',type:'Фальшкороб горизонтальный',title:'Фальшкороб горизонтальный'},
-    {group:'heat',type:'Горизонтальная труба к радиатору',title:'Горизонтальная труба к радиатору'}
+    {group:'heat',type:'Горизонтальная труба к радиатору',title:'Горизонтальная труба к радиатору'},
+    {group:'heat',type:'Горизонтальная труба к полотенцесушителю',title:'Горизонтальная труба к полотенцесушителю'},
+    {group:'sanitary',type:'Зеркало',title:'Зеркало'},
+    {group:'sanitary',type:'Стиральная машина',title:'Стиральная машина'}
   ];
   const pipeTypes={
     water:['ХВС','ГВС','Водорозетка','Стояк','Ввод','Подключение техники','Кран','Кран подачи воды на унитаз'],
@@ -42,7 +45,9 @@ const Eng = (() => {
     air:['Воздуховод','Дренаж','Дымоход']
   };
   const horizontalType='Горизонтальная труба к радиатору';
-  const isHorizontal=e=>e.group==='heat'&&e.type===horizontalType;
+  const isHorizontal=e=>e.group==='heat'&&[horizontalType,'Горизонтальная труба к полотенцесушителю'].includes(e.type);
+  const wantsTowel=e=>e.type==='Горизонтальная труба к полотенцесушителю';
+  const supportsMeter=e=>e.group==='water'&&['ХВС','ГВС','Стояк','Ввод'].includes(e.type);
   const isPipe=e=>pipeTypes[e.group]?.includes(e.type);
   const isBox=e=>e.group==='other'&&/^(Фальшкороб|Короб) (вертикальный|горизонтальный)$/.test(e.type);
   const boxMode=e=>e.boxMode||(/горизонтальный/.test(e.type)?(e.type.startsWith('Фальш')?'measured':'ceiling'):'full');
@@ -99,8 +104,52 @@ const Eng = (() => {
     if(isBox(v)&&boxMode(v)==='full')v.height=0;
     return v;
   }
-  function normalizeForRoom(raw,r,wi){
-    const e=normalizeFixtureAnchor(raw);
+  // A calculated pipe is a straight span on one named wall, not a reconstruction of hidden bends.
+  // Endpoint dimensions stay in their own measured records; the span is recomputed, never persisted.
+  function pipeChoices(p,e){
+    const entries=p.engineering||[],r=roomOf(p,e);
+    return {
+      risers:entries.filter(v=>v.room===e.room&&v.id!==e.id&&route(v)==='vertical'&&
+        ((isPipe(v)&&['water','heat'].includes(v.group))||v.type==='Полотенцесушитель')),
+      targets:[...entries.filter(v=>v.room===e.room&&v.type===(wantsTowel(e)?'Полотенцесушитель':'Радиатор')).map(v=>({id:'eng:'+v.id,label:(v.markNo?'И-'+String(v.markNo).padStart(3,'0')+' · ':'')+label(v),record:v})),
+        ...(!wantsTowel(e)?(r?.rads||[]).flatMap((v,i)=>v.id!=null?[{id:'rad:'+v.id,label:'Р-'+(i+1)+' · Радиатор · стена '+v.wall,rad:v}]:[]):[])]
+    };
+  }
+  function linkedSpan(p,e,wallIndex){
+    if(!isHorizontal(e)||e.pipeMode!=='linked')return null;
+    const r=roomOf(p,e),i=wallIndex==null?r?.walls.findIndex(w=>w.engKey&&w.engKey===e.wallKey):wallIndex===''?-1:Number(wallIndex);
+    const seg=r&&geo(r).segments[i];
+    if(!seg||seg.curve)return {error:'выберите прямую стену для соединения'};
+    const matches=pipeChoices(p,e),raw=matches.risers.find(v=>v.id===e.pipeRiserId),target=matches.targets.find(v=>v.id===e.pipeTo);
+    if(!raw||!target)return {error:'выберите существующие стояк и прибор в этом помещении'};
+    const start=v=>v.end?seg.length-v.offset:v.offset;
+    const same=v=>r.walls[i]?.engKey&&r.walls[i].engKey===v.wallKey&&v.surface==='Стена';
+    const source=normalizeFixtureAnchor(raw);
+    if(!same(source))return {error:'стояк и труба должны быть привязаны к одной стене'};
+    const sourceOffset=source.type==='Полотенцесушитель'?source.riserOffset:source.offset;
+    if(!Number.isFinite(sourceOffset)||!(source.diameter>0))return {error:'дозамерьте привязку и наружный диаметр стояка'};
+    const center=source.end?seg.length-sourceOffset:sourceOffset;
+    let left,right;
+    if(target.rad){
+      const t=target.rad;
+      if(Number(t.wall)!==i+1)return {error:'радиатор и стояк находятся на разных стенах — замерьте участки отдельно'};
+      if(!Number.isFinite(t.offset)||!(t.w>0))return {error:'дозамерьте привязку и ширину радиатора'};
+      left=t.offset;right=t.offset+t.w;
+    }else{
+      const t=normalizeFixtureAnchor(target.record);
+      if(!same(t))return {error:'прибор и стояк находятся на разных стенах — замерьте участки отдельно'};
+      if(!Number.isFinite(t.offset)||!(t.width>0))return {error:'дозамерьте привязку и ширину прибора'};
+      left=start(t)-t.width/2;right=start(t)+t.width/2;
+    }
+    const a=center-source.diameter/2,b=center+source.diameter/2;
+    if(Math.min(a,left)<-1e-6||Math.max(b,right)>seg.length+1e-6)return {error:'проверьте привязки стояка и прибора: они выходят за стену'};
+    const span=b<left?[b,left]:right<a?[right,a]:null;
+    if(!span)return {error:'стояк находится за прибором или касается его; замерьте реальную трассу'};
+    return {edgeOffset:e.end?seg.length-span[1]:span[0],width:span[1]-span[0],left:span[0],right:span[1]};
+  }
+  function normalizeForRoom(raw,r,wi,p){
+    const span=p&&linkedSpan(p,raw,wi);
+    const e=normalizeFixtureAnchor(span?{...raw,edgeOffset:span.edgeOffset??null,width:span.width??null}:raw);
     if(!isBox(e)||!r||e.surface!=='Стена')return e;
     e.boxMode=boxMode(e);
     const i=wi==null?r.walls.findIndex(w=>w.engKey&&w.engKey===e.wallKey):Number(wi),seg=geo(r).segments[i];
@@ -128,11 +177,13 @@ const Eng = (() => {
     return Math.max(1,Math.min(lim.max,Math.round(lim.edge?d-lim.anchor:2*Math.max(0,d-lim.anchor))));
   }
   function measurementTasks(p,e,wallIndex){
-    const r=roomOf(p,e);e=normalizeForRoom(e,r,wallIndex);
+    const r=roomOf(p,e);e=normalizeForRoom(e,r,wallIndex,p);
     if(isHorizontal(e)){
       const i=wallIndex==null?r?.walls.findIndex(w=>w.engKey&&w.engKey===e.wallKey):wallIndex===''?-1:Number(wallIndex),seg=r&&geo(r).segments[i],ts=[],add=(field,text)=>ts.push({field,text});
       if(!seg||seg.curve)add('wallIndex','выберите прямую стену для трубы');
-      for(const [k,text,positive] of [['edgeOffset','от выбранного угла до ближнего торца трубы',false],['width','длину трубы вдоль стены между торцами',true],['heightEdge','от пола до нижней поверхности трубы',false],['pipeEdge','от стены до ближайшей поверхности трубы',false],['diameter','наружный диаметр трубы',true]])if(!Number.isFinite(e[k])||e[k]<(positive?1e-9:0))add(k,'измерьте '+text);
+      if(e.pipeMode==='linked'){const span=linkedSpan(p,e,wallIndex);if(span?.error)add('pipeRiserId',span.error);}
+      const xy=e.pipeMode==='linked'?[]:[['edgeOffset','от выбранного угла до ближнего торца трубы',false],['width','длину трубы вдоль стены между торцами',true]];
+      for(const [k,text,positive] of [...xy,['heightEdge','от пола до нижней поверхности трубы',false],['pipeEdge','от стены до ближайшей поверхности трубы',false],['diameter','наружный диаметр трубы',true]])if(!Number.isFinite(e[k])||e[k]<(positive?1e-9:0))add(k,'измерьте '+text);
       if(seg&&e.edgeOffset+e.width>seg.length+.001)add('width','перемерьте начало и длину трубы: участок выходит за стену');
       if(seg&&e.heightEdge+e.diameter>Math.min(...measuredCornerHeights(r))/1000+.001)add('heightEdge','перемерьте высоту трубы — выше потолка');
       return ts;
@@ -182,6 +233,11 @@ const Eng = (() => {
     if((pipe||towel&&vertical)&&!(e.diameter>0))add('diameter','измерьте наружный диаметр трубы');
     if(towel&&vertical&&(!known(e.riserOffset)||e.riserOffset<0||seg&&e.riserOffset>seg.length))add(edgeRef?'riserEdge':'riserOffset','измерьте '+from+' до '+(edgeRef?'ближнего края отдельного стояка':'оси отдельного стояка'));
     if(vertical&&(!known(e.pipeAxis)||e.pipeAxis<0))add(edgeRef?'pipeEdge':'pipeAxis','измерьте от поверхности стены до '+(edgeRef?'ближайшей поверхности трубы':'оси трубы'));
+    if(supportsMeter(e)&&e.hasMeter===true){
+      if(!known(e.meterBottom)||e.meterBottom<0)add('meterBottom','измерьте от пола до нижнего края счётчика');
+      else if(r&&e.meterBottom>Math.min(...measuredCornerHeights(r))/1000+.001)add('meterBottom','перемерьте нижний край счётчика — выше потолка');
+      if(!known(e.meterProjection)||e.meterProjection<0)add('meterProjection','измерьте максимальный выступ счётчика от стены');
+    }
     return tasks;
   }
   function taskHeading(p,e,wallIndex){
@@ -189,7 +245,7 @@ const Eng = (() => {
     return [r?.name||'Помещение не выбрано',e.markNo?'И-'+String(e.markNo).padStart(3,'0'):(p.engineering||[]).some(v=>v.id===e.id)?'И-'+e.id:'Новый элемент',e.name||typeTitle(e),Number.isInteger(i)&&i>=0&&r?.walls[i]?'стена '+(i+1):null].filter(Boolean).join(' · ');
   }
   function anchor(p,e){
-    const r=roomOf(p,e);e=normalizeForRoom(e,r);
+    const r=roomOf(p,e);e=normalizeForRoom(e,r,undefined,p);
     if(e.surface==='Без привязки')return null;
     if(!r){
       const fid=e.floor||p.floors?.[0]?.id;
@@ -207,9 +263,9 @@ const Eng = (() => {
   }
   function horizontalSegment(p,raw){
     if(!isHorizontal(raw)||measurementTasks(p,raw).length)return null;
-    const e=normalizeFixtureAnchor(raw),a=anchor(p,e),r=a?.r,seg=r&&geo(r).segments[a.i];if(!seg)return null;
+    const e=normalizeForRoom(raw,roomOf(p,raw),undefined,p),a=anchor(p,e),r=a?.r,seg=r&&geo(r).segments[a.i];if(!seg)return null;
     const d=a.offset-e.width/2,at=v=>{const q=seg.at(v/seg.length),n=inwardN(r,seg,v/seg.length);return[q[0]+n[0]*e.pipeAxis,q[1]+n[1]*e.pipeAxis]};
-    return {a:at(d),b:at(d+e.width),height:e.height,diameter:e.diameter,r,i:a.i};
+    return {a:at(d),b:at(d+e.width),height:e.height,diameter:e.diameter,width:e.width,wallFrom:d,r,i:a.i};
   }
   function boxFootprint(p,raw,wi){
     if(!isBox(raw))return null;
@@ -236,6 +292,9 @@ const Eng = (() => {
       if(e.boxMode!=null&&!['full','ceiling','measured'].includes(e.boxMode))throw Error('Повреждён вид короба');
       if(e.boxPosition!=null&&!['corner','offset'].includes(e.boxPosition))throw Error('Повреждена привязка короба');
       if(e.offsetRef!=null&&!['edge','center'].includes(e.offsetRef))throw Error('Повреждён способ привязки оборудования');
+      if(e.hasMeter!=null&&typeof e.hasMeter!=='boolean')throw Error('Повреждён признак счётчика');
+      if(e.pipeMode!=null&&!['linked','manual'].includes(e.pipeMode))throw Error('Повреждён способ замера трубы');
+      for(const k of ['pipeRiserId','pipeTo'])if(e[k]!=null&&(typeof e[k]!=='string'||e[k].length>100))throw Error('Повреждена привязка трассы трубы');
       for(const k of [...Object.keys(fields),'slope'])if(e[k]!=null&&!Number.isFinite(e[k]))throw Error('Повреждён инженерный размер');
     }
     if(p.engMedia){
@@ -277,12 +336,14 @@ const Eng = (() => {
     return entries.map(e=>{
       const a=anchor(p,e);
       const dimensions=[];const tasks=measurementTasks(p,e);
+      if(supportsMeter(e)&&e.hasMeter===true)dimensions.push('Счётчик'+(Number.isFinite(e.meterBottom)?' · низ '+formatMm(e.meterBottom)+' мм':'')+(Number.isFinite(e.meterProjection)?' · вылет '+formatMm(e.meterProjection)+' мм':''));
+      if(isHorizontal(e)&&e.pipeMode==='linked'){const span=linkedSpan(p,e);if(span&&!span.error)dimensions.push('Расчётная длина '+formatMm(span.width)+' мм');}
       if(isPipe(e)||isFixture(e)||e.offsetRef==='edge'){
         if(e.offsetRef==='edge'&&e.edgeOffset!=null)dimensions.push('до ближнего края '+formatMm(e.edgeOffset)+' мм');
         else if(a?.i!=null&&e.offset!=null)dimensions.push('от угла '+(e.end?(a.i+1)%a.r.walls.length+1:a.i+1)+' — '+formatMm(e.offset)+' мм до центра (старый замер)');
         if(isBox(e))dimensions.push(boxMode(e)==='full'?'от пола до потолка':boxMode(e)==='ceiling'?'под потолком':'по высоте замера');
         if(e.height!=null)dimensions.push('от пола '+formatMm(e.height)+' мм');
-        if(route(e)==='vertical')dimensions.push('стояк от пола до потолка');if(isHorizontal(e))dimensions.push('горизонтальная труба к радиатору');
+        if(route(e)==='vertical')dimensions.push('стояк от пола до потолка');if(isHorizontal(e))dimensions.push(e.type.toLowerCase());
         if(e.type==='Полотенцесушитель'&&route(e)==='concealed')dimensions.push('стояк в стене / не виден');
         if(e.width!=null)dimensions.push('Ш '+formatMm(e.width)+' мм');
         if(e.depth!=null)dimensions.push('Г '+formatMm(e.depth)+' мм');
@@ -318,7 +379,7 @@ const Eng = (() => {
   });
   function editor(p,source,{chooseType=false,chooseRoom=false}={}){
     const e={id:id(),group:'water',type:'ХВС',surface:'Стена',room:p.rooms[0]?.id||'',status:statuses[0],accuracy:accuracy[0],base:'Чистовой',visible:true,offsetRef:source.id?'center':'edge',...source};
-    if(isHorizontal(e)){e.surface='Стена';e.offsetRef='edge';e.route='horizontal';}
+    if(isHorizontal(e)){e.surface='Стена';e.offsetRef='edge';e.route='horizontal';e.pipeMode=e.pipeMode||(source.id?'manual':'linked');}
     if(isBox(e)){e.boxMode=boxMode(e);e.boxPosition=e.boxPosition||'offset';e.surface='Стена';}
     if(e.wallIndex==null){
       const index=roomOf(p,e)?.walls.findIndex(w=>w.engKey&&w.engKey===e.wallKey)??-1;
@@ -337,6 +398,7 @@ const Eng = (() => {
         else e[k]=v;
       }
       e.visible=form.elements.visible.checked;
+      if(form.elements.hasMeter)e.hasMeter=form.elements.hasMeter.checked;
     }
     const originalNumber=k=>e[k]==null?'':String(k==='slope'?e[k]:millimetres(e[k]));
     const boxRecord=()=>{const q={...e};for(const k of ['edgeOffset','offset','width','depth','height','sizeH']){const raw=form.elements[k]?.value??draft[k]??originalNumber(k),v=parseNumber(raw);q[k]=Number.isFinite(v)?v/1000:null;}return q;};
@@ -378,17 +440,24 @@ const Eng = (() => {
           sel('ref','От какого угла',options)+'</div>'+
           (source.id&&!box&&!isHorizontal(e)?sel('offsetRef','Способ привязки',opt('center','Старый замер до центра / оси',e.offsetRef||'center')+opt('edge','До ближнего края',e.offsetRef||'center')):'')+
           (box?sel('boxPosition','Расположение',opt('corner','В углу — вплотную к соседней стене',e.boxPosition)+opt('offset','Отступ от угла / между углами',e.boxPosition)):'')+
-          (edgeRef?(box&&e.boxPosition==='corner'?'<p class="small muted">Отступ = 0 мм — короб в выбранном углу.</p>':size('edgeOffset',box?'1. От выбранного угла до начала короба':'A · От угла до ближнего края')):size('offset',pipe?'A · От угла до оси трубы (старый замер)':'A · От угла до центра (старый замер)'));
+          (isHorizontal(e)&&e.pipeMode==='linked'?'':edgeRef?(box&&e.boxPosition==='corner'?'<p class="small muted">Отступ = 0 мм — короб в выбранном углу.</p>':size('edgeOffset',box?'1. От выбранного угла до начала короба':'A · От угла до ближнего края')):size('offset',pipe?'A · От угла до оси трубы (старый замер)':'A · От угла до центра (старый замер)'));
       }else{
         position=(edgeRef?['xEdge','yEdge']:['x','y']).map(k=>size(k,fields[k])).join('');
       }
       const extraDiameter=!pipe&&!towel&&(e.diameter!=null||['water','waste','heat','gas','air'].includes(e.group));
       form.querySelector('h3').textContent=chooseType?'Инженерная коммуникация':(e.name||typeTitle(e));
       if(isHorizontal(e)){
-        form.querySelector('.eng-fields').innerHTML=(chooseType?category:'')+(chooseRoom?room:'')+position.replace(/A · От угла до ближнего края/g,'1. От выбранного угла до ближайшего торца трубы')+
-          '<div class="eng-guide"><b>Труба от стояка к радиатору</b><svg viewBox="0 0 320 110" width="100%" aria-label="Схема замера горизонтальной трубы"><path d="M20 10V95H300 M80 15V95" fill="none" stroke="currentColor"/><path d="M80 55H218" stroke="#b94a40" stroke-width="6"/><rect x="218" y="30" width="78" height="52" fill="none" stroke="currentColor"/><path d="M80 44H218 M80 40V48 M218 40V48 M55 55V95" stroke="currentColor"/><g fill="currentColor" font-size="10"><text x="130" y="38">длина</text><text x="24" y="72">высота</text><text x="219" y="25">радиатор</text><text x="63" y="12">стояк</text></g></svg><p>Измерьте прямой участок вдоль стены между его торцами, от пола до нижней поверхности и от стены до ближайшей поверхности. Каждый подающий и обратный участок добавьте отдельно.</p></div>'+
-          size('width','2. Длина участка вдоль стены (между торцами)')+size('heightEdge','3. От пола до нижней поверхности трубы')+size('pipeEdge','4. От стены до ближайшей поверхности трубы')+size('diameter','5. Наружный диаметр')+
-          input('direction','Назначение / от какого стояка к радиатору',e.direction)+input('comment','Комментарий',e.comment)+
+        const linked=e.pipeMode==='linked',choices=pipeChoices(p,e),span=linkedSpan(p,e,e.wallIndex);
+        const unknown=(id,list)=>id&&!list.some(v=>v.id===id)?opt(id,'Не найдено — выберите заново',id):'';
+        const risers=choices.risers.map(v=>({id:v.id,label:(v.markNo?'И-'+String(v.markNo).padStart(3,'0')+' · ':'')+label(v)}));
+        const select=(key,title,list)=>sel(key,title,opt('','Выберите',e[key])+unknown(e[key],list)+list.map(v=>opt(v.id,v.label,e[key])).join(''));
+        const pos=position.replace(/A · От угла до ближнего края/g,'От выбранного угла до ближнего торца трубы');
+        const manual=(chooseType?category:'')+(chooseRoom?room:'')+pos;
+        form.querySelector('.eng-fields').innerHTML=manual+sel('pipeMode','Длина участка',opt('linked','Рассчитать между стояком и прибором',e.pipeMode)+opt('manual','Ввести измеренную длину',e.pipeMode))+
+          (linked?select('pipeRiserId','Стояк',risers)+select('pipeTo',wantsTowel(e)?'Полотенцесушитель':'Радиатор',choices.targets)+'<p class="small" role="status">'+esc(span?.error||('Расчётная длина между ближними краями: '+formatMm(span.width)+' мм'))+'</p>':'')+
+          '<div class="eng-guide"><b>Горизонтальная труба от стояка к прибору</b><svg viewBox="0 0 320 110" width="100%" aria-label="Схема замера горизонтальной трубы"><path d="M20 10V95H300 M80 15V95" fill="none" stroke="currentColor"/><path d="M80 55H218" stroke="#b94a40" stroke-width="6"/><rect x="218" y="30" width="78" height="52" fill="none" stroke="currentColor"/><path d="M80 44H218 M80 40V48 M218 40V48 M55 55V95" stroke="currentColor"/><g fill="currentColor" font-size="10"><text x="130" y="38">длина</text><text x="24" y="72">высота</text><text x="219" y="25">прибор</text><text x="63" y="12">стояк</text></g></svg><p>Прямой участок считается до ближнего края на той же стене. Изгибы, подключения сбоку и участки на разных стенах измерьте отдельно. Подачу и обратку добавьте разными элементами.</p></div>'+
+          (linked?'':size('width','Длина участка вдоль стены (между торцами)'))+size('heightEdge','3. От пола до нижней поверхности трубы')+size('pipeEdge','4. От стены до ближайшей поверхности трубы')+size('diameter','5. Наружный диаметр')+
+          input('direction','Назначение / подача или обратка',e.direction)+input('comment','Комментарий',e.comment)+
           '<details><summary>Дополнительно</summary>'+(!chooseType?category:'')+(!chooseRoom?room:'')+input('name','Название',e.name)+sel('accuracy','Точность',opts(accuracy,e.accuracy))+sel('status','Состояние',opts(statuses,e.status))+'<label class="eng-check"><input type="checkbox" name="visible" '+(e.visible?'checked':'')+'> Показывать на чертежах</label></details>';
         return;
       }
@@ -396,6 +465,8 @@ const Eng = (() => {
         routeField+(box?sel('boxMode','По высоте',opt('full','От пола до потолка',mode)+opt('ceiling','Под потолком',mode)+opt('measured','На заданной высоте / от пола',mode)):'')+
         (!box&&(!vertical||fixture)?size(edgeRef&&!fixture?'heightEdge':'height',fixture||edgeRef?'h · От пола до нижнего края':pipe?'h · От пола до оси трубы (старый замер)':'h · Высота от пола до центра'):'')+
         ((pipe||towel&&vertical)?size('diameter','Ø · Наружный диаметр трубы'):'')+
+        (supportsMeter(e)?'<label class="eng-check"><input type="checkbox" name="hasMeter" '+(e.hasMeter===true?'checked':'')+'> На трубе есть счётчик воды</label>'+
+          (e.hasMeter===true?size('meterBottom')+size('meterProjection'):''):'')+
         (towel&&vertical?size(edgeRef?'riserEdge':'riserOffset'):'')+(vertical?size(edgeRef?'pipeEdge':'pipeAxis'):'')+
         (fixture||edgeRef&&!pipe?size('width',box?'2. Длина короба вдоль стены':wall?'B · Ширина вдоль стены':'B · Размер по X')+(box?'<div class="box-limit" data-box-limits aria-live="polite"></div><button class="btn sec sm" type="button" data-box-max>До конца стены</button>':'')+(fixture||!wall?size('depth',box?'3. Выступ от стены в комнату':wall?'D · Глубина от стены':'D · Размер по Y'):'')+(box&&mode==='measured'?size('height','4. От пола до НИЖНЕЙ грани короба'):'')+(box&&mode==='full'?'':size('sizeH',box?(mode==='ceiling'?'4. От ПОТОЛКА до нижней грани короба':'5. Высота САМОГО короба (от низа до верха)'):'H · Высота элемента')):'')+
         (box?'<p class="small muted">'+(mode==='ceiling'?'Пример: потолок 2700 мм, низ короба 2400 мм → введите 300 мм.':mode==='measured'?'Пример: от пола до низа 400 мм, высота самого короба 300 мм → верх на 700 мм.':'Высота берётся из замера помещения.')+'</p><details class="box-guide-details"'+(guideOpen?' open':'')+'><summary>Как измерить короб — схема и пример</summary>'+measureGuide(e,r)+'</details>':'')+'<details'+(expanded?' open':'')+'><summary>Дополнительно</summary><div class="eng-fields">'+
@@ -429,10 +500,10 @@ const Eng = (() => {
     form.addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('[data-eng-wall]')){ev.preventDefault();ev.target.dispatchEvent(new MouseEvent('click',{bubbles:true}));}});
     form.onchange=ev=>{
       const key=ev.target.name;
-      if(!['group','type','room','surface','wallIndex','ref','route','offsetRef','boxMode','boxPosition'].includes(key))return;
+      if(!['group','type','room','surface','wallIndex','ref','route','offsetRef','boxMode','boxPosition','hasMeter','pipeMode','pipeRiserId','pipeTo'].includes(key))return;
       read();
       if(key==='group')e.type=groups[e.group][1].split(', ')[0];
-      if(key==='group'||key==='type'){delete e.route;if(isHorizontal(e)){e.surface='Стена';e.offsetRef='edge';e.route='horizontal';previousMode='edge';}if(isBox(e)){delete e.boxMode;e.boxMode=boxMode(e);e.boxPosition=e.boxPosition||'offset';e.surface='Стена';e.offsetRef='edge';previousMode='edge';}else{delete e.boxMode;delete e.boxPosition;}}
+      if(key==='group'||key==='type'){delete e.route;if(isHorizontal(e)){e.surface='Стена';e.offsetRef='edge';e.route='horizontal';e.pipeMode=e.pipeMode||'linked';previousMode='edge';}if(isBox(e)){delete e.boxMode;e.boxMode=boxMode(e);e.boxPosition=e.boxPosition||'offset';e.surface='Стена';e.offsetRef='edge';previousMode='edge';}else{delete e.boxMode;delete e.boxPosition;}}
       if(key==='boxPosition'&&e.boxPosition==='corner')draft.edgeOffset='0';
       if(key==='offsetRef'){
         const w=parseNumber(draft[isPipe(e)?'diameter':'width']??originalNumber(isPipe(e)?'diameter':'width')),old=parseNumber(previousMode==='edge'?(draft.edgeOffset??originalNumber('edgeOffset')):(draft.offset??originalNumber('offset')));
@@ -455,12 +526,16 @@ const Eng = (() => {
     form.onsubmit=ev=>{
       ev.preventDefault();read();
       let record={...e};
+      if(!supportsMeter(record)){delete record.hasMeter;delete record.meterBottom;delete record.meterProjection;}
+      if(!isHorizontal(record)){delete record.pipeMode;delete record.pipeRiserId;delete record.pipeTo;}
       if(isPipe(record)||isHorizontal(record)||record.type==='Полотенцесушитель')record.route=route(record);
       for(const [k,v] of Object.entries(draft)){
         if(v===originalNumber(k))continue;
         const n=parseNumber(v);
         record[k]=n==null?null:n/(k==='slope'?1:1000);
       }
+      if(!record.hasMeter){delete record.meterBottom;delete record.meterProjection;}
+      if(isHorizontal(record)&&record.pipeMode==='linked'){delete record.width;delete record.edgeOffset;}
       const invalid=[...Object.keys(fields),'slope'].find(k=>record[k]!=null&&(!Number.isFinite(record[k])||Math.abs(record[k])>10000||(!['x','y','slope','height'].includes(k)&&record[k]<0)));
       if(invalid){alert('Уточните поле «'+(fields[invalid]||'Уклон')+'»: введите допустимое число в мм');form.elements[invalid]?.focus();return}
       if(source.id&&source.offsetRef!=='edge'&&record.offsetRef==='edge')record.legacyCenterMeasurements={...source.legacyCenterMeasurements,...Object.fromEntries(['offset','height','x','y','riserOffset','pipeAxis'].filter(k=>source[k]!=null).map(k=>[k,source[k]]))};
@@ -566,5 +641,5 @@ const Eng = (() => {
     else toast('Выберите поле размера в миллиметрах');
     return true;
   }
-  return {groups,pipeButtons,horizontalType,isHorizontal,horizontalSegment,isPipe,isFixture,isBox,boxMode,anchorWidth,normalizeForRoom,boxFootprint,route,items,inRoom,anchor,outside,visible,label,marker,tone,formatMm,list,roomStep,editor,measure,measureGuide,roomPlanPreview,boxLimits,boxDragWidth,measurementTasks,taskHeading,normalizeFixtureAnchor,validate};
+  return {groups,pipeButtons,horizontalType,isHorizontal,horizontalSegment,linkedSpan,pipeChoices,isPipe,supportsMeter,isFixture,isBox,boxMode,anchorWidth,normalizeForRoom,boxFootprint,route,items,inRoom,anchor,outside,visible,label,marker,tone,formatMm,list,roomStep,editor,measure,measureGuide,roomPlanPreview,boxLimits,boxDragWidth,measurementTasks,taskHeading,normalizeFixtureAnchor,validate};
 })();

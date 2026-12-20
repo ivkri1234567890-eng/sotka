@@ -1,4 +1,4 @@
-/* 3.8.8-web-20261216.1 */
+/* 3.8.9-web-20261220.2 */
 function engMarkers(p,r,map,size){
  if(!p)return '';
  return Eng.items(p).map((e,n)=>{
@@ -19,7 +19,7 @@ function engElev(p,r,i,X,Y,k){
  const occupied=[];
  if(!p)return '';
  return Eng.items(p).map((raw,n)=>{
-  const e=Eng.normalizeForRoom(raw,r),a=Eng.anchor(p,e);
+  const e=Eng.normalizeForRoom(raw,r,undefined,p),a=Eng.anchor(p,e);
   if(!a||a.r?.id!==r.id||a.i!==i||e.height==null&&Eng.route(e)!=='vertical'||!Eng.visible(p,e))return '';
   if(Eng.isHorizontal(e)){const pipe=Eng.horizontalSegment(p,e);if(!pipe)return '';const x=X(a.offset-e.width/2),yy=Y(e.height+e.diameter/2),w=e.width*k,h=e.diameter*k;return '<rect x="'+x+'" y="'+yy+'" width="'+w+'" height="'+h+'" fill="none" stroke="'+Eng.tone(e)+'" stroke-width=".25"/>'+tx27(x+w/2,yy-2,Eng.marker(p,e)+' Ø'+Eng.formatMm(e.diameter),{s:1.9,c:Eng.tone(e),mid:1});}
   const vertical=Eng.route(e)==='vertical',fixture=Eng.isFixture(e),hv=measuredCornerHeights(r),t=a.offset/physicalWallLength(r,i),H=(hv[i]+(hv[(i+1)%hv.length]-hv[i])*t)/1000;
@@ -50,7 +50,7 @@ function engTable(p){
   data.slice(i,i+13).forEach((e,j)=>{
    const a=Eng.anchor(p,e),y=31+j*19;
    body+=tx27(18,y,Eng.marker(p,e)+' · '+Eng.label(e)+' · '+(a?.r?.name||e.zone||'без привязки')+' · '+e.status+' · '+e.accuracy,{s:3.6,a:'start'});
-   const dims=Object.entries({offset:'От угла',height:'Уровень',diameter:'Ø',width:'Ширина',sizeH:'Высота',depth:'Глубина',projection:'Выступ',x:'X',y:'Y'}).filter(([k])=>e[k]!=null).map(([k,v])=>v+' '+(k==='diameter'?Eng.formatMm(e[k]):Math.round(e[k]*1000)));
+   const dims=Object.entries({offset:'От угла',height:'Уровень',diameter:'Ø',width:'Ширина',sizeH:'Высота',depth:'Глубина',projection:'Выступ',meterBottom:'Счётчик: низ от пола',meterProjection:'Счётчик: макс. выступ',x:'X',y:'Y'}).filter(([k])=>e[k]!=null).map(([k,v])=>v+' '+(k==='diameter'?Eng.formatMm(e[k]):Math.round(e[k]*1000)));
    body+=tx27(24,y+6,[a?.i!=null?'Стена '+(a.i+1)+(e.end?' от конца':' от начала'):e.surface,...dims,e.base].join(' · '),{s:2.8,a:'start'});
    body+=tx27(24,y+11,[Eng.groups[e.group][0],e.zone,e.slope!=null?'Уклон '+e.slope+'%':'',e.direction,e.comment].filter(Boolean).join(' · ').slice(0,160),{s:2.4,a:'start'});
   });
@@ -86,7 +86,7 @@ function engDxf(p,r,D,M){
 function eng3d(T,p,grp){
  if(p.engineering3d===false)return;
  for(const raw of Eng.items(p)){
-  const e=Eng.normalizeForRoom(raw,p.rooms.find(r=>r.id===raw.room)),a=Eng.anchor(p,e);
+  const e=Eng.normalizeForRoom(raw,p.rooms.find(r=>r.id===raw.room),undefined,p),a=Eng.anchor(p,e);
   if(!a||!Eng.visible(p,e)||e.height==null&&Eng.route(e)!=='vertical')continue;
   if(Eng.isHorizontal(e)){
     const pipe=Eng.horizontalSegment(p,e);if(!pipe)continue;

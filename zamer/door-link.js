@@ -1,4 +1,4 @@
-/* 3.8.8-web-20261216.1 */
+/* 3.8.9-web-20261220.2 */
 /*!
  * door-link.js — permanent connection of two rooms through one shared opening.
  *
@@ -112,7 +112,7 @@
     if (!oa || !ob) {
       return { ok: false, conflicts: [{ code: 'missing-opening', message: 'Одна из дверей не найдена.' }], resolved: null, sides: null };
     }
-    if (oa.type !== 'door' || ob.type !== 'door' || !!oa.passage !== !!ob.passage) {
+    if (oa.type !== 'door' || ob.type !== 'door' || !!oa.passage !== !!ob.passage || !!oa.arch !== !!ob.arch) {
       conflicts.push({ code: 'not-a-door', message: 'Типы проёмов различаются: дверь и открытый проём необходимо согласовать.' });
     }
     var wa = num(oa.w), ha = num(oa.h), wb = num(ob.w), hb = num(ob.h);
@@ -342,7 +342,7 @@
     var overlaps = (target.ops||[]).map((o,i)=>({o,i,off:o.offset==null?(length-num(o.w))/2:num(o.offset)})).filter(x=>Number(x.o.wall)===wall&&x.off<offset+w-.001&&x.off+num(x.o.w)>offset+.001);
     if(overlaps.length) return fail('На этом месте уже есть проём. Соедините существующие проёмы после проверки размеров');
     ensureUids(project);
-    var mirror = {type:'door',wall,w,h,offset,uid:newUid(),doorPurpose:'interior',passage:!!op.passage,mirroredFrom:{rid:sourceRid,uid:op.uid},offsetSource:opts?.projected?'projected-confirmed':'user-confirmed'};
+    var mirror = {type:'door',wall,w,h,offset,uid:newUid(),doorPurpose:'interior',passage:!!op.passage,...(op.arch?{arch:true,archRise:op.archRise}:{}),mirroredFrom:{rid:sourceRid,uid:op.uid},offsetSource:opts?.projected?'projected-confirmed':'user-confirmed'};
     if(!mirror.passage){mirror.hinge=opts?.reverse===false?(op.hinge||'a'):(op.hinge==='b'?'a':'b');mirror.swing=op.swing==='out'?'in':'out';}
     (target.ops=target.ops||[]).push(mirror);
     var link=makeLink(refOf(source,idx),refOf(target,target.ops.length-1),{w,h},newUid());
