@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление WEB 3.8.8</title>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Замер — обновление веб-версии</title>
 <style>[hidden]{display:none!important}body{font:17px/1.5 system-ui,sans-serif;background:#f4f3f0;color:#222;margin:0;padding:24px}main{max-width:480px;margin:12vh auto;background:white;border-radius:16px;padding:24px}button,a{display:block;padding:12px;margin:12px 0;font:inherit}button{background:#e0620d;color:white;border:0;border-radius:10px;width:100%}a{color:#235a9f}</style></head>
-<body><main><h1>Обновление «Замер»</h1><p>WEB 3.8.8 · 16.12.2026</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
+<body><main><h1>Обновление «Замер»</h1><p id="release-label">Определяю доступную версию…</p><p id="status" role="status">Проверяю новую версию…</p><p>Проекты, сметы, фотографии и настройки не удаляются. Меняется только кэш программы.</p><button id="retry" hidden>Повторить проверку</button><a href="zamer/">Открыть текущую версию</a></main>
 <script>
-const release='3.8.8-web-20261216.1';
 const root=new URL('zamer/',location.href);
 const statusText=document.getElementById('status');
+const releaseLabel=document.getElementById('release-label');
 const retry=document.getElementById('retry');
 let busy=false;
 function bounded(promise,ms){
@@ -24,19 +24,33 @@ function version(worker){
   try{worker.postMessage('zamer-release',[channel.port2])}catch(e){finish(null)}
  });
 }
+async function latestRelease(){
+ const probe=new URL('sw.js',root);
+ probe.searchParams.set('check',String(Date.now()));
+ const response=await bounded(fetch(probe.href,{cache:'no-store'}),12000);
+ if(!response.ok)throw Error('Не удалось проверить версию. Проверьте соединение и повторите.');
+ const src=await bounded(response.text(),12000);
+ const match=src.match(/\bconst\s+RELEASE\s*=\s*['"]([0-9.]+-web-([0-9]{4})([0-9]{2})([0-9]{2})\.([0-9]+))['"]/);
+ if(!match)throw Error('Не удалось определить номер опубликованной версии.');
+ const [,release,y,m,d,build]=match;
+ return {release, label:'WEB '+release.split('-')[0]+' · '+d+'.'+m+'.'+y+' · сборка '+build};
+}
 async function update(){
  if(busy)return;
  busy=true;retry.hidden=true;
  try{
   if(!('serviceWorker' in navigator))throw Error('Браузер не поддерживает автономное обновление.');
+  statusText.textContent='Проверяю новую версию…';
+  const {release,label}=await latestRelease();
+  releaseLabel.textContent=label;
   statusText.textContent='Загружаю и проверяю файлы новой версии…';
   const swUrl=new URL('sw.js?v='+release,root);
   const reg=await bounded(navigator.serviceWorker.register(swUrl,{scope:root.href,updateViaCache:'none'}),30000);
-  await bounded(reg.update(),30000);
+  if(!reg.installing&&!reg.waiting&&await version(reg.active)!==release)await bounded(reg.update(),20000);
   const deadline=Date.now()+60000;
   while(Date.now()<deadline){
    if(await version(reg.active)===release){
-    statusText.textContent='WEB 3.8.8 установлена. Открываю приложение…';
+    statusText.textContent='Обновление готово. Открываю приложение…';
     location.replace(new URL('?v='+release,root));
     return;
    }
