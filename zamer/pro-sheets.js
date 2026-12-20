@@ -73,7 +73,7 @@ window.SurveyDetail=(()=>{
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
-  const RELEASE='3.8.9-web-20261220.4';
+  const RELEASE='3.8.9-web-20261220.5';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */

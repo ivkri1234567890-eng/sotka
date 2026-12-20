@@ -3,11 +3,11 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.8.9-web-20261220.4</title>
-<meta name="zamer-release" content="3.8.9-web-20261220.4">
+<title>Замер — WEB 3.8.9-web-20261220.5</title>
+<meta name="zamer-release" content="3.8.9-web-20261220.5">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="finger-sketch.js?v=3.8.9-web-20261220.4"></script>
+<script src="finger-sketch.js?v=3.8.9-web-20261220.5"></script>
 <style>
 .finger-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .finger-choice .chip,.finger-actions .chip{min-height:44px}
@@ -16,17 +16,17 @@
 .finger-editor .finger-actions,.finger-editor form .btn,.finger-editor [data-finger-error]:not(:empty){margin-top:10px}
 .finger-editor [aria-invalid="true"]{border-color:var(--bad)}
 </style>
-<script src="engineering.js?v=3.8.9-web-20261220.4"></script>
-<script src="door-link.js?v=3.8.9-web-20261220.4"></script>
+<script src="engineering.js?v=3.8.9-web-20261220.5"></script>
+<script src="door-link.js?v=3.8.9-web-20261220.5"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js?v=3.8.9-web-20261220.4"></script>
+<script src="eng-views.js?v=3.8.9-web-20261220.5"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="voice-measure.js?v=3.8.9-web-20261220.4" defer></script>
-<script src="pro-sheets.js?v=3.8.9-web-20261220.4"></script>
-<script src="pro-docs.js?v=3.8.9-web-20261220.4"></script>
+<script src="voice-measure.js?v=3.8.9-web-20261220.5" defer></script>
+<script src="pro-sheets.js?v=3.8.9-web-20261220.5"></script>
+<script src="pro-docs.js?v=3.8.9-web-20261220.5"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -3033,9 +3033,11 @@ function gantt27(plan,day){const W=640,rowH=26,L=150,Wb=W-L-10,H=plan.list.lengt
  const xd=L+day*k;s+=`<line x1="${xd}" y1="0" x2="${xd}" y2="${H-22}" stroke="#c2410c" stroke-width="2"/><text x="${L}" y="${H-6}" font-size="12" fill="currentColor">${addDays27(plan.start,0)}</text><text x="${W-10}" y="${H-6}" font-size="12" text-anchor="end" fill="currentColor">${addDays27(plan.start,plan.total)}</text></svg>`;return s}
 function scurve27(plan,day){const W=640,H=150,L=8,k=(W-2*L)/Math.max(1,plan.total),m=Math.max(1,plan.sum);let d='';for(let i=0;i<=plan.total;i+=Math.max(1,plan.total/80))d+=(d?'L':'M')+(L+i*k).toFixed(1)+','+(H-20-(spent27(plan,i)/m)*(H-40)).toFixed(1);d+='L'+(L+plan.total*k).toFixed(1)+','+(H-20-(H-40)).toFixed(1);
  const cy=H-20-(spent27(plan,day)/m)*(H-40);return`<svg viewBox="0 0 ${W} ${H}" class="gantt27" xmlns="http://www.w3.org/2000/svg"><line x1="${L}" y1="${H-20}" x2="${W-L}" y2="${H-20}" stroke="currentColor" opacity=".3"/><path d="${d}" fill="none" stroke="#1f6b9a" stroke-width="2.5"/><circle cx="${L+day*k}" cy="${cy}" r="6" fill="#c2410c"/><text x="${W-L}" y="14" font-size="12" text-anchor="end" fill="currentColor">${rub(plan.sum)}</text><text x="${L}" y="${H-4}" font-size="12" fill="currentColor">Затраты нарастающим итогом</text></svg>`}
-function v3d27(p){const plan=plan5d27(p),day=Math.min(num(UI.d5day),plan.total),pr=progress27(plan,day);UI.d5day=day;
- return`<div class="card" style="padding:8px"><div class="v3d27" id="v3d27"><canvas id="c3d27"></canvas><div class="v3d27-hint small">Вращайте пальцем · два пальца — масштаб</div></div>
- ${sceneFloors3(p).length>1?'<label class="f">Этаж в 3D<select id="scene-floor3">'+sceneFloors3(p).map(g=>'<option value="'+esc(g.f.id)+'" '+(sceneFloor3(p).f.id===g.f.id?'selected':'')+'>'+esc(g.f.name)+'</option>').join('')+'</select></label>':''}<div class="chips" style="margin-top:8px"><button class="chip" data-a="v3view" data-v="iso" aria-pressed="${(UI.v3view||'iso')==='iso'}">3D</button><button class="chip" data-a="v3view" data-v="top" aria-pressed="${UI.v3view==='top'}">Сверху</button><button class="chip" data-a="v3view" data-v="in" aria-pressed="${UI.v3view==='in'}">Внутри</button><button class="chip" data-a="v3mode" aria-pressed="${!!UI.v3fin}">${UI.v3fin?'Готовый ремонт':'По графику 5D'}</button></div>
+function v3d27(p){const plan=plan5d27(p),day=Math.min(num(UI.d5day),plan.total),inside=UI.v3view==='in';UI.d5day=day;
+ const floor=sceneFloor3(p),rooms=sceneRooms27(p,floor),selected=sceneRoom27(p,floor,rooms);
+ const pick=inside?(rooms.length?'<label class="f" style="margin:5px 0 8px">Осмотр изнутри: помещение<select id="scene-room3" data-f="scene-room3">'+rooms.map(r=>'<option value="'+esc(r.id)+'"'+(selected?.id===r.id?' selected':'')+'>'+esc(r.name||'Без названия')+'</option>').join('')+'</select></label>':'<p class="small muted">Сначала замкните контур хотя бы одного помещения.</p>'):'';
+ return`<div class="card" style="padding:8px">${pick}<div class="v3d27" id="v3d27"><canvas id="c3d27"></canvas><div class="v3d27-hint small">${inside?'Проведите пальцем, чтобы осмотреться':'Вращайте пальцем · два пальца — масштаб'}</div></div>
+ ${sceneFloors3(p).length>1?'<label class="f">Этаж в 3D<select id="scene-floor3">'+sceneFloors3(p).map(g=>'<option value="'+esc(g.f.id)+'" '+(sceneFloor3(p).f.id===g.f.id?'selected':'')+'>'+esc(g.f.name)+'</option>').join('')+'</select></label>':''}<div class="chips" style="margin-top:8px"><button class="chip" data-a="v3view" data-v="iso" aria-pressed="${(UI.v3view||'iso')==='iso'}">3D</button><button class="chip" data-a="v3view" data-v="top" aria-pressed="${UI.v3view==='top'}">Сверху</button><button class="chip" data-a="v3view" data-v="in" aria-pressed="${UI.v3view==='in'}">Внутри</button></div><div class="chips" aria-label="Состояние модели" style="margin-top:7px"><button class="chip" data-a="v3mode" data-v="finished" aria-pressed="${!!UI.v3fin}">Готовый ремонт</button><button class="chip" data-a="v3mode" data-v="schedule" aria-pressed="${!UI.v3fin}">По графику 5D</button></div>
  <p class="small muted" style="margin:6px 0 0">${Eng.items(p).length?'<label class="eng-check"><input id="eng-show3d" type="checkbox" '+(p.engineering3d!==false?'checked':'')+'> Инженерные элементы в 3D</label>':''}Фото стен из замера накладываются на стены. Цвета — по выбранной отделке.</p></div>
  <div class="card"><h3>5D: график и стоимость</h3>${plan.list.length?`<p class="small muted" style="margin-top:0">3D-модель + время + деньги. Этапы собраны из сметы (вариант «${vName(p.v||DB.settings.variant||'s')}»), длительность — по выработке бригады; меняйте под себя.</p>
  <label class="f">День ремонта: <b id="d5lab">${day} из ${plan.total} · ${addDays27(plan.start,day)}</b><input type="range" min="0" max="${plan.total}" step="1" value="${day}" data-d5="day" style="width:100%"></label>
@@ -3047,6 +3049,32 @@ function v3d27(p){const plan=plan5d27(p),day=Math.min(num(UI.d5day),plan.total),
 let V3=null;
 function sceneFloors3(p){return hasFloors(p)?roomsByFloor(p):[]}
 function sceneFloor3(p){const floors=sceneFloors3(p);return floors.find(g=>g.f.id===UI.viewFloor3)||floors[0]}
+function sceneRooms27(p,floor=sceneFloor3(p)){return (floor?.rooms||p.rooms).filter(r=>{const g=geo(r);return g.closed&&g.floor>1e-6})}
+const sceneRoomKey27=(p,floor)=>JSON.stringify([p.id,floor?.f?.id??null]);
+function sceneRoom27(p,floor,rooms=sceneRooms27(p,floor)){return rooms.find(r=>r.id===UI.v3RoomIds?.get(sceneRoomKey27(p,floor)))||rooms[0]}
+function sceneInterior27(T,r){
+ const g=geo(r),poly=g.segments.flatMap(seg=>sampleSeg27(seg,seg.length*6).slice(0,-1));
+ if(poly.length<3)return null;
+ // A concave room's centroid can lie outside. Use points from the same
+ // triangulation as the rendered floor and prefer clearance from all walls.
+ const outline=poly.map(q=>new T.Vector2(q[0],q[1]));
+ const center=roomCentroid(poly), candidates=[center];
+ for(const tri of T.ShapeUtils.triangulateShape(outline,[])){
+  const [a,b,c]=tri.map(i=>poly[i]);if(a&&b&&c)candidates.push([(a[0]+b[0]+c[0])/3,(a[1]+b[1]+c[1])/3]);
+ }
+ let best=null,clear=-1;
+ for(const q of candidates){
+  if(!q||!pointInside23(r,q))continue;
+  let dist=Infinity;
+  for(let i=0;i<poly.length;i++){
+   const a=poly[i],b=poly[(i+1)%poly.length],x=b[0]-a[0],y=b[1]-a[1];
+   const t=Math.max(0,Math.min(1,((q[0]-a[0])*x+(q[1]-a[1])*y)/(x*x+y*y||1)));
+   dist=Math.min(dist,(q[0]-a[0]-t*x)**2+(q[1]-a[1]-t*y)**2);
+  }
+  if(dist>clear){best=q;clear=dist}
+ }
+ return best;
+}
 function sketchParts(grp,T){
  const parts=[];let total=0;
  grp.updateMatrixWorld(true);
@@ -3092,21 +3120,30 @@ function sketchPanel(cv,p,grp,T,floor){
  outFile('ZamerNN.rbz','application/octet-stream',await z.generateAsync({type:'uint8array'}),'save')
  }catch(e){alert(e.message)}}
 }
-async function mount3d27(p){const floor=sceneFloor3(p);if(floor)p={...p,displayFloor:floor.f.id,rooms:floor.rooms,sceneSchedule:plan5d27(p)};const cv=document.getElementById('c3d27');if(!cv)return;let T;try{T=await loadThree27()}catch(e){cv.parentElement.innerHTML='<p class="small muted" style="padding:20px">3D недоступно: '+esc(e.message)+'</p>';return}
+async function mount3d27(p){const floor=sceneFloor3(p),rooms=sceneRooms27(p,floor),selected=sceneRoom27(p,floor,rooms);if(floor)p={...p,displayFloor:floor.f.id,rooms:floor.rooms,sceneSchedule:plan5d27(p)};const cv=document.getElementById('c3d27');if(!cv)return;let T;try{T=await loadThree27()}catch(e){cv.parentElement.innerHTML='<p class="small muted" style="padding:20px">3D недоступно: '+esc(e.message)+'</p>';return}
  if(!cv.isConnected)return;if(V3){V3.stop();V3=null}const W=cv.clientWidth,H=cv.clientHeight;let ren;try{ren=new T.WebGLRenderer({canvas:cv,antialias:true})}catch{cv.parentElement.textContent='3D недоступно: браузеру требуется WebGL. План и чертежи доступны в соседних вкладках.';return}ren.setPixelRatio(Math.min(2,window.devicePixelRatio||1));ren.setSize(W,H,false);ren.setClearColor(0xeef1f4);
  const sc=new T.Scene();sc.add(new T.HemisphereLight(0xffffff,0x8a8a8a,.85));const dl=new T.DirectionalLight(0xffffff,.55);dl.position.set(6,12,4);sc.add(dl);
  const grp=new T.Group();sc.add(grp);const box=build3d27(T,p,grp);sketchPanel(cv,p,grp,T,floor);const cx=(box[0]+box[2])/2,cz=(box[1]+box[3])/2,span=Math.max(box[2]-box[0],box[3]-box[1],3);
  const cam=new T.PerspectiveCamera(50,W/H,.05,200);const fitK=1/Math.max(.45,Math.min(1,W/H)),st={th:.75,ph:.95,r:span*1.35*fitK,tx:cx,ty:0,tz:cz,fp:false};
- const view=UI.v3view||'iso';if(view==='top'){st.ph=.02;st.r=span*1.25*fitK}if(view==='in'){st.fp=true;const r0=p.rooms.find(r=>geo(r).closed);const G=roomGlobal(p,r0),c=roomCentroid(geo(r0).contour.slice(0,-1).map(G));st.tx=c[0];st.tz=c[1];st.ty=1.55;st.r=.01;st.ph=1.45}
+ const view=UI.v3view||'iso';
+ const enterRoom=id=>{
+  const room=rooms.find(r=>r.id===id);if(!room)return false;
+  const inside=sceneInterior27(T,room);if(!inside)return false;
+  const [x,z]=roomGlobal(p,room)(inside);
+  st.fp=true;st.tx=x;st.tz=z;st.ty=Math.min(1.55,(num(room.h)||2.7)*.64);st.th=.75;st.ph=1.45;
+  cam.near=.02;cam.updateProjectionMatrix();return true;
+ };
+ if(view==='top'){st.ph=.02;st.r=span*1.25*fitK}
+ if(view==='in'&&selected)enterRoom(selected.id);
  const place=()=>{const r=st.r;cam.position.set(st.tx+r*Math.sin(st.ph)*Math.sin(st.th),st.ty+r*Math.cos(st.ph),st.tz+r*Math.sin(st.ph)*Math.cos(st.th));cam.lookAt(st.tx,st.ty,st.tz)};
- if(st.fp){cam.position.set(st.tx,1.55,st.tz)}place();
+ if(!st.fp)place();
  const ptrs=new Map();let raf=0,dirty=true;cv.style.touchAction='none';
  cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY])};cv.onpointerup=cv.onpointercancel=e=>ptrs.delete(e.pointerId);
  cv.onpointermove=e=>{if(!ptrs.has(e.pointerId))return;const q=ptrs.get(e.pointerId);if(ptrs.size===2){const o=[...ptrs.entries()].find(([k])=>k!==e.pointerId)[1],d0=Math.hypot(q[0]-o[0],q[1]-o[1]),d1=Math.hypot(e.clientX-o[0],e.clientY-o[1]);if(d1&&!st.fp)st.r=Math.max(.5,Math.min(80,st.r*d0/d1))}else{st.th-=(e.clientX-q[0])*.008;st.ph=Math.max(.02,Math.min(st.fp?2.6:1.5,st.ph-(e.clientY-q[1])*.006))}ptrs.set(e.pointerId,[e.clientX,e.clientY]);dirty=true};
  cv.onwheel=e=>{e.preventDefault();if(!st.fp){st.r=Math.max(.5,Math.min(80,st.r*Math.exp(e.deltaY*.001)));dirty=true}};
- const loop=()=>{if(!cv.isConnected){V3?.stop();V3=null;return}raf=requestAnimationFrame(loop);if(!dirty)return;dirty=false;if(st.fp){const tx=st.tx+Math.sin(st.ph)*Math.sin(st.th),ty=1.55+Math.cos(st.ph),tz=st.tz+Math.sin(st.ph)*Math.cos(st.th);cam.position.set(st.tx,1.55,st.tz);cam.lookAt(tx,ty,tz)}else place();ren.render(sc,cam)};loop();
+ const loop=()=>{if(!cv.isConnected){V3?.stop();V3=null;return}raf=requestAnimationFrame(loop);if(!dirty)return;dirty=false;if(st.fp){const tx=st.tx+Math.sin(st.ph)*Math.sin(st.th),ty=st.ty+Math.cos(st.ph),tz=st.tz+Math.sin(st.ph)*Math.cos(st.th);cam.position.set(st.tx,st.ty,st.tz);cam.lookAt(tx,ty,tz)}else place();ren.render(sc,cam)};loop();
  const freeScene=()=>{const materials=new Set();grp.traverse(obj=>{obj.geometry?.dispose();for(const mat of Array.isArray(obj.material)?obj.material:(obj.material?[obj.material]:[]))materials.add(mat)});for(const mat of materials){mat.map?.dispose();mat.dispose()}grp.clear()};
- V3={stop:()=>{cancelAnimationFrame(raf);freeScene();ren.dispose()},redraw:()=>{freeScene();build3d27(T,p,grp);dirty=true},kick:()=>{dirty=true}};
+ V3={enterRoom:id=>{if(!cv.isConnected||!enterRoom(id))return false;dirty=true;return true},stop:()=>{cancelAnimationFrame(raf);freeScene();ren.dispose()},redraw:()=>{freeScene();build3d27(T,p,grp);dirty=true},kick:()=>{dirty=true}};
  /* textures load asynchronously */
  V3.texLoaded=()=>{dirty=true}}
 function colors27(p,r,pr){const fin=r.fin||{},done=k=>!pr||pr[k]==null||pr[k]>=1,started=k=>!pr||pr[k]==null||pr[k]>0;
@@ -3284,12 +3321,20 @@ handleUpgradeAction23=function(action,button,room){const p=P();
   drawsvg:()=>{const sh=documentSheets27(p)[UI.sheetI||0];if(!sh)return;outFile('Лист '+((UI.sheetI||0)+1)+' '+sh.title+'.svg','image/svg+xml',utf8(sh.svg),'share')},
   moretabs:()=>{UI.moreTabs=!UI.moreTabs;render()},
   fold27:()=>{const F=UI.fold27=UI.fold27||{},k=button.dataset.k;F[k]=!F[k];if(k==='el'&&!F[k])UI.placeType='';render()},
-  v3view:()=>{UI.v3view=button.dataset.v;render()},v3mode:()=>{UI.v3fin=!UI.v3fin;render()}
+  v3view:()=>{UI.v3view=button.dataset.v;render()},v3mode:()=>{UI.v3fin=button.dataset.v==='finished';render()}
  };
  if(A[action]){A[action]();return true}return oldAction27(action,button,room)};
 function readPl27(){const pl=UI.pl;if(!pl)return;document.querySelectorAll('[data-pl]').forEach(i=>{const v=i.value.trim();pl[i.dataset.pl]=v===''?null:num(v)})}
 const oldChange27=handleUpgradeChange23;
 handleUpgradeChange23=function(event){const el=event.target;
+ if(el.id==='scene-room3'){
+  const p=P();if(!p)return true;
+  const floor=sceneFloor3(p),rooms=sceneRooms27(p,floor);
+  if(!rooms.some(r=>r.id===el.value))return true;
+  (UI.v3RoomIds??=new Map()).set(sceneRoomKey27(p,floor),el.value);
+  if(!V3||!V3.enterRoom(el.value))render();
+  return true;
+ }
  if(el.dataset.pl){const v=el.value.trim();UI.pl[el.dataset.pl]=v===''?null:num(v);const nx=plNext27(UI.pl);if(nx&&UI.pl[nx]==null)UI.pl.act=nx;const box=document.querySelector('.pl-prev');if(box)box.innerHTML=plPreview27(RM(),UI.pl);return true}
  if(el.dataset.d5){const p=P(),sc=p.sched=p.sched||{};const k=el.dataset.d5;if(k==='day')return true;if(k==='start')sc.start=el.value;else if(k==='rate')sc.rate=num(el.value)||25000;else if(k.startsWith('days.')){sc.days=sc.days||{};sc.days[k.slice(5)]=Math.max(1,Math.round(num(el.value)))}save();render();return true}
  return oldChange27(event)};
@@ -4183,7 +4228,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261220.4',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261220.5',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
