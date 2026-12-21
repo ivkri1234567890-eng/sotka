@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.9-web-20261220.6';
+  const RELEASE='3.8.9-web-20261221.7';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -91,7 +91,8 @@
   /* Work on a snapshot: export never changes saved placements. */
   function floorModels(p){
     const q=JSON.parse(JSON.stringify(p));
-    if((q.links||[]).length && q.rooms.some(r=>!q.layout?.[r.id]))autoAssemble(q);
+    // roomGlobal uses the same draft placement as the editor for an unplaced room.
+    // Never run assembly here: it can replace existing confirmed transforms.
     return roomsByFloor(q).map(g=>{
       const entries=g.rooms.filter(r=>doGeo(r).closed).map(r=>({r,room:proRoomInput(r,q),G:roomGlobal(q,r)}));
       for(const a of entries){
@@ -105,7 +106,6 @@
             const t=P=>((P[0]-A[0])*u[0]+(P[1]-A[1])*u[1])/L,lo=Math.max(0,Math.min(t(C),t(D))),hi=Math.min(1,Math.max(t(C),t(D)));
             if(hi-lo>.01)a.parts[i].push({lo,hi,gap});
           }}
-          if(a.parts[i].length&&!e.measured)e.thickness=.12;
         }
         for(const link of q.links||[])if(link.type==='door'&&link.b?.room===a.r.id&&entries.some(b=>b.r.id===link.a?.room))a.skip.add(link.b.i);
         a.options={thickness:(i,t)=>{const shared=a.parts[i].find(z=>t>z.lo-1e-8&&t<z.hi+1e-8);return shared?shared.gap/2:a.room.edges[i].thickness},breaks:i=>a.parts[i].flatMap(z=>[z.lo,z.hi]),skipDoor:o=>a.skip.has(o.index)};
@@ -324,9 +324,9 @@
       const r=a.room,P=q=>T(a.G(q));S.columnPlan(r,P,items,unit===1?2:85);S.roomLabel(r,P,items,unit);S.revealNotes(r,P,items,{unit});S.radiatorPlan(r,P,items,{unit:unit===1?1:40});
       for(const pt of r.points.filter(pt=>S.isFixture(pt)||['vertical','horizontal'].includes(S.route(pt))))S.equipmentPlan(r,pt,P,items,unit===1?{unit,region:{x:10,y:22,w:256,h:239}}:{unit});
       for(const pt of r.points)if(pt.electric)S.electricPlan(r,pt,P,items,{unit,dimensions:unit!==1});
+      const ds=(r.diagonals||[]).filter(d=>group.roomOnly||!d.calculated);
       if(unit===1){
-        // Overall sheet: show diagonals in a compact annotation; room sheets carry full dimensions.
-        const ds=r.diagonals||[];
+        // Show measured ties only; full diagonals stay on the room sheets.
         for(const [j,d] of ds.entries()){
           const a=P(r.pts[d.a]),b=P(r.pts[d.b]);
           if(!a||!b)continue;
@@ -341,7 +341,7 @@
       S.levelMarks(r,P,items,{size:95});
       r.heights.forEach((h,i)=>{const q=P(r.pts[i]);items.push({t:'text',x:q[0]+70,y:q[1]-70,s:'h'+(i+1)+'='+h,size:80,layer:S.LAYER.H});});
       r.points.forEach((pt,i)=>{if(S.isFixture(pt)||['vertical','horizontal'].includes(S.route(pt))||pt.electric&&S.electricDrawn(pt))return;const e=r.edges[pt.edge],q=e&&pt.offset!=null&&pt.offset>=0&&pt.offset<=e.len?P(e.at(pt.offset/e.len)):pt.edge==null&&pt.x!=null&&pt.y!=null?P([pt.x,pt.y]):null;if(!q)return;items.push({t:'circle',cx:q[0],cy:q[1],r:25,sw:.18,layer:S.LAYER.MEP});if(pt.group)items.push({t:'circle',cx:q[0],cy:q[1],r:17,sw:.18,layer:'ENG_'+pt.group.toUpperCase()});items.push({t:'text',x:q[0]+40,y:q[1]-40,s:S.pipeMark(pt)+' '+S.pointDetails(pt),size:70,layer:S.LAYER.MEP});});
-      for(const d of r.diagonals){const a=P(r.pts[d.a]),b=P(r.pts[d.b]);S.segLine(items,a,b,S.LAYER.DIM,.14,'#888','1.2 1.2');items.push({t:'text',x:(a[0]+b[0])/2+50,y:(a[1]+b[1])/2-50,s:S.diagonalLabel(d),size:75,layer:S.LAYER.DIM});}
+      for(const d of ds){const a=P(r.pts[d.a]),b=P(r.pts[d.b]);S.segLine(items,a,b,S.LAYER.DIM,.14,'#888','1.2 1.2');items.push({t:'text',x:(a[0]+b[0])/2+50,y:(a[1]+b[1])/2-50,s:S.diagonalLabel(d),size:75,layer:S.LAYER.DIM});}
       r.edges.forEach((e,i)=>{const A=P(e.at(0)),B=P(e.at(1)),len=Math.hypot(B[0]-A[0],B[1]-A[1]);if(!len)return;const n=[(B[1]-A[1])/len*r.sign,-(B[0]-A[0])/len*r.sign],dimOff=(r.reveals||[]).some(v=>v.ok&&v.edge===i)?600:r.points.some(pt=>pt.edge===i&&pt.electric&&!pt.electric.legacy)?900:350,Z=q=>[q[0]+n[0]*dimOff,q[1]+n[1]*dimOff],a=Z(A),b=Z(B);S.segLine(items,a,b);S.segLine(items,A,a);S.segLine(items,B,b);items.push({t:'text',x:(a[0]+b[0])/2,y:(a[1]+b[1])/2-35,s:(e.curve?'L=':'')+Math.round(e.len*1000),size:90,anchor:'middle',layer:S.LAYER.DIM});
         for(const [a0,b0] of S.chainSegments(r,i)){const a=P(e.at(a0/e.len)),b=P(e.at(b0/e.len)),q=z=>[z[0]+n[0]*(dimOff+200),z[1]+n[1]*(dimOff+200)],c=q(a),d=q(b);S.segLine(items,c,d);S.segLine(items,a,c);S.segLine(items,b,d);items.push({t:'text',x:(c[0]+d[0])/2,y:(c[1]+d[1])/2-35,s:String(Math.round(b0*1000)-Math.round(a0*1000)),size:70,anchor:'middle',layer:S.LAYER.DIM});}
       });
@@ -364,13 +364,27 @@
       for(let j=1;j<unique.length;j++){
         const a=pos(unique[j-1]),b=pos(unique[j]);S.segLine(items,a,b);
         for(const v of [a,b])S.segLine(items,axis===0?[v[0],v[1]-1.5]:[v[0]-1.5,v[1]],axis===0?[v[0],v[1]+1.5]:[v[0]+1.5,v[1]]);
+        const gapOnly=(group.common||[]).some(c=>{
+          if(c.th!=null||c.gap<=.001||Math.abs(c.a.n[axis])<.99999)return false;
+          const from=c.a.A[axis]+c.a.u[axis]*c.lo,to=from+c.a.n[axis]*c.gap;
+          const coords=[Math.min(from,to),Math.max(from,to)];
+          return coords.every((v,n)=>Math.abs(T(axis?[0,v]:[v,0])[axis]-unique[j-1+n])<=k*.001);
+        });
+        if(gapOnly)continue;
         items.push({t:'text',x:(a[0]+b[0])/2+(axis===1?2:0),y:(a[1]+b[1])/2-(axis===0?1.5:0),s:String(Math.round((unique[j]-unique[j-1])*sc)),size:1.9,anchor:'middle',rot:axis===1?-90:0,layer:S.LAYER.DIM});
       }
     }
     S.declash(items,[],{w:420,h:297});
     items.push({t:'text',x:16,y:20,s:'Общий обмерный план объекта — '+group.name,size:4,layer:'TEXT'});
-    items.push(...S.table(284,40,[{title:'№',w:10},{title:'Помещение',w:77},{title:'S, м²',w:26}],group.entries.map(a=>[a.room.number,a.room.name,a.room.metrics.area.toFixed(2)]),{title:'Экспликация помещений',grid:true,size:2.6,rowH:6}).items);
-    items.push(...S.legend(284,90,{openings:group.entries.flatMap(a=>a.room.openings),points:group.entries.flatMap(a=>a.room.points.filter(pt=>S.isFixture(pt)||S.route(pt)==='vertical')),radiators:group.entries.flatMap(a=>a.room.radiators),diagonals:group.entries.flatMap(a=>a.room.diagonals)}).items);
+    const maxRoomRows=13, rows=group.entries.map(a=>[a.room.number,a.room.name,a.room.metrics.area.toFixed(2)]);
+    const table=S.table(284,40,[{title:'№',w:10},{title:'Помещение',w:77},{title:'S, м²',w:26}],rows.slice(0,maxRoomRows),{title:'Экспликация помещений',grid:true,size:2.6,rowH:6});
+    items.push(...table.items);
+    const rest=rows.length>maxRoomRows;
+    if(rest)items.push({t:'text',x:284,y:40+table.h+4,s:'Остальные помещения — на отдельных листах.',size:2.3,layer:'TEXT'});
+    const legendY=40+table.h+(rest?12:8), maxLegendRows=Math.floor((198-legendY)/5);
+    const legend=S.legend(284,legendY,{openings:group.entries.flatMap(a=>a.room.openings),points:group.entries.flatMap(a=>a.room.points.filter(pt=>S.isFixture(pt)||S.route(pt)==='vertical')),radiators:group.entries.flatMap(a=>a.room.radiators),diagonals:group.entries.flatMap(a=>a.room.diagonals.filter(d=>!d.calculated))},maxLegendRows,true);
+    items.push(...legend.items);
+    if(legend.omitted)items.push({t:'text',x:284,y:205,s:'Другие обозначения — на отдельных листах.',size:2.3,layer:'TEXT'});
     if(group.common?.some(v=>v.th==null)){items.push({t:'text',x:284,y:211,s:'Общая стена показана условно,',size:2.3,layer:'TEXT'});items.push({t:'text',x:284,y:216,s:'толщина не измерена',size:2.3,layer:'TEXT'});}
     if(group.common?.some(v=>v.openings.some(o=>o.oneSided))){items.push({t:'text',x:16,y:262,s:'Проёмы на общих стенах показаны по одному замеру.',size:2.3,layer:'TEXT'});}
     items.push(...S.stamp(269,245,135,{project:project.name,room:group.name,date:project.date,master:project.master,scale:'1:'+sc,sheetNo:no,total}).items);

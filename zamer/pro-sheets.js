@@ -73,7 +73,7 @@ window.SurveyDetail=(()=>{
   'use strict';
   const LAYER = { WALL: 'WALLS_INNER', HATCH: 'WALLS_HATCH', DIM: 'DIMENSIONS', OPEN: 'OPENINGS', MEP: 'ENGINEERING', H: 'HEIGHTS', TEXT: 'TEXT' };
   const INK = { wall: '#111', dim: '#333', thin: '#555', note: '#444', faint: '#888' };
-  const RELEASE='3.8.9-web-20261220.6';
+  const RELEASE='3.8.9-web-20261221.7';
   const W_WALL = 0.95, W_DIM = 0.16, W_THIN = 0.16;
 
   /* ---------- служебное ---------- */
@@ -673,7 +673,7 @@ window.SurveyDetail=(()=>{
       labelAt(items,pipeMark({...p,mark})+(p.electric?.legacy?' · до центра':''),shift(shown,[1,-1],3.7),LAYER.MEP,shown,[1,-1],2.2,region);
     }
   }
-  function legend(x,y,room,maxRows=99){
+  function legend(x,y,room,maxRows=99,singleColumn=false){
     const items=[],types=new Map();
     for(const p of room?.points||[]){
       types.set(p.group==='gas'&&route(p)==='vertical'?riserLabel(p):pointName(p),isBox(p)?(p.boxMode!=='full'&&p.height>0?'boxHigh':'boxBody'):isFixture(p)?p.type:route(p)==='vertical'?'verticalPipe':route(p)==='horizontal'?'horizontalPipe':p.group||p.type);
@@ -689,7 +689,7 @@ window.SurveyDetail=(()=>{
     if(room?.openings?.some(o=>o.panoramic))rows.push(['Панорамное остекление в пол','window']);
     for(const [name,group] of types)rows.push([name,group||'point']);
     items.push({t:'text',x,y:y-1.4,s:'Условные обозначения',size:2.8,color:INK.wall,layer:LAYER.TEXT});
-    let cy=y+2.4;const start=x;for(const [j,[name,kind]] of rows.entries()){
+    let cy=y+2.4;const start=x;for(const [j,[name,kind]] of (singleColumn?rows.slice(0,maxRows):rows).entries()){
       x=start+Math.floor(j/maxRows)*104;cy=y+2.4+j%maxRows*5;const a=[x,cy+1.2],b=[x+10,cy+1.2];
       if(kind==='radiatorBody'){items.push({t:'rect',x,y:cy-.3,w:10,h:3,sw:.28,line:INK.wall,fill:'#fff'});for(let z=2;z<10;z+=2)segLine(items,[x+z,cy-.3],[x+z,cy+2.7],LAYER.TEXT,.16);}
       else if(kind==='boxBody'||kind==='boxHigh'){const q=[[x,cy-.3],[x+10,cy-.3],[x+10,cy+2.7],[x,cy+2.7]];for(let j=0;j<4;j++)segLine(items,q[j],q[(j+1)%4],LAYER.TEXT,.18,INK.wall,kind==='boxHigh'?'2 1':null);}
@@ -697,7 +697,7 @@ window.SurveyDetail=(()=>{
       else if(['wall','dim','diag','door','window'].includes(kind))segLine(items,a,b,LAYER.TEXT,kind==='wall'?W_WALL:W_THIN,INK.wall,kind==='diag'?'1.2 1.2':null);
       else mepSymbol(kind,x+5,cy+1.2,items,LAYER.TEXT);
       items.push({t:'text',x:x+13,y:cy+2,s:name,size:2.1,color:INK.note,layer:LAYER.TEXT});cy+=5;
-    }return{items,h:2.4+Math.min(rows.length,maxRows)*5};
+    }return{items,h:2.4+Math.min(rows.length,maxRows)*5,omitted:singleColumn&&rows.length>maxRows};
   }
 
   /* ---------- лист 2: развёртки стен ---------- */

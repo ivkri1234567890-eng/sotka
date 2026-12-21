@@ -4,6 +4,7 @@ rangefinder arming, and the electrical panel in the sockets section.
 Run: python zamer/tests/thickness_ui.py
 """
 import functools
+import os
 import http.server
 import threading
 from pathlib import Path
@@ -58,9 +59,22 @@ def run(page, url):
 
     open_room(page, 'thk', 'r1')
     go_walls(page)
+    assert page.locator('.wall-measure-row [data-thk-mm]').count()==0
+    assert not page.locator('.thickness-card').evaluate('d=>d.open')
+    # The delete button, wall length and full signed fractional angle stay on one row.
+    for width in (320,390,430):
+        page.set_viewport_size({'width':width,'height':844})
+        row=page.locator('.wall-measure-row').nth(1)
+        vals=row.evaluate('''r=>{const [l,a]=r.querySelectorAll('input'),b=r.querySelector('button');
+            a.value='-179.95'; const boxes=[l,a,b].map(n=>n.getBoundingClientRect());const c=document.createElement('canvas').getContext('2d');
+            c.font=getComputedStyle(a).font;const st=getComputedStyle(a);
+            return [boxes.every(x=>x.x>=0&&x.right<=innerWidth+1&&Math.abs(x.y-boxes[0].y)<4),a.clientWidth-parseFloat(st.paddingLeft)-parseFloat(st.paddingRight),c.measureText(a.value).width];}''')
+        assert vals[0] and vals[1]>=vals[2], (width,vals)
+    page.set_viewport_size({'width':390,'height':844})
+    page.locator('.thickness-card>summary').click()
     page.wait_for_selector('[data-thk-mm="0"]', timeout=10000)
 
-    # the manual field is visible in the wall row, next to the length
+    # thickness has a separate section and does not change wall dimensions
     assert page.locator('[data-thk-mm]').count() == 4, page.locator('[data-thk-mm]').count()
 
     # manual entry
@@ -86,10 +100,12 @@ def run(page, url):
     page.reload(); enter_app(page)
     open_room(page, 'thk', 'r1')
     go_walls(page)
+    page.locator('.thickness-card>summary').click()
     page.wait_for_selector('[data-thk-mm="1"]', timeout=10000)
     assert page.locator('[data-thk-mm="1"]').input_value() == '250'
 
     # rangefinder: the button arms a wall, a measurement writes millimetres
+    page.evaluate('window.Ble={};render()')  # Simulate the bridge, not a physical meter.
     armed = page.evaluate("""() => {
       const btn = document.querySelector('[data-a="thkact"][data-i="1"]');
       if (!btn) return 'no-button';
@@ -124,7 +140,7 @@ def main():
     httpd, url = make_server()
     try:
         with sync_playwright() as pw:
-            browser = pw.chromium.launch()
+            browser = pw.chromium.launch(executable_path=os.environ.get('ZAMER_CHROMIUM','/usr/bin/chromium'))
             try:
                 page = browser.new_context(viewport={'width': 393, 'height': 830}, is_mobile=True,
                                            has_touch=True).new_page()
