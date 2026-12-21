@@ -1,12 +1,15 @@
-"""Upgrade an installed build 6 to this build, preserving projects and indexed photos."""
+"""Upgrade an installed previous WEB build to this build, preserving projects and indexed photos."""
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
-import mimetypes,os,sys,threading
+import mimetypes,os,re,sys,threading
 from playwright.sync_api import sync_playwright
 from media_roundtrip import project
 oldroot=Path(sys.argv[1]).resolve(); newroot=Path(__file__).resolve().parents[2]
-old='3.8.9-web-20261220.6'; new='3.8.9-web-20261221.7'
+def release(root):
+ return re.search(r"^const RELEASE = '([^']+)';",(root/'zamer/sw.js').read_text()).group(1)
+old=release(oldroot);new=release(newroot)
+assert old!=new
 phase={'old':True}
 class Site(BaseHTTPRequestHandler):
  def do_GET(self):
@@ -50,5 +53,5 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as srv,sync_playwright() as pw:
  page.reload()
  assert page.locator('meta[name="zamer-release"]').get_attribute('content')==new
  assert page.evaluate('localStorage.getItem("zs:db")')==expected
- print('PASS: installed build 6 → 7, local project + indexed photo preserved, unrelated cache retained, build 7 reloads offline')
+ print(f'PASS: installed {old} → {new}, local project + indexed photo preserved, unrelated cache retained, new version reloads offline')
  browser.close()

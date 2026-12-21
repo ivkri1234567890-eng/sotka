@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.9-web-20261221.7';
+  const RELEASE='3.8.9-web-20261221.8';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -636,6 +636,58 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   };
   const safe = s => String(s || '').replace(/[\\/:*?"<>|]/g, '-').trim();
+  // Explicit allow-list; never serialize a source room, setting or warning message.
+  function aiDraftModel(p) {
+    const rooms=p.rooms||[], ids=new Map(rooms.map((r,i)=>[r.id,'R'+(i+1)])), floors=new Map();
+    const numFields=(o,keys)=>Object.fromEntries(keys.filter(k=>Number.isFinite(o?.[k])).map(k=>[k,o[k]]));
+    const enumVal=(v,ok)=>ok.includes(v)?v:null;
+    const floorId=r=>{const f=aptRoomFloor(p,r);if(!floors.has(f))floors.set(f,'F'+(floors.size+1));return floors.get(f)};
+    const snapshot={...p,layout:JSON.parse(JSON.stringify(p.layout||{}))}, by=new Map(rooms.map(r=>[r.id,r]));
+    const warnings=[], rawLinks=aptExplicitLinks(snapshot), ref=q=>({room:ids.get(q.room),kind:q.kind==='wall'?'wall':'door',index:q.i+1});
+    const result=rooms.map((r,i)=>{
+      const g=geo(r), stored=p.layout?.[r.id], groupIds=new Map();
+      const pose=stored?{...numFields(stored,['x','y','rot']),status:stored.status==='confirmed'?'confirmed':'draft'}:null;
+      if(!pose||pose.status!=='confirmed')warnings.push({code:'placement_not_confirmed',room:ids.get(r.id)});
+      if(!g.closed)warnings.push({code:'open_outline',room:ids.get(r.id),gapMetres:Number.isFinite(g.gap)?g.gap:null});
+      return {id:ids.get(r.id),label:'Помещение '+(i+1),floor:floorId(r),closed:!!g.closed,pose,
+        ...numFields(r,['h','drawingHeading']), outlineLocal:(g.contour||g.pts||[]).filter(a=>a.every(Number.isFinite)),
+        walls:(r.walls||[]).map((w,j)=>{const th=WallThickness.read(r,j);return {index:j+1,...numFields(w,['len','t','curve']),thicknessMm:th.mm,thicknessSource:th.src,finish:th.finish}}),
+        openings:(r.ops||[]).map((o,j)=>{
+          if(o.grp&&!groupIds.has(o.grp))groupIds.set(o.grp,'G'+(groupIds.size+1));
+          return {index:j+1,group:groupIds.get(o.grp)||null,type:enumVal(o.type,['door','window']),...numFields(o,['wall','w','h','offset','sill','leafW','archRise']),
+            doorPurpose:enumVal(o.doorPurpose,['entry','interior']),hinge:enumVal(o.hinge,['a','b']),swing:enumVal(o.swing,['in','out']),passage:!!o.passage,arch:!!o.arch,panoramic:!!o.panoramic,
+            windowSurvey:numFields(o.windowSurvey,['fl','fr','checkW','frameW','frameH'])};
+        }),
+        diagonals:proGeometry(r).diagonals.map(d=>({from:d.a+1,to:d.b+1,metres:d.value,residualMetres:d.residual}))
+      };
+    });
+    const overlapPoses=rooms.filter(r=>p.layout?.[r.id]&&geo(r).closed).map(r=>aptPose(snapshot,r));
+    for(let i=0;i<overlapPoses.length;i++)for(let j=i+1;j<overlapPoses.length;j++){
+      const a=overlapPoses[i],b=overlapPoses[j];if(floorId(a.r)===floorId(b.r)&&aptPoseOverlap(a,b))warnings.push({code:'overlap',rooms:[ids.get(a.r.id),ids.get(b.r.id)]});
+    }
+    const links=rawLinks.map(l=>{
+      const a=ref(l.a), b=ref(l.b), checkable=p.layout?.[l.a.room]&&p.layout?.[l.b.room];
+      if(checkable&&!aptPoseLinkFits(snapshot,l,by))warnings.push({code:'stored_link_mismatch',a,b});
+      return {a,b,type:l.type==='wall'?'wall':'door',placementGapMm:Number.isFinite(l.gap)?l.gap:null};
+    });
+    return {schema:'zamer-ai-draft/1',purpose:'draft_review_only',units:{length:'m',rotation:'degrees',indices:'1-based'},rooms:result,links,warnings};
+  }
+  async function aiDraftZip(p) {
+    const zip=new JSZip();
+    zip.file('draft.json',JSON.stringify(aiDraftModel(p),null,2));
+    zip.file('README.txt',[
+      'ЧЕРНОВИК ДЛЯ ИИ — не подтверждённый чертёж, не документ БТИ и не резервная копия.',
+      'Идентификаторы R/F/G назначены заново. Исходные имена, адрес, контакты, фото, комментарии, смета и настройки не переданы.',
+      'Планировка сама по себе может быть конфиденциальной. Перед отправкой третьей стороне проверьте разрешение на передачу.',
+      'outlineLocal — вычисленный контур в локальных координатах, не отдельный замер; len — длина стены/хорды, t — поворот от предыдущей, curve — стрела дуги. Все длины в метрах, кроме полей с суффиксом Mm.',
+      'Не меняйте исходные замеры, размеры и привязки проёмов, не пересобирайте подтверждённые комнаты. Для черновых комнат предлагайте только сдвиг и поворот целого контура.',
+      'placementGapMm — зазор стыковки, а не измеренная толщина. Если thicknessMm = null, не выводите размер толщины и не заменяйте её нулём.',
+      'Отдельно перечислите новые конфликты и пересечения, существовавшие до варианта. При неоднозначности не угадывайте: перечислите нужные контрольные замеры и не подтверждайте весь план.'
+    ].join('\n')+'\n');
+    const blob=await zip.generateAsync({type:'blob',compression:'DEFLATE'});
+    if(blob.size>5*1024*1024)throw Error('Черновик больше 5 МиБ. Выгрузка отменена.');
+    return blob;
+  }
   /* Reuse the exact project calculator used by the editable estimate tab. */
   function estimateModel(p){
     const snapshot=JSON.parse(JSON.stringify(p)),variant=snapshot.v||settings().variant||'s';
@@ -869,6 +921,14 @@
       if(v<500||v>15000){doToast('Высота должна быть от 500 до 15000 мм');return;}
       const old={hv:r.hv,h:r.h,hpts:r.hpts?{...r.hpts}:undefined};proSetHeights(r, proHeights(r).map(() => v));
       if(!doSave()){Object.assign(r,old);doToast('Высоты не сохранены');return;}doRender(); doToast('Высота ' + Math.round(v) + ' мм применена ко всем углам');
+      return;
+    }
+    if (a === 'aiDraftZip') {
+      const p=app();if(!p)return;
+      el.disabled=true;
+      try{dl('Zamer_AI_Draft.zip',await aiDraftZip(p),'application/zip');doToast('Черновик для ИИ сохранён.')}
+      catch(e){doToast('Не удалось выгрузить черновик: '+e.message)}
+      finally{el.disabled=false}
       return;
     }
     if (a !== 'docs') return;

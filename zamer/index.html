@@ -3,11 +3,11 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.8.9-web-20261221.7</title>
-<meta name="zamer-release" content="3.8.9-web-20261221.7">
+<title>Замер — WEB 3.8.9-web-20261221.8</title>
+<meta name="zamer-release" content="3.8.9-web-20261221.8">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="finger-sketch.js?v=3.8.9-web-20261221.7"></script>
+<script src="finger-sketch.js?v=3.8.9-web-20261221.8"></script>
 <style>
 .finger-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .finger-choice .chip,.finger-actions .chip{min-height:44px}
@@ -16,17 +16,17 @@
 .finger-editor .finger-actions,.finger-editor form .btn,.finger-editor [data-finger-error]:not(:empty){margin-top:10px}
 .finger-editor [aria-invalid="true"]{border-color:var(--bad)}
 </style>
-<script src="engineering.js?v=3.8.9-web-20261221.7"></script>
-<script src="door-link.js?v=3.8.9-web-20261221.7"></script>
+<script src="engineering.js?v=3.8.9-web-20261221.8"></script>
+<script src="door-link.js?v=3.8.9-web-20261221.8"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js?v=3.8.9-web-20261221.7"></script>
+<script src="eng-views.js?v=3.8.9-web-20261221.8"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="voice-measure.js?v=3.8.9-web-20261221.7" defer></script>
-<script src="pro-sheets.js?v=3.8.9-web-20261221.7"></script>
-<script src="pro-docs.js?v=3.8.9-web-20261221.7"></script>
+<script src="voice-measure.js?v=3.8.9-web-20261221.8" defer></script>
+<script src="pro-sheets.js?v=3.8.9-web-20261221.8"></script>
+<script src="pro-docs.js?v=3.8.9-web-20261221.8"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -910,7 +910,54 @@ function aptAssemblyChoices(p,infer=true){
   choices.push({layout,changed:rooms.some(r=>JSON.stringify(layout[r.id])!==JSON.stringify(original[r.id])),placed:linked.size,unlinked:rooms.filter(r=>!linked.has(r.id)).map(r=>r.name),assumed,links:joints.length,straight,fit});
  };
  attempt(null);for(const l of guesses)attempt(l);
+ if(infer&&!choices.length){const local=aptPartialChoice(p,rooms,explicit,guesses,by);if(local)choices.push(local)}
  return choices.sort((a,b)=>b.placed-a.placed||b.links-a.links||b.straight-a.straight||a.fit-b.fit).slice(0,8)
+}
+// Full assembly can fail because of issues elsewhere. In that case explicitly
+// accept only isolated safe links and leave every unresolved room where it was.
+function aptPartialChoice(p,rooms,explicit,guesses,by){
+ const original=p.layout||{},model={...p,layout:JSON.parse(JSON.stringify(original))};
+ const poses=new Map(rooms.map(r=>[r.id,aptPose(model,r)]));
+ const clashes=(r,pose,skip)=>[...poses.values()].filter(q=>q.r.id!==r.id&&q.r.id!==skip&&aptRoomFloor(p,q.r)===aptRoomFloor(p,r)&&aptPoseOverlap(q,pose));
+ const clear=id=>!clashes(by.get(id),poses.get(id)).length;
+ const accepted=[],failed=[],assumed=[],linked=new Set(),fixed=new Set(rooms.filter(r=>original[r.id]?.status==='confirmed').map(r=>r.id));
+ const accept=l=>{accepted.push(l);linked.add(l.a.room);linked.add(l.b.room)};
+ // Anchor existing safe explicit links before moving any other room.
+ for(const l of explicit)if(aptPoseLinkFits(model,l,by)&&clear(l.a.room)&&clear(l.b.room))accept(l);
+ const tryLink=l=>{
+  const blockers=new Set();
+  for(const [src,dst] of [[l.a,l.b],[l.b,l.a]]){
+   // Do not move an endpoint of an invalid recorded joint to guess a third room.
+   if(fixed.has(dst.room)||linked.has(dst.room))continue;
+   const r=by.get(dst.room),before=model.layout[dst.room]&&{...model.layout[dst.room]};
+   if(!placeByLink(model,src,dst,l))continue;
+   const pose=aptPose(model,r),cross=clashes(r,pose),sourceCross=clashes(by.get(src.room),poses.get(src.room),dst.room);
+   for(const q of [...cross,...sourceCross])blockers.add(q.r.name);
+   if(!cross.length&&!sourceCross.length&&aptPoseLinkFits(model,l,by)){
+    poses.set(r.id,pose);accept(l);return null;
+   }
+   if(before)model.layout[dst.room]=before;else delete model.layout[dst.room];
+  }
+  return [...blockers];
+ };
+ for(const l of explicit)if(!accepted.includes(l)){
+  const blocked=tryLink(l);if(blocked)failed.push({l,blocked});
+ }
+ // A unique inferred candidate can be suggested if the geometry is already
+ // aligned and clear; never move rooms or store measurement from inference.
+ const fits=guesses.filter(l=>clear(l.a.room)&&clear(l.b.room)&&aptPoseLinkFits(model,l,by));
+ const counts=new Map();
+ for(const l of fits)for(const e of [l.a,l.b]){const k=aptRefKey(e);counts.set(k,(counts.get(k)||0)+1)}
+ for(const l of fits)if(counts.get(aptRefKey(l.a))===1&&counts.get(aptRefKey(l.b))===1){assumed.push(l);linked.add(l.a.room);linked.add(l.b.room)}
+ if(!accepted.length&&!assumed.length)return null;
+ const layout=JSON.parse(JSON.stringify(original));
+ for(const r of rooms)if(linked.has(r.id)&&original[r.id]&&model.layout[r.id])layout[r.id]=model.layout[r.id];
+ for(const r of rooms)if(linked.has(r.id)&&!original[r.id]&&model.layout[r.id]!==undefined){
+  const before=aptPose({...p,layout:{...original}},r),after=poses.get(r.id);
+  if(JSON.stringify(before.pts)!==JSON.stringify(after.pts))layout[r.id]=model.layout[r.id]
+ }
+ return {layout,changed:JSON.stringify(layout)!==JSON.stringify(original),partial:true,placed:linked.size,
+  unlinked:rooms.filter(r=>!linked.has(r.id)).map(r=>r.name),assumed,accepted,failed,links:accepted.length+assumed.length,straight:0,fit:0};
 }
 function autoAssemble(p,infer=true){
  const answer=aptAssemblyChoices(p,infer)[0]||{layout:p.layout||{},placed:0,unlinked:[],links:0,assumed:[]};
@@ -949,11 +996,11 @@ function polyOverlap(A,B){
 }
 /* Проверка собранного плана: наложения, несовпадения дверей, расхождение общей стены, комнаты без связи. */
 function layoutReport(p){
- const out=[],rooms=p.rooms.filter(r=>geo(r).closed);
+ const out=[],rooms=p.rooms.filter(r=>geo(r).closed),model={...p,layout:JSON.parse(JSON.stringify(p.layout||{}))},poses=rooms.map(r=>aptPose(model,r));
  const checkedLinks=aptExplicitLinks(p).concat(aptCurrentChoice(p)?.assumed||[]);
  for(let i=0;i<rooms.length;i++)for(let j=i+1;j<rooms.length;j++){
-  if(polyOverlap(roomWorldPts(p,rooms[i]),roomWorldPts(p,rooms[j])))
-   out.push({kind:'overlap',msg:'Помещения перекрываются: '+rooms[i].name+' и '+rooms[j].name+'. Разведите их или поправьте связи.'})}
+  if(aptRoomFloor(p,rooms[i])===aptRoomFloor(p,rooms[j])&&aptPoseOverlap(poses[i],poses[j]))
+   out.push({kind:'overlap',rooms:[rooms[i].id,rooms[j].id],msg:'Помещения перекрываются: '+rooms[i].name+' и '+rooms[j].name+'. Разведите их или поправьте связи.'})}
  for(const l of checkedLinks){
   const ra=p.rooms.find(r=>r.id===l.a.room),rb=p.rooms.find(r=>r.id===l.b.room);
   if(!ra||!rb){out.push({kind:'link',msg:'Связь ссылается на удалённое помещение.'});continue}
@@ -1091,19 +1138,21 @@ function apartmentPlan(p){
  if(!rooms.some(r=>r.id===UI.layoutRoom))UI.layoutRoom=rooms[0].id;
  const r=rooms.find(x=>x.id===UI.layoutRoom)||rooms[0],l=placement(p,r),links=linksOf(p),rep=layoutReport(p),unlinked=new Set(rep.filter(x=>x.kind==='unlinked').map(x=>x.rid));
  const corrections=window.ProDocs?.automaticDoorCorrections?.(p)||[];
- const choice=aptCurrentChoice(p);
+ const choice=aptCurrentChoice(p),attention=new Set(rep.flatMap(x=>x.rooms||[]));
+ for(const row of choice?.failed||[])attention.add(row.l.b.room);
  const doorCount=rr=>(rr.ops||[]).filter(o=>o.type==='door').length;
  const cross=[];
  for(let i=0;i<rooms.length;i++)for(let j=i+1;j<rooms.length;j++)if(polyOverlap(roomWorldPts(p,rooms[i]),roomWorldPts(p,rooms[j])))cross.push(rooms[i].id+'|'+rooms[j].id);
- const confirmed=rooms.every(x=>placement(p,x).status==='confirmed');
+ const confirmed=rooms.every(x=>placement(p,x).status==='confirmed')&&!rep.some(x=>x.kind==='overlap')&&aptExplicitLinks(p).every(l=>aptPoseLinkFits(p,l,new Map(rooms.map(r=>[r.id,r]))));
  let h=`<div class="card"><h3>Общий обмерный план</h3>
  <p class="small muted">На общем плане можно двигать только помещения: замеры, двери и розетки не редактируются. Выберите комнату из списка и тяните за круглую ручку или двигайте стрелками. Подписи Д1, Д2 — те же номера, что в списке связей.</p>
  ${'<div class="apt-view">'}${apartmentSVG(p)}</div>
  <div class="apt-bar"><button class="btn" data-a="autoassemble">${choice&&UI.aptChoice.choices.length>1&&!confirmed?'Следующий вариант':'Собрать квартиру'}</button><button class="btn ${confirmed?'sec':''}" data-a="confirmPlan">${confirmed?'План подтверждён ✓':'Подтвердить план'}</button><button class="btn sec" data-a="xapt" data-m="save">Общий обмерный план (DXF)</button><button class="btn ghost" data-a="resetLayout">Разложить заново</button></div>
+ <button type="button" class="btn sec wide" style="margin-top:8px" data-a="aiDraftZip">Выгрузить черновик для ИИ</button>
  <div class="apt-zoom"><button class="chip" data-a="aptzoom" data-t="out">− меньше</button><button class="chip" data-a="aptfit">вписать в экран</button><button class="chip" data-a="aptzoom" data-t="in">+ больше</button><button class="chip" data-a="aptdims" aria-pressed="${!!UI.aptDims}">Размеры выбранной комнаты</button></div>
- ${choice?'<p class="small muted">Вариант '+(UI.aptChoice.at+1)+' из '+UI.aptChoice.choices.length+'. Предположения нужно сверить на месте; измерения не меняются.</p>'+choice.assumed.map(a=>'<p class="small muted">Предложено: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join(''):''}
+ ${choice?.partial?'<p class="warn">Собрано частично. Неудачные стыки оставлены без изменений.</p>'+choice.accepted.map(a=>'<p class="small">Стык на месте: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join('')+choice.assumed.map(a=>'<p class="small muted">Предложено без перемещения: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join('')+choice.failed.map(({l,blocked})=>'<p class="warn">Не состыковано: '+esc(aptRefDescription(p,l.a))+' ↔ '+esc(aptRefDescription(p,l.b))+(blocked.length?'. При стыковке возникает наложение: '+esc(blocked.join(', ')):'. Проверьте привязки и зафиксированные помещения')+'.</p>').join(''):choice?'<p class="small muted">Вариант '+(UI.aptChoice.at+1)+' из '+UI.aptChoice.choices.length+'. Предположения нужно сверить на месте; измерения не меняются.</p>'+choice.assumed.map(a=>'<p class="small muted">Предложено: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join(''):''}
  <p class="small">Сумма площадей: <b>${fmt(rooms.reduce((a,x)=>a+geo(x).floor,0))} м²</b> · помещений: ${rooms.length} · связей: ${links.length}</p></div>`;
- h+=`<div class="card"><h3>Помещение на плане</h3><div class="chips">${rooms.map(x=>`<button class="chip" data-a="selectRoom" data-id="${x.id}" aria-pressed="${x.id===r.id}">${esc(x.name)}${placement(p,x).status==='confirmed'?' ✓':''}${unlinked.has(x.id)?' ⚠':''}</button>`).join('')}</div>
+ h+=`<div class="card"><h3>Помещение на плане</h3><div class="chips">${rooms.map(x=>`<button class="chip" data-a="selectRoom" data-id="${x.id}" aria-pressed="${x.id===r.id}">${esc(x.name)}${placement(p,x).status==='confirmed'?' ✓':''}${unlinked.has(x.id)||attention.has(x.id)?' ⚠':''}</button>`).join('')}</div>
  <div class="grid2" style="margin-top:10px"><label class="f">X, мм<input inputmode="decimal" data-f="layout.x" value="${mm(l.x)}"></label><label class="f">Y, мм<input inputmode="decimal" data-f="layout.y" value="${mm(l.y)}"></label></div>
  <div class="small muted" style="margin-top:8px">Поворот: ${fmt(l.rot,1)}°. ${l.status==='confirmed'?'Подтверждено.':'Черновик.'}${l.auto?' Расставлено автоматически.':''}${unlinked.has(r.id)?' Нет подтверждённого стыка с другими помещениями.':''}</div>
  <div class="chips" style="margin-top:6px">${ROTS.map(a=>`<button class="chip" data-a="rotstep" data-t="${a}">${a>0?'+':''}${a}°</button>`).join('')}</div>
@@ -1142,13 +1191,13 @@ handleUpgradeAction23=function(action,button,room){
  if(p&&['autoassemble','confirmPlan','rotstep','lktype','lkroomA','lkitemA','lkroomB','lkitemB','lkadd','lkdel','xapt','sameWall','aptzoom','aptfit','aptnudge','aptdims','aptunlock'].includes(action)){
   if(action==='autoassemble'){
    const v=hasFloors(p)?floorView(p,aptFloor(p)):p,rooms=v.rooms.filter(r=>geo(r).closed),key=aptViewKey(v);
-   if(rooms.length&&rooms.every(r=>p.layout?.[r.id]?.status==='confirmed')){toast('План уже подтверждён: координаты не менялись.');return true}
+   if(rooms.length&&rooms.every(r=>p.layout?.[r.id]?.status==='confirmed')&&!aptHasOverlap(v)&&aptExplicitLinks(v).every(l=>aptPoseLinkFits(v,l,new Map(rooms.map(r=>[r.id,r]))))){toast('План уже подтверждён: координаты не менялись.');return true}
    const previous=p.layout,state=UI.aptChoice?.key===key?UI.aptChoice:null;
    const choices=state?.choices||aptAssemblyChoices(v);
    const at=state?(state.at+1)%choices.length:0,res=choices[at];
    if(!res?.links){toast('Не найден стык без наложений и сдвига подтверждённых комнат. План не изменился. При необходимости укажите пару дверей.');return true}
-   p.layout=JSON.parse(JSON.stringify(res.layout));
-   if(!save()){p.layout=previous;toast('План не сохранён. Положение комнат не изменилось.');return true}
+   if(res.changed||state)p.layout=JSON.parse(JSON.stringify(res.layout));
+   if(p.layout!==previous&&!save()){p.layout=previous;toast('План не сохранён. Положение комнат не изменилось.');return true}
    UI.aptChoice={key:aptViewKey(v),choices,at};UI.aptZoom=1;UI.aptFit=true;render();setTimeout(fitApartmentNow,0);
    toast('Вариант '+(at+1)+' из '+choices.length+' · по связям: '+res.placed+(res.unlinked.length?' · без связи: '+res.unlinked.join(', '):''));return true}
   if(action==='aptunlock'){
@@ -1164,6 +1213,8 @@ handleUpgradeAction23=function(action,button,room){
   if(action==='confirmPlan'){
    const v=hasFloors(p)?floorView(p,aptFloor(p)):p;
    if(aptHasOverlap(v)||layoutReport(v).some(x=>x.kind==='overlap')){toast('План не подтверждён: помещения перекрываются. Выберите другой вариант или разведите комнаты.');return true}
+   const confirmedRefs=new Map(v.rooms.map(r=>[r.id,r]));
+   if(aptExplicitLinks(v).some(l=>!aptPoseLinkFits(v,l,confirmedRefs))){toast('План не подтверждён: остались несовпадающие двери или стены. См. «Проверка плана».');return true}
    const previous=p.links,current=aptCurrentChoice(v),existing=new Set(aptExplicitLinks(v).map(aptLinkKey));
    const added=(current?.assumed||[]).filter(l=>!existing.has(aptLinkKey(l))).map(l=>({id:uid(),type:'door',a:l.a,b:l.b,gap:l.gap,status:'confirmed'}));
    if(added.length)p.links=[...(previous||[]),...added];
@@ -3377,7 +3428,7 @@ vProject=function(){const p=P();if(!p)return oldVProject27();const ok=measured(p
  h=h.replace(/<div class="tabs">[\s\S]*?<\/div>/,tabs);
  if(my){/* replace the «Клиент» body with ours */const start=h.indexOf(tabs)+tabs.length,f=h.lastIndexOf('<div class="foot">');const body=R.tab==='engineering'?Eng.list(p):R.tab==='draw'?vDraw27(p):v3d27(p);h=h.slice(0,start)+body+(f>=0?h.slice(f):'')}
  if(R.tab==='3d')setTimeout(()=>mount3d27(p),0);
- if(R.tab==='info')h+='<div class="card"><button class="btn" data-a="projectZip">Экспорт проекта ZIP</button></div>';
+ if(R.tab==='info')h+='<div class="card"><button class="btn" data-a="projectZip">Экспорт проекта ZIP</button><button class="btn sec" data-a="aiDraftZip">Выгрузить черновик для ИИ</button><p class="small muted">Только геометрия, без адреса, контактов и фотографий. Не резервная копия и не чертёж для клиента.</p></div>';
  return h};
 
 /* ============ actions ============ */
@@ -4343,7 +4394,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261221.7',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261221.8',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
