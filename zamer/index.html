@@ -3,11 +3,11 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.8.9-web-20261221.8</title>
-<meta name="zamer-release" content="3.8.9-web-20261221.8">
+<title>Замер — WEB 3.8.9-web-20261222.9</title>
+<meta name="zamer-release" content="3.8.9-web-20261222.9">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="finger-sketch.js?v=3.8.9-web-20261221.8"></script>
+<script src="finger-sketch.js?v=3.8.9-web-20261222.9"></script>
 <style>
 .finger-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .finger-choice .chip,.finger-actions .chip{min-height:44px}
@@ -16,17 +16,17 @@
 .finger-editor .finger-actions,.finger-editor form .btn,.finger-editor [data-finger-error]:not(:empty){margin-top:10px}
 .finger-editor [aria-invalid="true"]{border-color:var(--bad)}
 </style>
-<script src="engineering.js?v=3.8.9-web-20261221.8"></script>
-<script src="door-link.js?v=3.8.9-web-20261221.8"></script>
+<script src="engineering.js?v=3.8.9-web-20261222.9"></script>
+<script src="door-link.js?v=3.8.9-web-20261222.9"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js?v=3.8.9-web-20261221.8"></script>
+<script src="eng-views.js?v=3.8.9-web-20261222.9"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="voice-measure.js?v=3.8.9-web-20261221.8" defer></script>
-<script src="pro-sheets.js?v=3.8.9-web-20261221.8"></script>
-<script src="pro-docs.js?v=3.8.9-web-20261221.8"></script>
+<script src="voice-measure.js?v=3.8.9-web-20261222.9" defer></script>
+<script src="pro-sheets.js?v=3.8.9-web-20261222.9"></script>
+<script src="pro-docs.js?v=3.8.9-web-20261222.9"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -736,11 +736,11 @@ function linksOf(p){p.links=Array.isArray(p.links)?p.links.filter(l=>l&&typeof l
 const LINK_TYPES={door:'через дверь',wall:'по стене'};
 const ROTS=[-1,-0.1,0.1,1];
 function rotFn(rot){const a=rot*Math.PI/180,c=Math.cos(a),s=Math.sin(a);return q=>[q[0]*c-q[1]*s,q[0]*s+q[1]*c]}
-function doorRef(r,i){const o=(r.ops||[])[i];if(!o||o.type!=='door')return null;const a=opAt(r,o);if(!a)return null;
- return{i,o,a,mid:a.s.at((a.t0+a.t1)/2),tg:a.s.tangent((a.t0+a.t1)/2),n:inwardN(r,a.s,(a.t0+a.t1)/2),w:a.w,label:'Дверь '+(i+1)}}
+function doorRef(r,i,kind='door'){const o=(r.ops||[])[i];if(!o||o.type!==kind)return null;const a=opAt(r,o);if(!a)return null;
+ return{i,o,a,mid:a.s.at((a.t0+a.t1)/2),tg:a.s.tangent((a.t0+a.t1)/2),n:inwardN(r,a.s,(a.t0+a.t1)/2),w:a.w,label:(kind==='window'?'Окно ':'Дверь ')+(i+1)}}
 function wallRef(r,i){const s=geo(r).segments[i];if(!s)return null;
  return{i,mid:s.at(.5),tg:s.tangent(.5),n:inwardN(r,s,.5),w:s.length,label:'Стена '+(i+1)}}
-const itemRef=(r,kind,i)=>kind==='door'?doorRef(r,i):wallRef(r,i);
+const itemRef=(r,kind,i)=>kind==='door'||kind==='window'?doorRef(r,i,kind):kind==='wall'?wallRef(r,i):null;
 const norm360=a=>((a%360)+360)%360;
 function worldItem(p,r,kind,i){const l=placement(p,r),d=itemRef(r,kind,i);if(!d)return null;
  const T=roomTransform23(r,l.rot),R=rotFn(l.rot),m=T(d.mid);
@@ -822,6 +822,39 @@ function aptPoseLinkFits(p,l,by){
  if(!A||!B)return false;
  const dx=B.mid[0]-A.mid[0],dy=B.mid[1]-A.mid[1],gap=Math.max(0,Math.min(1000,num(l.gap)))/1000;
  return Math.abs(dx*A.tg[0]+dy*A.tg[1])<=.005&&Math.abs(dx*A.n[0]+dy*A.n[1]+gap)<=.005&&A.n[0]*B.n[0]+A.n[1]*B.n[1]<=-Math.cos(2*Math.PI/180);
+}
+function aptBalconyCandidates(p,rooms,explicit){
+ const exterior=r=>/^(лоджи[яию]|балкон)(?:\s|$)/i.test(String(r.name||'').trim());
+ const occupied=new Set(explicit.flatMap(l=>[aptRefKey(l.a),aptRefKey(l.b)])), found=[];
+ const source={...p,layout:JSON.parse(JSON.stringify(p.layout||{}))};
+ const ops=(r,k)=> (r.ops||[]).flatMap((o,i)=>{
+  if(o.type!==k||!Number.isFinite(o.offset)||o.offset<0||o.w<=0||o.h<=0||o.offset+o.w>wlen(r,o.wall-1)+.001)return [];
+  const ref={room:r.id,kind:k,i};return occupied.has(aptRefKey(ref))||!doorRef(r,i,k)?[]:[{o,ref}];
+ });
+ for(const b of rooms.filter(exterior))for(const a of rooms.filter(r=>!exterior(r)&&aptRoomFloor(p,r)===aptRoomFloor(p,b))){
+  for(const B of ops(b,'door'))for(const A of [...ops(a,'door'),...ops(a,'window')]){
+   const x=A.o,y=B.o,dw=Math.abs(x.w-y.w),dh=Math.abs(x.h-y.h);
+   const grouped=x.type==='door'&&x.blk&&y.blk&&x.grp&&y.grp;
+   if(grouped){
+    const same=(r,o)=>r.ops.find(z=>z.type==='window'&&z.grp===o.grp&&z.wall===o.wall);
+    const xa=same(a,x),yb=same(b,y);if(!xa||!yb||dw>.025||Math.abs(xa.w-yb.w)>.035)continue;
+   }else if(x.type!=='window'||x.grp||x.panoramic||!Number.isFinite(x.sill)||x.sill>.20||!y.passage||dw>.075||dh>.06)continue;
+   const g1=WallThickness.read(a,x.wall-1).mm,g2=WallThickness.read(b,y.wall-1).mm;
+   if(g1!=null&&g2!=null&&Math.abs(g1-g2)>5)continue;
+   const U=worldItem(source,a,A.ref.kind,A.ref.i),V=worldItem(source,b,B.ref.kind,B.ref.i);
+   if(!U||!V||Math.hypot(U.mid[0]-V.mid[0],U.mid[1]-V.mid[1])>.85||U.n[0]*V.n[0]+U.n[1]*V.n[1]>-.94)continue;
+   const check=[];
+   if(dw>.005)check.push('ширина отличается на '+Math.round(dw*1000)+' мм');
+   if(dh>.035)check.push('высота отличается на '+Math.round(dh*1000)+' мм');
+   if(grouped){
+    const xw=a.ops.find(z=>z.type==='window'&&z.grp===x.grp&&z.wall===x.wall);
+    const yw=b.ops.find(z=>z.type==='window'&&z.grp===y.grp&&z.wall===y.wall);
+    if(Math.abs(xw.h-yw.h)>.035)check.push('высота окна отличается на '+Math.round(Math.abs(xw.h-yw.h)*1000)+' мм');
+   }
+   found.push({type:'balcony',a:A.ref,b:B.ref,gap:g1??g2??0,score:dw,check});
+  }
+ }
+ return found;
 }
 /* Rank an extra compatible straight boundary above equally complete door-only layouts.
    A non-zero offset is evidence only when at least one of the two measured thicknesses supports it. */
@@ -910,54 +943,72 @@ function aptAssemblyChoices(p,infer=true){
   choices.push({layout,changed:rooms.some(r=>JSON.stringify(layout[r.id])!==JSON.stringify(original[r.id])),placed:linked.size,unlinked:rooms.filter(r=>!linked.has(r.id)).map(r=>r.name),assumed,links:joints.length,straight,fit});
  };
  attempt(null);for(const l of guesses)attempt(l);
- if(infer&&!choices.length){const local=aptPartialChoice(p,rooms,explicit,guesses,by);if(local)choices.push(local)}
+ if(infer){const balcony=aptBalconyCandidates(p,rooms,explicit);if(!choices.length||balcony.length){const local=aptPartialChoice(p,rooms,explicit,guesses,by,balcony);if(local&&(!choices.length||local.links))choices.push(local)}}
  return choices.sort((a,b)=>b.placed-a.placed||b.links-a.links||b.straight-a.straight||a.fit-b.fit).slice(0,8)
 }
 // Full assembly can fail because of issues elsewhere. In that case explicitly
 // accept only isolated safe links and leave every unresolved room where it was.
-function aptPartialChoice(p,rooms,explicit,guesses,by){
+function aptPartialChoice(p,rooms,explicit,guesses,by,balcony=[]){
  const original=p.layout||{},model={...p,layout:JSON.parse(JSON.stringify(original))};
  const poses=new Map(rooms.map(r=>[r.id,aptPose(model,r)]));
  const clashes=(r,pose,skip)=>[...poses.values()].filter(q=>q.r.id!==r.id&&q.r.id!==skip&&aptRoomFloor(p,q.r)===aptRoomFloor(p,r)&&aptPoseOverlap(q,pose));
- const clear=id=>!clashes(by.get(id),poses.get(id)).length;
- const accepted=[],failed=[],assumed=[],linked=new Set(),fixed=new Set(rooms.filter(r=>original[r.id]?.status==='confirmed').map(r=>r.id));
- const accept=l=>{accepted.push(l);linked.add(l.a.room);linked.add(l.b.room)};
- // Anchor existing safe explicit links before moving any other room.
- for(const l of explicit)if(aptPoseLinkFits(model,l,by)&&clear(l.a.room)&&clear(l.b.room))accept(l);
- const tryLink=l=>{
-  const blockers=new Set();
-  for(const [src,dst] of [[l.a,l.b],[l.b,l.a]]){
-   // Do not move an endpoint of an invalid recorded joint to guess a third room.
-   if(fixed.has(dst.room)||linked.has(dst.room))continue;
-   const r=by.get(dst.room),before=model.layout[dst.room]&&{...model.layout[dst.room]};
-   if(!placeByLink(model,src,dst,l))continue;
-   const pose=aptPose(model,r),cross=clashes(r,pose),sourceCross=clashes(by.get(src.room),poses.get(src.room),dst.room);
-   for(const q of [...cross,...sourceCross])blockers.add(q.r.name);
-   if(!cross.length&&!sourceCross.length&&aptPoseLinkFits(model,l,by)){
-    poses.set(r.id,pose);accept(l);return null;
-   }
-   if(before)model.layout[dst.room]=before;else delete model.layout[dst.room];
+ const accepted=[],failed=[],assumed=[],linked=new Set(),moved=new Set(),changedLinks=[];
+ const fixed=new Set(rooms.filter(r=>original[r.id]?.status==='confirmed').map(r=>r.id));
+ const used=new Set(explicit.flatMap(l=>[aptRefKey(l.a),aptRefKey(l.b)]));
+ const mark=(l,rows)=>{rows.push(l);linked.add(l.a.room);linked.add(l.b.room);for(const r of [l.a,l.b])used.add(aptRefKey(r))};
+ const doMove=(src,dst,l)=>{
+  if(fixed.has(dst.room)||linked.has(dst.room))return {blocked:[]};
+  const r=by.get(dst.room),before=model.layout[dst.room]&&{...model.layout[dst.room]};
+  if(!placeByLink(model,src,dst,l))return {blocked:[]};
+  const pose=aptPose(model,r),cross=clashes(r,pose);
+  if(!cross.length&&aptPoseLinkFits(model,l,by)){
+   poses.set(r.id,pose);moved.add(r.id);changedLinks.push(l);return {ok:true};
   }
-  return [...blockers];
+  if(before)model.layout[dst.room]=before;else delete model.layout[dst.room];
+  return {blocked:cross.map(q=>q.r.name)};
  };
+ for(const l of explicit)if(aptPoseLinkFits(model,l,by))mark(l,accepted);
+ const degree=id=>explicit.filter(l=>l.a.room===id||l.b.room===id).length*100+guesses.filter(l=>l.a.room===id||l.b.room===id).length;
+ const strength=id=>(fixed.has(id)?1e5:0)+(linked.has(id)?1e4:0)+degree(id);
+ const sides=l=>strength(l.a.room)>=strength(l.b.room)?[l.a,l.b]:[l.b,l.a];
  for(const l of explicit)if(!accepted.includes(l)){
-  const blocked=tryLink(l);if(blocked)failed.push({l,blocked});
+  const [a,b]=sides(l),block=new Set();
+  for(const [src,dst] of [[a,b],[b,a]]){
+   const res=doMove(src,dst,l);if(res.ok){mark(l,accepted);break}
+   for(const name of res.blocked)block.add(name);
+  }
+  if(!accepted.includes(l))failed.push({l,blocked:[...block]});
  }
- // A unique inferred candidate can be suggested if the geometry is already
- // aligned and clear; never move rooms or store measurement from inference.
- const fits=guesses.filter(l=>clear(l.a.room)&&clear(l.b.room)&&aptPoseLinkFits(model,l,by));
- const counts=new Map();
- for(const l of fits)for(const e of [l.a,l.b]){const k=aptRefKey(e);counts.set(k,(counts.get(k)||0)+1)}
- for(const l of fits)if(counts.get(aptRefKey(l.a))===1&&counts.get(aptRefKey(l.b))===1){assumed.push(l);linked.add(l.a.room);linked.add(l.b.room)}
- if(!accepted.length&&!assumed.length)return null;
+ // In a partial plan, nearby unique opening pairs can be tested independently.
+ // Never infer a partner across the apartment or move a room with an accepted tie.
+ const near=guesses.filter(l=>{
+  const A=worldItem(model,by.get(l.a.room),l.a.kind,l.a.i),B=worldItem(model,by.get(l.b.room),l.b.kind,l.b.i);
+  return A&&B&&Math.hypot(A.mid[0]-B.mid[0],A.mid[1]-B.mid[1])<=.60&&A.n[0]*B.n[0]+A.n[1]*B.n[1]<=-.94;
+ });
+ const ambiguous=[];
+ const inferList=(list,isBalcony)=>{
+  const counts=new Map();
+  for(const l of list)for(const e of [l.a,l.b]){const k=aptRefKey(e);counts.set(k,(counts.get(k)||0)+1)}
+  const skipped=[];
+  for(const l of list){
+   const ka=aptRefKey(l.a),kb=aptRefKey(l.b);
+   if(used.has(ka)||used.has(kb))continue;
+   if(counts.get(ka)!==1||counts.get(kb)!==1){ambiguous.push(l);continue}
+   const [src,dst]=isBalcony?[l.a,l.b]:sides(l);
+   if(!clashes(by.get(dst.room),poses.get(dst.room)).length&&aptPoseLinkFits(model,l,by)){mark(l,assumed);continue}
+   const res=doMove(src,dst,l);
+   if(res.ok)mark(l,assumed);else skipped.push({l,blocked:res.blocked});
+  }
+  return skipped;
+ };
+ const pending=inferList(near,false);
+ failed.push(...inferList(balcony,true));
+ // A successful neighbouring move can free one of the previously blocked regular joints.
+ failed.push(...inferList(pending.map(x=>x.l),false));
  const layout=JSON.parse(JSON.stringify(original));
- for(const r of rooms)if(linked.has(r.id)&&original[r.id]&&model.layout[r.id])layout[r.id]=model.layout[r.id];
- for(const r of rooms)if(linked.has(r.id)&&!original[r.id]&&model.layout[r.id]!==undefined){
-  const before=aptPose({...p,layout:{...original}},r),after=poses.get(r.id);
-  if(JSON.stringify(before.pts)!==JSON.stringify(after.pts))layout[r.id]=model.layout[r.id]
- }
- return {layout,changed:JSON.stringify(layout)!==JSON.stringify(original),partial:true,placed:linked.size,
-  unlinked:rooms.filter(r=>!linked.has(r.id)).map(r=>r.name),assumed,accepted,failed,links:accepted.length+assumed.length,straight:0,fit:0};
+ for(const id of moved)layout[id]=model.layout[id];
+ return {layout,changed:moved.size>0,partial:true,placed:linked.size,moved:[...moved],changedLinks,
+  unlinked:rooms.filter(r=>!linked.has(r.id)).map(r=>r.name),assumed,accepted,failed,ambiguous,links:accepted.length+assumed.length,straight:0,fit:0};
 }
 function autoAssemble(p,infer=true){
  const answer=aptAssemblyChoices(p,infer)[0]||{layout:p.layout||{},placed:0,unlinked:[],links:0,assumed:[]};
@@ -1008,7 +1059,7 @@ function layoutReport(p){
   if(!A||!B){out.push({kind:'link',msg:'Связь «'+ra.name+' — '+rb.name+'» потеряла проём или стену.'});continue}
   const nameA=A.ref.label+' ('+ra.name+')',nameB=B.ref.label+' ('+rb.name+')';
   const dw=Math.round(Math.abs(A.w-B.w)*1000);
-  if(dw>5)out.push({kind:'width',msg:nameA+' и '+nameB+': '+(l.type==='door'?'ширина отличается на '+dw+' мм':'длина общей стены отличается на '+dw+' мм')+'.'});
+  if(dw>5)out.push({kind:'width',msg:nameA+' и '+nameB+': '+(l.type!=='wall'?'ширина отличается на '+dw+' мм':'длина общей стены отличается на '+dw+' мм')+'.'});
   const dx=B.mid[0]-A.mid[0],dy=B.mid[1]-A.mid[1];
   const tan=Math.abs(dx*A.tg[0]+dy*A.tg[1]),nor=Math.abs(dx*A.n[0]+dy*A.n[1]);
   const gap=(Math.max(0,Math.min(1000,num(l.gap)))/1000);
@@ -1092,9 +1143,17 @@ function linkSummary(p,l){
  const res=Math.round(Math.max(tan,Math.abs(nor-gap))*1000);
  const dw=Math.round(Math.abs(A.w-B.w)*1000);
  return(l.type==='door'?'двери':'стены')+': '+(res<=5?'стыкуются':('расхождение '+res+' мм'))+(dw>5?', ширина ±'+dw+' мм':'')}
-function aptRefDescription(p,a){const r=p.rooms.find(r=>r.id===a.room);return (r?.name||'помещение')+' / '+(a.kind==='wall'?'стена '+(a.i+1):aptDoorLabel(r,a.i))}
+function aptRefDescription(p,a){const r=p.rooms.find(r=>r.id===a.room);return (r?.name||'помещение')+' / '+(a.kind==='wall'?'стена '+(a.i+1):a.kind==='window'||r?.ops?.[a.i]?.grp?(a.kind==='window'?'окно':'балконная дверь')+' · стена '+(r?.ops?.[a.i]?.wall||'?'):aptDoorLabel(r,a.i))}
 const aptViewKey=p=>p.id+'|'+(p.displayFloor||(hasFloors(p)?aptFloor(p):''))+'|'+JSON.stringify([p.rooms.filter(r=>!hasFloors(p)||aptRoomFloor(p,r)===(p.displayFloor||aptFloor(p))).map(r=>[r.id,r.walls,r.ops]),p.links||[],p.doorLinks||[]]);
 const aptCurrentChoice=p=>UI.aptChoice?.key===aptViewKey(p)?UI.aptChoice.choices[UI.aptChoice.at]:null;
+function aptAssemblySummary(p,c){
+ const pair=l=>esc(aptRefDescription(p,l.a)+' ↔ '+aptRefDescription(p,l.b));
+ return '<section aria-label="Результат сборки"><p class="small"><b>'+(!c.links?'Стыки не найдены':c.failed.length||c.unlinked.length?'Собрано частично':'Стыки найдены')+'</b> · перемещено помещений: '+c.moved.length+' · стыков: '+c.links+'</p>'+
+ c.accepted.concat(c.assumed).map(l=>'<p class="small">✓ '+(c.changedLinks.includes(l)?'Состыковано: ':'Уже на месте: ')+pair(l)+(l.check?.length?' · <b>сверить замеры:</b> '+esc(l.check.join('; ')):'')+'</p>').join('')+
+ c.failed.map(({l,blocked})=>'<p class="small warn">! '+pair(l)+(blocked.length?' · пересечение: '+esc(blocked.join(', ')):' · стык не применён, проверьте привязку или фиксацию')+(l.check?.length?' · '+esc(l.check.join('; ')):'')+'</p>').join('')+
+ (c.ambiguous.length?'<p class="small muted">Для неоднозначных проёмов выберите пару вручную.</p>':'')+
+ (c.unlinked.length?'<p class="small muted">Без стыка: '+esc(c.unlinked.join(', '))+'</p>':'')+'</section>';
+}
 function aptLinkItems(r,kind,occupied=new Set()){
  if(!r)return [];
  const items=kind==='door'?(r.ops||[]).map((_,i)=>i).filter(i=>aptDoorOK(r,i)):(r.walls||[]).map((_,i)=>i);
@@ -1150,7 +1209,7 @@ function apartmentPlan(p){
  <div class="apt-bar"><button class="btn" data-a="autoassemble">${choice&&UI.aptChoice.choices.length>1&&!confirmed?'Следующий вариант':'Собрать квартиру'}</button><button class="btn ${confirmed?'sec':''}" data-a="confirmPlan">${confirmed?'План подтверждён ✓':'Подтвердить план'}</button><button class="btn sec" data-a="xapt" data-m="save">Общий обмерный план (DXF)</button><button class="btn ghost" data-a="resetLayout">Разложить заново</button></div>
  <button type="button" class="btn sec wide" style="margin-top:8px" data-a="aiDraftZip">Выгрузить черновик для ИИ</button>
  <div class="apt-zoom"><button class="chip" data-a="aptzoom" data-t="out">− меньше</button><button class="chip" data-a="aptfit">вписать в экран</button><button class="chip" data-a="aptzoom" data-t="in">+ больше</button><button class="chip" data-a="aptdims" aria-pressed="${!!UI.aptDims}">Размеры выбранной комнаты</button></div>
- ${choice?.partial?'<p class="warn">Собрано частично. Неудачные стыки оставлены без изменений.</p>'+choice.accepted.map(a=>'<p class="small">Стык на месте: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join('')+choice.assumed.map(a=>'<p class="small muted">Предложено без перемещения: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join('')+choice.failed.map(({l,blocked})=>'<p class="warn">Не состыковано: '+esc(aptRefDescription(p,l.a))+' ↔ '+esc(aptRefDescription(p,l.b))+(blocked.length?'. При стыковке возникает наложение: '+esc(blocked.join(', ')):'. Проверьте привязки и зафиксированные помещения')+'.</p>').join(''):choice?'<p class="small muted">Вариант '+(UI.aptChoice.at+1)+' из '+UI.aptChoice.choices.length+'. Предположения нужно сверить на месте; измерения не меняются.</p>'+choice.assumed.map(a=>'<p class="small muted">Предложено: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join(''):''}
+ ${choice?.partial?aptAssemblySummary(p,choice):choice?'<p class="small muted">Вариант '+(UI.aptChoice.at+1)+' из '+UI.aptChoice.choices.length+'. Предположения нужно сверить на месте; измерения не меняются.</p>'+choice.assumed.map(a=>'<p class="small muted">Предложено: '+esc(aptRefDescription(p,a.a))+' ↔ '+esc(aptRefDescription(p,a.b))+'</p>').join(''):''}
  <p class="small">Сумма площадей: <b>${fmt(rooms.reduce((a,x)=>a+geo(x).floor,0))} м²</b> · помещений: ${rooms.length} · связей: ${links.length}</p></div>`;
  h+=`<div class="card"><h3>Помещение на плане</h3><div class="chips">${rooms.map(x=>`<button class="chip" data-a="selectRoom" data-id="${x.id}" aria-pressed="${x.id===r.id}">${esc(x.name)}${placement(p,x).status==='confirmed'?' ✓':''}${unlinked.has(x.id)||attention.has(x.id)?' ⚠':''}</button>`).join('')}</div>
  <div class="grid2" style="margin-top:10px"><label class="f">X, мм<input inputmode="decimal" data-f="layout.x" value="${mm(l.x)}"></label><label class="f">Y, мм<input inputmode="decimal" data-f="layout.y" value="${mm(l.y)}"></label></div>
@@ -1161,7 +1220,7 @@ function apartmentPlan(p){
  ${l.status==='confirmed'?'<button type="button" class="btn sec" style="margin-top:8px" data-a="aptunlock">Разрешить перемещение этой комнаты</button><p class="small muted" style="margin:5px 0 0">При автосборке подтверждённые комнаты остаются на месте.</p>':''}
  <button class="btn sec" style="margin-top:8px" data-a="sameWall" ${doorCount(r)?'':'disabled'}>Приставить к соседней стене</button></div>`;
  h+=aptLinkPanel(p,rooms,links);
- h+=`<div class="card"><h3>Проверка плана</h3>${corrections.length?`<div class="ok28">Связи дверей уточнены по фактическим стыкам. Замеры и комнаты остаются на месте.</div>${corrections.map(c=>`<p class="small muted">${esc(c.a.room)} → ${esc(c.a.neighbor)}; ${esc(c.b.room)} → ${esc(c.b.neighbor)}.</p>`).join('')}<p class="small muted">Для сохранения нажмите «Подтвердить план» или «Собрать и проверить».</p>`:''}${rep.length?rep.map(x=>`<p class="small ${x.kind==='unlinked'||x.kind==='open'?'muted':'warn'}" style="margin:4px 0">${esc(x.msg)}</p>`).join(''):'<p class="small muted">Замечаний нет: помещения не пересекаются, связанные двери и стены совпадают.</p>'}</div>`;
+ h+=`<div class="card"><h3>Проверка плана</h3>${corrections.length?`<div class="ok28">Связи дверей уточнены по фактическим стыкам. Замеры и комнаты остаются на месте.</div>${corrections.map(c=>`<p class="small muted">${esc(c.a.room)} → ${esc(c.a.neighbor)}; ${esc(c.b.room)} → ${esc(c.b.neighbor)}.</p>`).join('')}<p class="small muted">Для сохранения нажмите «Подтвердить план» или «Собрать и проверить».</p>`:''}${rep.length?(choice?.partial?'<details><summary>Все замечания ('+rep.length+')</summary>':'')+rep.map(x=>`<p class="small ${x.kind==='unlinked'||x.kind==='open'?'muted':'warn'}" style="margin:4px 0">${esc(x.msg)}</p>`).join('')+(choice?.partial?'</details>':''):'<p class="small muted">Замечаний нет: помещения не пересекаются, связанные двери и стены совпадают.</p>'}</div>`;
  return h}
 /* Proven stale links are removed only on an explicit plan action; PDF/DXF
    independently use the safe derived model without changing the saved JSON. */
@@ -1195,11 +1254,11 @@ handleUpgradeAction23=function(action,button,room){
    const previous=p.layout,state=UI.aptChoice?.key===key?UI.aptChoice:null;
    const choices=state?.choices||aptAssemblyChoices(v);
    const at=state?(state.at+1)%choices.length:0,res=choices[at];
-   if(!res?.links){toast('Не найден стык без наложений и сдвига подтверждённых комнат. План не изменился. При необходимости укажите пару дверей.');return true}
+   if(!res){toast('Стыки не найдены. План не изменён.');return true}
    if(res.changed||state)p.layout=JSON.parse(JSON.stringify(res.layout));
    if(p.layout!==previous&&!save()){p.layout=previous;toast('План не сохранён. Положение комнат не изменилось.');return true}
    UI.aptChoice={key:aptViewKey(v),choices,at};UI.aptZoom=1;UI.aptFit=true;render();setTimeout(fitApartmentNow,0);
-   toast('Вариант '+(at+1)+' из '+choices.length+' · по связям: '+res.placed+(res.unlinked.length?' · без связи: '+res.unlinked.join(', '):''));return true}
+   toast(res.links?'Стыков: '+res.links+' · перемещено: '+(res.moved?.length??Object.keys(res.layout).filter(id=>JSON.stringify(res.layout[id])!==JSON.stringify(previous?.[id])).length):'Нет стыков без наложений. См. результат под планом.');return true}
   if(action==='aptunlock'){
    const r=p.rooms.find(x=>x.id===UI.layoutRoom),l=r&&p.layout?.[r.id];
    if(l?.status!=='confirmed')return true;
@@ -1216,7 +1275,10 @@ handleUpgradeAction23=function(action,button,room){
    const confirmedRefs=new Map(v.rooms.map(r=>[r.id,r]));
    if(aptExplicitLinks(v).some(l=>!aptPoseLinkFits(v,l,confirmedRefs))){toast('План не подтверждён: остались несовпадающие двери или стены. См. «Проверка плана».');return true}
    const previous=p.links,current=aptCurrentChoice(v),existing=new Set(aptExplicitLinks(v).map(aptLinkKey));
-   const added=(current?.assumed||[]).filter(l=>!existing.has(aptLinkKey(l))).map(l=>({id:uid(),type:'door',a:l.a,b:l.b,gap:l.gap,status:'confirmed'}));
+   const present=aptExplicitLinks(v), closed=v.rooms.filter(r=>geo(r).closed);
+   if(current?.assumed?.some(l=>l.check?.length)||aptBalconyCandidates(v,closed,present).some(l=>l.check.length&&aptPoseLinkFits({...v,layout:JSON.parse(JSON.stringify(v.layout||{}))},l,confirmedRefs))){
+    toast('План не подтверждён: сверьте размеры балконных проёмов.');return true}
+   const added=(current?.assumed||[]).filter(l=>!existing.has(aptLinkKey(l))).map(l=>({id:uid(),type:l.type,a:l.a,b:l.b,gap:l.gap,status:'confirmed'}));
    if(added.length)p.links=[...(previous||[]),...added];
    const corrections=saveCheckedPlan(p,true,v.rooms);
    if(!corrections){p.links=previous;toast('Не удалось сохранить план');render();return true}
@@ -4199,7 +4261,7 @@ apartmentSVG=function(p){let s=oldApartmentSVGPlan(p);
     seen.push({x:px,y:py,t:txt});return all})}
   const m=apartmentPrims(p,420,420);
   /* двери и окна — отдельным слоем поверх всех контуров */
-  s=s.replace('</svg>',portalLayerSVG(p)+'</svg>');
+  s=s.replace('</svg>',portalLayerSVG(p)+aptAssemblyMarks(p,m)+'</svg>');
   const z=Math.max(1,Math.min(4,num(UI.aptZoom)||1));
   const W=(UI.aptBox&&UI.aptBox.w)||420,H=(UI.aptBox&&UI.aptBox.h)||420;
   if(z>1){const sel=m.rooms.find(x=>x.r.id===UI.layoutRoom)||m.rooms[0];
@@ -4208,6 +4270,21 @@ apartmentSVG=function(p){let s=oldApartmentSVGPlan(p);
   else if(UI.aptFit!==false)s=s.replace(/viewBox="[^"]*"/,'viewBox="'+aptFitViewBox(p,W,H)+'"');
   return s.replace('<svg ','<svg data-zoom="'+z+'" ')}
  catch(e){return s}};
+function aptAssemblyMarks(p,m){
+ const c=aptCurrentChoice(p);if(!c?.partial)return '';
+ const seen=new Set(),marks=[], by=new Map(p.rooms.map(r=>[r.id,r]));
+ const mark=(l,ref,bad)=>{
+  const k=aptRefKey(ref);if(seen.has(k))return;seen.add(k);
+  const a=by.get(ref.room),w=a&&worldItem(p,a,ref.kind||'door',ref.i);if(!w)return;
+  const x=w.mid[0]*m.scale+m.ox+w.n[0]*9,y=w.mid[1]*m.scale+m.oy+w.n[1]*9;
+  const fill=bad?'#a23c11':'#14784b',glyph=bad?'!':'✓';
+  marks.push('<g data-assembly-mark="'+(bad?'check':'ok')+'" pointer-events="none"><title>'+esc(aptRefDescription(p,ref))+'</title><circle cx="'+x+'" cy="'+y+'" r="7" stroke="white" stroke-width="1.5" fill="'+fill+'"/><text x="'+x+'" y="'+(y+3.3)+'" text-anchor="middle" fill="white" font-size="9" font-weight="700">'+glyph+'</text></g>');
+ };
+ for(const {l} of c.failed)mark(l,l.b,true);
+ for(const l of c.ambiguous)mark(l,l.b,true);
+ for(const l of c.accepted.concat(c.assumed))mark(l,l.b,!!l.check?.length);
+ return marks.join('');
+}
 /* Вписывание всего плана в видимую область с отступами 15% и центрированием. */
 function aptFitViewBox(p,W,H){
  const m=apartmentPrims(p,420,420),all=m.rooms.flatMap(x=>x.screen);
@@ -4394,7 +4471,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261221.8',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261222.9',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;

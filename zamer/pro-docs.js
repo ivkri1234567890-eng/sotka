@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.9-web-20261221.8';
+  const RELEASE='3.8.9-web-20261222.9';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -173,7 +173,8 @@
     const wallKey=(rid,i)=>key(rid,i);
     const opKey=(rid,i)=>{const r=p.rooms.find(r=>r.id===rid),o=r?.ops?.[i];return o?key(rid,Number(o.wall)-1):null};
     for(const l of p.links||[]){const a=l.a,b=l.b;if(!a||!b)continue;
-      mark(l.type==='door'?opKey(a.room,a.i):wallKey(a.room,a.i),l.type==='door'?opKey(b.room,b.i):wallKey(b.room,b.i),l.type==='door'?{a:{rid:a.room,i:a.i},b:{rid:b.room,i:b.i}}:null);}
+      const op=l.type==='door'||l.type==='balcony';
+      mark(op?opKey(a.room,a.i):wallKey(a.room,a.i),op?opKey(b.room,b.i):wallKey(b.room,b.i),op?{a:{rid:a.room,i:a.i},b:{rid:b.room,i:b.i}}:null);}
     for(const l of p.doorLinks||[]){const a=DoorLink.findOpening(p,l.a),b=DoorLink.findOpening(p,l.b);if(a&&b)mark(opKey(a.room.id,a.i),opKey(b.room.id,b.i),{a:{rid:a.room.id,i:a.i},b:{rid:b.room.id,i:b.i}});}
     for(const l of p.wallShares||[]){const a=WallThickness.findWall(p,l.a),b=WallThickness.findWall(p,l.b);if(a&&b)mark(key(a.room.id,a.i),key(b.room.id,b.i));}
     for(const a of group.entries){
@@ -643,7 +644,7 @@
     const enumVal=(v,ok)=>ok.includes(v)?v:null;
     const floorId=r=>{const f=aptRoomFloor(p,r);if(!floors.has(f))floors.set(f,'F'+(floors.size+1));return floors.get(f)};
     const snapshot={...p,layout:JSON.parse(JSON.stringify(p.layout||{}))}, by=new Map(rooms.map(r=>[r.id,r]));
-    const warnings=[], rawLinks=aptExplicitLinks(snapshot), ref=q=>({room:ids.get(q.room),kind:q.kind==='wall'?'wall':'door',index:q.i+1});
+    const warnings=[], rawLinks=aptExplicitLinks(snapshot), ref=q=>({room:ids.get(q.room),kind:q.kind==='wall'||q.kind==='window'?q.kind:'door',index:q.i+1});
     const result=rooms.map((r,i)=>{
       const g=geo(r), stored=p.layout?.[r.id], groupIds=new Map();
       const pose=stored?{...numFields(stored,['x','y','rot']),status:stored.status==='confirmed'?'confirmed':'draft'}:null;
@@ -668,7 +669,7 @@
     const links=rawLinks.map(l=>{
       const a=ref(l.a), b=ref(l.b), checkable=p.layout?.[l.a.room]&&p.layout?.[l.b.room];
       if(checkable&&!aptPoseLinkFits(snapshot,l,by))warnings.push({code:'stored_link_mismatch',a,b});
-      return {a,b,type:l.type==='wall'?'wall':'door',placementGapMm:Number.isFinite(l.gap)?l.gap:null};
+      return {a,b,type:l.type==='wall'||l.type==='balcony'?l.type:'door',placementGapMm:Number.isFinite(l.gap)?l.gap:null};
     });
     return {schema:'zamer-ai-draft/1',purpose:'draft_review_only',units:{length:'m',rotation:'degrees',indices:'1-based'},rooms:result,links,warnings};
   }

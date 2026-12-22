@@ -1,4 +1,4 @@
-/* 3.8.9-web-20261221.8 */
+/* 3.8.9-web-20261222.9 */
 /*!
  * door-link.js — permanent connection of two rooms through one shared opening.
  *
