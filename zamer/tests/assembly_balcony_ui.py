@@ -46,15 +46,15 @@ with sync_playwright() as pw:
  page.locator('[data-a=confirmPlan]').click()
  assert page.evaluate("P().links[0].type==='balcony' && aptExplicitLinks(P()).length===1")
  assert measured()==before
- # Same two endpoints but conflicting height: placement only, confirmation blocked even after reload.
+ # Unequal measured vertical dimensions no longer block a valid horizontal joint.
  p['rooms'][1]['ops'][1]['h']=.7
  seed(p);before=measured();click()
- assert page.locator('[data-assembly-mark="check"]').count()==1
- assert 'высота отличается на 1400 мм' in page.locator('[aria-label="Результат сборки"]').inner_text()
+ assert page.locator('[data-assembly-mark="ok"]').count()==1
+ assert page.locator('[data-apt-reveal]').count()==1
  page.reload()
  page.evaluate("R.view='project';R.pid='balcony-test';R.rid=null;R.tab='plan';render()")
  page.locator('[data-a=confirmPlan]').click()
- assert 'сверьте размеры балконных проёмов' in page.locator('#toast').inner_text()
+ assert page.evaluate("P().links.some(l=>l.type==='balcony') && P().layout.l.status==='confirmed'")
  assert measured()==before
  # Fixed balcony must not move.
  p['layout']['l']['status']='confirmed'

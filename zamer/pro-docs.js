@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.9-web-20261222.9';
+  const RELEASE='3.8.9-web-20261222.10';
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -91,6 +91,12 @@
   /* Work on a snapshot: export never changes saved placements. */
   function floorModels(p){
     const q=JSON.parse(JSON.stringify(p));
+    // Include a uniquely aligned draft pair as drawing evidence only. Raw
+    // doorLinks retain their independent legacy repair semantics.
+    if(typeof aptVisibleLinks==='function'){
+      const known=new Set(aptExplicitLinks(p).map(aptLinkKey));
+      q.links=[...(q.links||[]),...aptVisibleLinks(p).filter(l=>!known.has(aptLinkKey(l))&&(p.layout?.[l.a.room]?.status!=='confirmed'||p.layout?.[l.b.room]?.status!=='confirmed'))];
+    }
     // roomGlobal uses the same draft placement as the editor for an unplaced room.
     // Never run assembly here: it can replace existing confirmed transforms.
     return roomsByFloor(q).map(g=>{
@@ -129,7 +135,7 @@
       const a=j.a.a.r.id,b=j.b.a.r.id;
       return o.oneSided
         ? ((o.sourceRid===ref.room.id&&o.o.index===ref.i)?[o.sourceRid===a?j.b:j.a]:[])
-        : a===ref.room.id&&o.o.index===ref.i?[j.b]:b===ref.room.id&&o.other?.index===ref.i?[j.a]:[];
+        : a===ref.room.id&&(o.aIndex??o.o.index)===ref.i?[j.b]:b===ref.room.id&&(o.bIndex??o.other?.index)===ref.i?[j.a]:[];
     }));
     const proof=(model,a,b)=>{
       const A=targets(model,a),B=targets(model,b);
@@ -174,7 +180,7 @@
     const opKey=(rid,i)=>{const r=p.rooms.find(r=>r.id===rid),o=r?.ops?.[i];return o?key(rid,Number(o.wall)-1):null};
     for(const l of p.links||[]){const a=l.a,b=l.b;if(!a||!b)continue;
       const op=l.type==='door'||l.type==='balcony';
-      mark(op?opKey(a.room,a.i):wallKey(a.room,a.i),op?opKey(b.room,b.i):wallKey(b.room,b.i),op?{a:{rid:a.room,i:a.i},b:{rid:b.room,i:b.i}}:null);}
+      mark(op?opKey(a.room,a.i):wallKey(a.room,a.i),op?opKey(b.room,b.i):wallKey(b.room,b.i),op?{a:{rid:a.room,i:a.i},b:{rid:b.room,i:b.i},balcony:l.type==='balcony'}:null);}
     for(const l of p.doorLinks||[]){const a=DoorLink.findOpening(p,l.a),b=DoorLink.findOpening(p,l.b);if(a&&b)mark(opKey(a.room.id,a.i),opKey(b.room.id,b.i),{a:{rid:a.room.id,i:a.i},b:{rid:b.room.id,i:b.i}});}
     for(const l of p.wallShares||[]){const a=WallThickness.findWall(p,l.a),b=WallThickness.findWall(p,l.b);if(a&&b)mark(key(a.room.id,a.i),key(b.room.id,b.i));}
     for(const a of group.entries){
@@ -227,15 +233,41 @@
         pairs.push({a,b,lo,hi,blo,bhi,gap,th:m[0]??null,openings,label});
         continue;
       }
+      const pairing=(o,v)=>{
+        const exact=(l)=>l.a.rid===a.a.r.id&&l.a.i===o.index&&l.b.rid===b.a.r.id&&l.b.i===v.index||l.b.rid===a.a.r.id&&l.b.i===o.index&&l.a.rid===b.a.r.id&&l.a.i===v.index;
+        const groupMate=l=>{
+          if(!l.balcony||!o.grp||!v.grp||o.type!=='window'||v.type!=='window')return false;
+          const ar=l.a.rid===a.a.r.id?l.a:l.b,br=ar===l.a?l.b:l.a;
+          return ar.rid===a.a.r.id&&br.rid===b.a.r.id&&a.a.r.ops[ar.i]?.grp===o.grp&&b.a.r.ops[br.i]?.grp===v.grp;
+        };
+        return (ev?.doors||[]).find(l=>exact(l)||groupMate(l));
+      };
       for(const o of ap){
         const st=o.t0*a.L,en=o.t1*a.L;
-        const candidates=bp.filter(v=>{
-          const x=along(add(b.A,b.u,v.t0*b.L)),y=along(add(b.A,b.u,v.t1*b.L));
-          const linked=ev?.doors.some(l=>(l.a.rid===a.a.r.id&&l.a.i===o.index&&l.b.rid===b.a.r.id&&l.b.i===v.index)||(l.b.rid===a.a.r.id&&l.b.i===o.index&&l.a.rid===b.a.r.id&&l.a.i===v.index));
-          return !linkedElsewhere(a,o,b)&&!linkedElsewhere(b,v,a)&&(linked||(!ev?.doors.length&&(Math.abs(gap)<=E||p.layout?.[a.a.r.id]?.status==='confirmed'&&p.layout?.[b.a.r.id]?.status==='confirmed')))&&v.type===o.type&&!!v.passage===!!o.passage&&!!v.arch===!!o.arch&&Math.abs(Math.min(x,y)-st)<=TOL&&Math.abs(Math.max(x,y)-en)<=TOL&&Math.abs(v.h-o.h)<=.005;
+        const candidates=bp.flatMap(v=>{
+          const x=along(add(b.A,b.u,v.t0*b.L)),y=along(add(b.A,b.u,v.t1*b.L)),vl=Math.min(x,y),vr=Math.max(x,y),linked=pairing(o,v);
+          if(linkedElsewhere(a,o,b)||linkedElsewhere(b,v,a))return [];
+          const same=v.type===o.type&&!!v.passage===!!o.passage&&!!v.arch===!!o.arch;
+          const exact=same&&Math.abs(vl-st)<=TOL&&Math.abs(vr-en)<=TOL&&Math.abs(v.h-o.h)<=.005;
+          const visible=Math.min(en,vr)-Math.max(st,vl);
+          const widthA=en-st,widthB=vr-vl,difference=Math.abs(widthA-widthB);
+          // Both ends must overlap substantially and one actual pair or its
+          // uniquely paired balcony member must identify the same aperture.
+          const taper=linked&&(v.type===o.type||linked.balcony)&&visible>Math.max(widthA,widthB)*.6&&
+            Math.abs((st+en-vl-vr)/2)<=Math.min(.15,difference/2+.005);
+          const canUnlinked=!ev?.doors.length&&(Math.abs(gap)<=E||p.layout?.[a.a.r.id]?.status==='confirmed'&&p.layout?.[b.a.r.id]?.status==='confirmed');
+          const within=st>=lo-E&&en<=hi+E&&vl>=lo-E&&vr<=hi+E;
+          const atCorner=taper&&Math.min(hi,en,vr)-Math.max(lo,st,vl)>Math.max(widthA,widthB)*.6&&Math.max(0,lo-st,lo-vl,en-hi,vr-hi)<=difference+.006;
+          return ((!!linked&&exact)||taper||canUnlinked&&exact)&&(within||atCorner)?[{v,vl,vr,taper:taper&&!exact}]:[];
         });
-        if(st<lo-E||en>hi+E||candidates.length!==1||seen.has(candidates[0]?.index)||a.a.r.ops[o.index]?.offset==null||b.a.r.ops[candidates[0]?.index]?.offset==null){bad=true;break}
-        seen.add(candidates[0].index);openings.push({lo:Math.max(lo,st),hi:Math.min(hi,en),o,other:candidates[0]});
+        if(candidates.length!==1||seen.has(candidates[0]?.v.index)||a.a.r.ops[o.index]?.offset==null||b.a.r.ops[candidates[0]?.v.index]?.offset==null){bad=true;break}
+        const {v,vl,vr,taper}=candidates[0];seen.add(v.index);
+        let symbol=o,sy0=st,sy1=en;
+        if(o.type==='window'&&v.type==='door'){
+          const reverse=dot(b.u,a.u)<0;symbol=reverse?{...v,hinge:v.hinge==='b'?'a':'b',swing:v.swing==='out'?'in':'out'}:v;sy0=vl;sy1=vr;
+        }
+        openings.push({lo:Math.max(lo,Math.min(st,vl)),hi:Math.min(hi,Math.max(en,vr)),o:symbol,other:v,aIndex:o.index,bIndex:v.index,symbolLo:sy0,symbolHi:sy1,
+          ...(taper?{transition:{aLo:st,aHi:en,bLo:vl,bHi:vr,hA:o.h,hB:v.h}}:{})});
       }
       if(bad||seen.size!==bp.length){flag('сверьте ширину, высоту и отступ проёмов от углов; ');continue;}
       pairs.push({a,b,lo,hi,blo,bhi,gap,th:m[0]??null,openings,label});
@@ -303,8 +335,16 @@
         if(depth){items.push({t:'poly',pts:[point(x),point(y),point(y,depth),point(x,depth)],close:true,w:.12,fill:'#E6E6E6',layer:L.HATCH});S.segLine(items,point(x,depth),point(y,depth),L.WALL,.95,'#111')}
         S.segLine(items,point(x,base),point(y,base),L.WALL,.95,'#111');
       }
-      for(const {lo:x,hi:y,o} of openings){if(special.some(v=>x>=v.lo-.001&&y<=v.hi+.001))continue;
-        if(depth){S.segLine(items,point(x),point(x,depth),L.OPEN,.265);S.segLine(items,point(y),point(y,depth),L.OPEN,.265);}
+      for(const item of openings){
+        const {lo:x0,hi:y0,o,transition:rv}=item;
+        const x=item.symbolLo??x0,y=item.symbolHi??y0;
+        if(special.some(v=>x>=v.lo-.001&&y<=v.hi+.001))continue;
+        if(rv){
+          const d=depth||Math.max(0,gap),line=(a,da,b,db)=>{if(Math.abs(a-b)>.0001||Math.abs(da-db)>.0001)S.segLine(items,point(a,da),point(b,db),L.OPEN,.265)};
+          // Each side keeps its own jamb. Unknown depth stays schematic at zero.
+          line(rv.aLo,0,rv.bLo,d);line(rv.aHi,0,rv.bHi,d);
+          if(d>.001){line(x0,0,rv.aLo,0);line(rv.aHi,0,y0,0);line(x0,d,rv.bLo,d);line(rv.bHi,d,y0,d);}
+        }else if(depth){S.segLine(items,point(x),point(x,depth),L.OPEN,.265);S.segLine(items,point(y),point(y,depth),L.OPEN,.265);}
         if(o.type==='window'){for(const f of [.25,.75])S.segLine(items,point(x,depth*f+base),point(y,depth*f+base),L.OPEN,.176);continue}
         if(o.passage)continue;
         const hinge=o.hinge==='b'?y:x,dir=o.hinge==='b'?-1:1,len=o.leafW>0&&o.leafW<=y-x+.001?o.leafW:y-x,normal=o.swing==='out'?1:-1;
@@ -349,6 +389,13 @@
     }
     const b=S.bbox(all),off=unit===1?10:(group.entries.some(en=>en.room.reveals?.length||en.room.points.some(pt=>pt.electric&&!pt.electric.legacy))?1150:850);
     if(unit!==1){let y=b.y1+1350;for(const en of group.entries)for(const v of en.room.reveals||[]){if(!v.ok)continue;items.push({t:'text',x:b.x0,y:y+=120,size:85,s:en.room.name+' · балконный блок · стена '+(v.edge+1),layer:S.LAYER.TEXT});for(const row of S.revealRows(v))items.push({t:'text',x:b.x0,y:y+=110,size:75,s:row.join(': '),layer:S.LAYER.DIM});y+=130;}}
+    if(unit!==1){
+      let y=b.y1+1350+group.entries.reduce((n,en)=>n+(en.room.reveals||[]).filter(v=>v.ok).reduce((s,v)=>s+250+110*S.revealRows(v).length,0),0);
+      for(const j of group.common||[])for(const o of j.openings){const v=o.transition;if(!v)continue;
+        const m=x=>Math.round(x*1000),sg=n=>n>0?'+'+n:String(n);
+        items.push({t:'text',x:b.x0,y:y+=150,size:85,s:j.a.a.room.name+' / '+j.b.a.room.name+' · откосы: '+m(v.aHi-v.aLo)+' → '+m(v.bHi-v.bLo)+' мм; края '+sg(m(v.bLo-v.aLo))+' / '+sg(m(v.bHi-v.aHi))+' мм'+(j.th==null?' (глубина не измерена)':''),layer:S.LAYER.DIM});
+      }
+    }
     for(const [a,z,label] of [[[b.x0,b.y0-off],[b.x1,b.y0-off],Math.round((b.w)/(unit===1?T.k:1))],[[b.x0-off,b.y0],[b.x0-off,b.y1],Math.round((b.h)/(unit===1?T.k:1))]]){
       S.segLine(items,a,z);const isH=a[1]===z[1];S.segLine(items,a,isH?[a[0],b.y0]:[b.x0,a[1]]);S.segLine(items,z,isH?[z[0],b.y0]:[b.x0,z[1]]);items.push({t:'text',x:(a[0]+z[0])/2,y:(a[1]+z[1])/2-2*unit,s:String(label),size:2.5*unit,anchor:'middle',layer:S.LAYER.DIM});}
   }
