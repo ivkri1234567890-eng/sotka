@@ -1,5 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const root=process.argv[2]||__dirname+'/work';
+const root=process.argv[2]||require('node:path').resolve(__dirname,'..');
 const seg={length:4,at:t=>[t*4,0]},r={id:'r',name:'Ванная',walls:[{engKey:'A'},{engKey:'B'}],rads:[{id:'rad',wall:1,offset:2,w:.6}]};
 const context=vm.createContext({document:{addEventListener(){}},geo:()=>({segments:[seg,{...seg}]}),measuredCornerHeights:()=>[2700,2700],inwardN:()=>[0,1]});
 vm.runInContext(fs.readFileSync(root+'/engineering.js','utf-8'),context);
