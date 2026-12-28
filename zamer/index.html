@@ -3,12 +3,17 @@
 <head><script src="/sotka/gate.js"></script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Замер — WEB 3.8.9-web-20261222.10</title>
-<meta name="zamer-release" content="3.8.9-web-20261222.10">
+<title>Замер — WEB 3.8.9-web-20261229.1</title>
+<meta name="zamer-release" content="3.8.9-web-20261229.1">
 <script src="jszip.min.js"></script>
 <script src="media-zip.js"></script>
-<script src="finger-sketch.js?v=3.8.9-web-20261222.10"></script>
+<script src="finger-sketch.js?v=3.8.9-web-20261229.1"></script>
 <style>
+.rectangle-start{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--bg)}
+.rectangle-start h3{margin:0 0 4px;font-size:16px}
+.rectangle-start p{margin:0 0 10px}
+.rectangle-start .grid2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.rectangle-start input{min-width:0;width:100%}
 .finger-choice{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .finger-choice .chip,.finger-actions .chip{min-height:44px}
 .finger-choice p,.finger-editor [data-finger-error]{margin:0}
@@ -16,17 +21,17 @@
 .finger-editor .finger-actions,.finger-editor form .btn,.finger-editor [data-finger-error]:not(:empty){margin-top:10px}
 .finger-editor [aria-invalid="true"]{border-color:var(--bad)}
 </style>
-<script src="engineering.js?v=3.8.9-web-20261222.10"></script>
-<script src="door-link.js?v=3.8.9-web-20261222.10"></script>
+<script src="engineering.js?v=3.8.9-web-20261229.1"></script>
+<script src="door-link.js?v=3.8.9-web-20261229.1"></script>
 <script src="wall-thickness.js"></script>
-<script src="eng-views.js?v=3.8.9-web-20261222.10"></script>
+<script src="eng-views.js?v=3.8.9-web-20261229.1"></script>
 <script src="drawing-reader.js"></script>
 <script src="drawing-project.js"></script>
 <script src="drawing-dialog.js"></script>
 <script src="pro-pdf.js"></script>
-<script src="voice-measure.js?v=3.8.9-web-20261222.10" defer></script>
-<script src="pro-sheets.js?v=3.8.9-web-20261222.10"></script>
-<script src="pro-docs.js?v=3.8.9-web-20261222.10"></script>
+<script src="voice-measure.js?v=3.8.9-web-20261229.1" defer></script>
+<script src="pro-sheets.js?v=3.8.9-web-20261229.1"></script>
+<script src="pro-docs.js?v=3.8.9-web-20261229.1"></script>
 <style>.sheet{background:#fff;border:1px solid var(--line);border-radius:10px;overflow:auto;margin-top:8px}.sheet svg{display:block;width:100%;height:auto}</style>
 <style>.eng-dialog, .drawing-dialog{box-sizing:border-box;width:min(94vw,620px);max-height:90dvh;overflow:auto;padding:16px;border:1px solid #aaa;border-radius:12px}.eng-dialog input,.eng-dialog select,.drawing-dialog input,.drawing-dialog select{min-width:0;max-width:100%;font-size:16px}.eng-check{display:block;padding:8px}.eng-check input,#eng-loose{width:auto;min-height:24px}.eng-fields{display:grid;gap:8px}.drawing-dialog header{display:flex;justify-content:space-between;align-items:center}.drawing-dialog h3{margin-top:24px}.drawing-dialog button{min-height:40px}.drawing-view{max-height:46vh;overflow:auto;background:white}.drawing-view canvas{display:block;width:100%;height:auto;cursor:crosshair}.drawing-view canvas.zoom{width:180%;max-width:none}.drawing-dialog [role=status]{font-weight:600}.drawing-dialog [hidden]{display:none!important}</style>
 <link rel="manifest" href="manifest.webmanifest">
@@ -673,7 +678,7 @@ app.addEventListener('click',e=>{if(handleElectricalClick23(e))return;const b=e.
   undo:()=>{if(r.walls.length)removeWall23(r,r.walls.length-1)},
   delwall:()=>{removeWall23(r,+b.dataset.i);if(window.WallThickness)WallThickness.pruneShared(P());if(window.DoorLink)DoorLink.pruneLinks(P());save();render()},
   close:()=>closeRoom(r),
-  rect:()=>{const x=fromMm($('#ra').value),y=fromMm($('#rb').value);if(!(x>0&&y>0)){toast('Введите длину и ширину в миллиметрах');return}if((r.walls.some(w=>w.engKey)||(r.ops||[]).length||(r.points||[]).length||r.photos?.some(x=>x.wall))&&!confirm('Перестроить контур? Проёмы и электроточки будут очищены. Фотографии останутся в помещении. У инженерных элементов потребуется проверить привязку к новым стенам.'))return;for(const photo of r.photos||[])photo.wall=null;UI.phWall=null;r.ops=[];r.points=[];r.walls=[{len:x,t:0},{len:y,t:90},{len:x,t:90},{len:y,t:90}];r.closed=true;save();render()},
+  rect:()=>{const x=fromMm($('#ra').value),y=fromMm($('#rb').value);if(!(x>0&&y>0)){toast('Введите длину и ширину в миллиметрах');return}if((r.walls.length||(r.ops||[]).length||(r.points||[]).length||r.photos?.some(x=>x.wall))&&!confirm('Заменить существующие стены новым прямоугольником? Старые стены, проёмы и электроточки будут очищены. Фотографии останутся в помещении. У инженерных элементов потребуется проверить привязку к новым стенам.'))return;for(const photo of r.photos||[])photo.wall=null;UI.phWall=null;r.ops=[];r.points=[];r.walls=[{len:x,t:0},{len:y,t:90},{len:x,t:90},{len:y,t:90}];r.closed=true;save();render()},
   optype:()=>{UI.opType=b.dataset.t;keepOp();render()},
   addop:()=>{const w=fromMm($('#opw').value),hh=fromMm($('#oph').value),wl=Math.round(num($('#opwall').value));if(!(w>0&&hh>0)||wl<1||wl>r.walls.length){toast('Укажите стену, ширину и высоту проёма');return}
    const len=physicalWallLength(r,wl-1),raw=$('#opoffset').value.trim(),offset=raw?fromMm(raw):(len-w)/2;if(w<=0||hh<=0||hh>r.h||!Number.isFinite(offset)||offset<0||offset+w>len+0.001){toast('Проём должен помещаться в стене и по высоте');return}if((r.ops||[]).some(o=>o.wall===wl&&Math.min(offset+w,(o.offset==null?(len-o.w)/2:o.offset)+o.w)-Math.max(offset,o.offset==null?(len-o.w)/2:o.offset)>.001)){toast('Проёмы на этой стене пересекаются');return}(r.ops=r.ops||[]).push({type:UI.opType,wall:wl,w,h:hh,offset});UI.opWall=wl;UI.opw=UI.oph=null;UI.target='wall';save();render();toast((UI.opType==='door'?'Дверь':'Окно')+' добавлено')},
@@ -3964,16 +3969,17 @@ function vWizard28(){const p=P(),r=RM();if(!r)return vProject();const g=geo(r),s
  const i=STEPS28.findIndex(s=>s[0]===step),prev=STEPS28[i-1],next=STEPS28[i+1];
  setTimeout(fillPh27,0);
  return h+foot(`${prev?`<button class="btn sec" data-a="step28" data-k="${prev[0]}">← ${prev[1]}</button>`:'<button class="btn sec" data-a="back">К объекту</button>'}${next?`<button class="btn" data-a="step28" data-k="${next[0]}" ${!g.closed&&step==='walls'?'disabled':''}>${next[1]} →</button>`:'<button class="btn" data-a="back">К объекту</button>'}`)}
+function rectangleStart28(){return `<section class="rectangle-start" aria-label="Прямоугольная комната"><h3>Прямоугольная комната? Начните с двух размеров</h3><p class="small muted">Измерьте две соседние стены. Укажите миллиметры: например, 4000 и 3000. Получится черновой прямоугольник; проверьте остальные стены и диагонали.</p><div class="grid2"><label class="f">Длина, мм<input id="ra" inputmode="decimal" placeholder="4000" autocomplete="off"></label><label class="f">Ширина, мм<input id="rb" inputmode="decimal" placeholder="3000" autocomplete="off"></label></div><button type="button" class="btn wide" data-a="rect" style="margin-top:8px">Построить 4 стены</button></section>`}
 function wallsCard28(r){const turnChips=[[90,'↱ Вправо 90°'],[-90,'↰ Влево 90°'],[0,'↑ Прямо'],['c','Угол…']],g=geo(r);
- return`<div class="card">${r.closed?`<p class="ok28">✓ Контур замкнут: ${fmt(g.floor,2)} м², периметр ${mm(g.perim)} мм. Переходите к высоте.</p>`:`<div class="small muted">Поворот перед следующей стеной</div><div class="chips" style="margin-top:6px">${turnChips.map(([k,n])=>`<button class="chip" data-a="turn" data-t="${k}" aria-pressed="${k==='c'?![90,-90,0].includes(UI.turn):UI.turn===k}">${n}</button>`).join('')}</div>
- ${![90,-90,0].includes(UI.turn)?`<label class="f" style="margin-top:8px">Угол поворота, ° (вправо +, влево −)<input inputmode="decimal" id="ang" value="${UI.turn}"></label>`:''}
+ return`<div class="card">${!r.walls.length&&!r.closed?rectangleStart28()+'<h3 style="margin:20px 0 8px">Или измеряйте стены по очереди</h3><p class="small muted">Введите длину первой стены в мм. Угол понадобится со второй стены.</p>':''}${r.closed?`<p class="ok28">✓ Контур замкнут: ${fmt(g.floor,2)} м², периметр ${mm(g.perim)} мм. Переходите к высоте.</p>`:`${r.walls.length?`<div class="small muted">Поворот перед следующей стеной</div><div class="chips" style="margin-top:6px">${turnChips.map(([k,n])=>`<button class="chip" data-a="turn" data-t="${k}" aria-pressed="${k==='c'?![90,-90,0].includes(UI.turn):UI.turn===k}">${n}</button>`).join('')}</div>
+ ${![90,-90,0].includes(UI.turn)?`<label class="f" style="margin-top:8px">Угол поворота, ° (вправо +, влево −)<input inputmode="decimal" id="ang" value="${UI.turn}"></label>`:''}`:''}
  <div class="row" style="margin-top:10px"><input class="grow" id="wlen" inputmode="decimal" placeholder="Длина стены ${r.walls.length+1}, мм"><button type="button" class="btn sec" data-zvoice="wlen" aria-label="Продиктовать длину стены" title="Продиктовать длину стены">🎙</button><button class="btn" data-a="addwall">+ Стена</button></div>
  <label class="row small muted" style="margin-top:8px"><input type="checkbox" data-a="auto" ${UI.auto?'checked':''} style="width:22px;min-height:22px"> Замер с дальномера сразу добавляет стену</label>`}
  <div class="row" style="justify-content:space-between;margin-top:12px"><b>Стены (${r.walls.length})</b><div class="row"><button class="btn ghost" data-a="undo" ${r.walls.length?'':'disabled'}>Отменить</button><button class="btn sec" data-a="close" ${r.walls.length>=2&&!r.closed?'':'disabled'}>Замкнуть</button></div></div>
  ${!r.closed&&r.walls.length>=3?`<div class="warn" style="margin-top:8px">До начала ${mm(g.gap)} мм. «Замкнуть» достроит последнюю стену.</div>`:''}
  <div class="walls" style="margin-top:8px">${r.walls.map((w,i)=>`<div class="w wall-measure-row"><span class="num">${i+1}</span><input inputmode="decimal" data-f="w.${i}.len" value="${mm(w.len)}" aria-label="Длина стены ${i+1}, мм"><input inputmode="decimal" data-f="w.${i}.t" value="${i?w.t:'—'}" ${i?'':'disabled'} aria-label="Поворот перед стеной ${i+1}"><button class="icon" data-a="delwall" data-i="${i}" aria-label="Удалить стену">×</button></div>`).join('')}</div>
  ${r.walls.length?'<p class="small muted" style="margin:4px 0 0">Длина в мм; справа поворот перед стеной, °.</p>':''}
- <details style="margin-top:8px"><summary>Быстро: прямоугольная комната</summary><div class="row" style="margin-top:6px"><input id="ra" inputmode="decimal" placeholder="Длина, мм"><input id="rb" inputmode="decimal" placeholder="Ширина, мм"><button class="btn sec" data-a="rect">ОК</button></div></details>
+ ${r.walls.length||r.closed?`<details style="margin-top:8px"><summary>Перестроить контур прямоугольником</summary><p class="small muted">При подтверждении введённые стены и элементы контура заменятся. Если нужно только поправить одну стену, измените её размер выше.</p>${rectangleStart28()}</details>`:''}
  <details style="margin-top:6px"><summary>Изогнутая стена</summary>${curveTools23(r).replace('<div class="card" id="curveTools"><h3>Изогнутая стена</h3>','<div>')}</details></div>`}
 function thicknessCard28(r){const p=P(),rows=WallThickness.describe(p,r),unk=WallThickness.unknownCount(r),ble=hasBle28(),canMeasure=(r.ops||[]).length>0;
  const sel=(i,v,opts)=>opts.map(([k,n])=>`<option value="${k}" ${v===k?'selected':''}>${n}</option>`).join('');
@@ -4528,7 +4534,7 @@ if('serviceWorker' in navigator && window.isSecureContext && /^https?:$/.test(lo
     }
     status.textContent='Не удалось подготовить эту версию для работы без сети. Откройте страницу повторно при наличии связи.';
   }
-  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261222.10',{scope:'./',updateViaCache:'none'}).then(reg=>{
+  navigator.serviceWorker.register('sw.js?v=3.8.9-web-20261229.1',{scope:'./',updateViaCache:'none'}).then(reg=>{
     reg.update().catch(()=>{});
     const observe=()=>{
       const worker=reg.installing;
