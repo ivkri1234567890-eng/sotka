@@ -1,4 +1,4 @@
-import hashlib, re, subprocess, threading, mimetypes
+import hashlib, re, subprocess, threading, mimetypes, ssl, tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -29,13 +29,16 @@ def gate(p):
  p.locator('#sotkaGate input').fill(code);p.locator('#sotkaGate button').click();p.locator('#sotkaGate').wait_for(state='detached')
 def outer_wrong(p):
  p.locator('#sotkaGate input').fill('000000');p.locator('#sotkaGate button').click();p.locator('#sotkaGate small').get_by_text('Неверный пароль').wait_for()
-with ThreadingHTTPServer(('127.0.0.1',0),Site) as srv,sync_playwright() as pw:
+with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(('127.0.0.1',0),Site) as srv,sync_playwright() as pw:
+ key=str(Path(tmp)/'key.pem');crt=str(Path(tmp)/'cert.pem')
+ subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-keyout',key,'-out',crt,'-days','1','-nodes','-subj','/CN=localhost'],check=True,capture_output=True)
+ tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(crt,key);srv.socket=tls.wrap_socket(srv.socket,server_side=True)
  threading.Thread(target=srv.serve_forever,daemon=True).start()
- base=f'http://127.0.0.1:{srv.server_port}/sotka/priemka/'
- b=pw.chromium.launch(channel='chrome')
+ base=f'https://localhost:{srv.server_port}/sotka/priemka/'
+ b=pw.chromium.launch(channel='chrome',args=['--ignore-certificate-errors'])
  for viewport in [{'width':1280,'height':900},{'width':390,'height':844}]:
   phase['old']=True
-  c=b.new_context(viewport=viewport);p=c.new_page();p.goto(base);outer_wrong(p);gate(p)
+  c=b.new_context(viewport=viewport,ignore_https_errors=True);p=c.new_page();p.goto(base);outer_wrong(p);gate(p)
   p.locator('#pass').fill(trial);p.locator('#loginF button').click();p.locator('[data-a=newobj]').wait_for()
   p.wait_for_function('navigator.serviceWorker.controller',timeout=45000)
   p.locator('[data-a=newobj]').click()
@@ -49,7 +52,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),Site) as srv,sync_playwright() as pw:
   assert p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
   p.reload();gate(p);p.locator('[data-a=newobj]').wait_for();assert p.evaluate("localStorage.getItem('pr:db')")==before
   c.close()
-  c=b.new_context(viewport=viewport);p=c.new_page();p.goto(base);gate(p)
+  c=b.new_context(viewport=viewport,ignore_https_errors=True);p=c.new_page();p.goto(base);gate(p)
   p.locator('#pass').fill('000000');p.locator('#loginF button').click();p.get_by_text('Неверный пароль',exact=True).wait_for()
   p.locator('#pass').fill(code);p.locator('#loginF button').click();p.locator('[data-a=newobj]').wait_for()
   p.reload();gate(p);p.locator('[data-a=newobj]').wait_for();c.close()
