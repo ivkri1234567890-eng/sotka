@@ -65,7 +65,7 @@ def check_no_overflow(page):
 with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as pw:
     threading.Thread(target=srv.serve_forever,daemon=True).start()
     base=f'http://127.0.0.1:{srv.server_port}/sotka/'
-    browser=pw.chromium.launch(executable_path=os.environ.get('ZAMER_CHROMIUM'),args=['--disable-gpu','--renderer-process-limit=1','--disable-extensions','--disable-background-networking'])
+    browser=pw.chromium.launch(channel='chrome',args=['--disable-gpu','--renderer-process-limit=1','--disable-extensions','--disable-background-networking'])
     context=browser.new_context(viewport={'width':390,'height':844},has_touch=True,is_mobile=True,device_scale_factor=1)
     page=context.new_page(); page.set_default_timeout(12000)
     errors=[];page.on('pageerror',lambda e: errors.append(str(e)))
@@ -80,7 +80,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as 
         assert old_db and page.evaluate('RM().walls[0].len===2.45')
         phase['old']=False
         page.goto(base+'zamer-update.html')
-        page.wait_for_url('**/zamer/?v=3.8.9-web-20261229.2',timeout=60000)
+        page.wait_for_url('**/zamer/?v=3.8.9-web-20261230.1',timeout=60000)
         enter_fixture(page)
         assert page.evaluate('localStorage.getItem("zs:db")')==old_db
         assert page.evaluate('ProDocs.RELEASE===ProSheets.RELEASE')
@@ -122,7 +122,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as 
     context.set_offline(True)
     page.reload()
     enter_fixture(page)
-    assert page.locator('meta[name=zamer-release]').get_attribute('content')=='3.8.9-web-20261229.2'
+    assert page.locator('meta[name=zamer-release]').get_attribute('content')=='3.8.9-web-20261230.1'
     assert page.evaluate('localStorage.getItem("zs:db")')==before
     print('PASS 5 offline reload keeps exact project database',flush=True)
     assert not errors,errors
