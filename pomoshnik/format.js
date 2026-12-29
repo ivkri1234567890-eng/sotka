@@ -30,12 +30,12 @@ function parseRequirements(text) {
   const take = (k, v, m) => { if (found[k] === undefined && v !== undefined && !Number.isNaN(v)) { found[k] = v; why[k] = m.trim().slice(0, 120); } };
   const fm = /(times new roman|arial|calibri|cambria|georgia|pt serif|pt astra serif|liberation serif|verdana)/iu.exec(t);
   if (fm) take('font', fm[1].replace(/\b\p{L}/g, c => c.toUpperCase()).replace('Pt ', 'PT '), fm[0]);
-  let m = /(?:кегл[ьяе]м?|размер(?:ом)?\s+шрифта|шрифт(?:ом)?[^.;]{0,40}?)\s*(?:[-–—:]\s*|не менее\s*)?(\d{1,2})(?:[,.]5)?\s*(?:пт|pt|п\.|пунктов|кегль)?(?![\d,.]*\s*(?:мм|см|%))/iu.exec(t) || /(\d{1,2})\s*(?:-?\s*(?:пт|pt|point|кегль))/iu.exec(t);
-  if (m) take('size', num(m[1]), m[0]);
-  m = /(?:межстрочн\p{L}*\s+)?интервал\p{L}*\s*(?:[-–—:]\s*)?(одинарн\p{L}*|полуторн\p{L}*|двойн\p{L}*|1[,.]5|1[,.]15|1[,.]0|1|2)(?![\d,.])/iu.exec(t)
+  let m = /(?:кегл[ьяе]м?|размер(?:ом)?\s+шрифта|шрифт(?:ом)?[^.;]{0,40}?)\s*(?:[-–—:]\s*|не менее\s*)?(?<![\d,.])(\d{1,2}(?:[,.][05])?)(?!\d|[,.]\d)(?:\s*(?:пт|pt|п\.|пунктов|кегль))?(?!\s*(?:мм|см|%))/iu.exec(t) || /(?<![\d,.])(\d{1,2}(?:[,.][05])?)(?!\d|[,.]\d)\s*(?:-?\s*(?:пт|pt|point|кегль))/iu.exec(t);
+  if (m && num(m[1]) >= 8 && num(m[1]) <= 20) take('size', num(m[1]), m[0]);
+  m = /(?:межстрочн\p{L}*\s+)?интервал\p{L}*\s*(?:[-–—:]\s*)?(одинарн\p{L}*|полуторн\p{L}*|двойн\p{L}*|1[,.]5|1[,.]15|1[,.]0|1|2)(?!\d|[,.]\d)/iu.exec(t)
     || /(одинарн\p{L}*|полуторн\p{L}*|двойн\p{L}*)\s+(?:межстрочн\p{L}*\s+)?интервал/iu.exec(t)
     || /через\s+(полтора|1[,.]5|один|два)\s+интервал/iu.exec(t)
-    || /(?:line spacing|spacing)\s*(?:[-–—:]\s*)?(single|double|1[,.]5|1|2)\b|(double|single)[- ]spaced/iu.exec(t);
+    || /(?:line spacing|spacing)\s*(?:[-–—:]\s*)?(single|double|1[,.]15|1[,.]5|1[,.]0|1|2)(?![\p{L}\d]|[,.]\d)|(double|single)[- ]spaced/iu.exec(t);
   if (m) { const v = (m[1] || m[2] || '').toLowerCase(); take('spacing', /одинар|single|^один|^1(?:[,.]0)?$/.test(v) ? 1 : /полтор|полутор|1[,.]5/.test(v) ? 1.5 : /двой|double|^два|^2$/.test(v) ? 2 : num(v), m[0]); }
   const side = (re, k) => { const r = new RegExp(re + '[^.;\\d]{0,25}?(\\d+(?:[,.]\\d+)?)\\s*(мм|см|mm|cm|inch|in|")', 'iu').exec(t); if (r) take(k, /см|cm/i.test(r[2]) ? num(r[1]) * 10 : /in|"/i.test(r[2]) ? num(r[1]) * 25.4 : num(r[1]), r[0]); };
   side('(?:лев\\p{L}*|left)', 'left'); side('(?:прав\\p{L}*|right)', 'right'); side('(?:верхн\\p{L}*|top)', 'top'); side('(?:нижн\\p{L}*|bottom)', 'bottom');

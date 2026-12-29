@@ -1,0 +1,17 @@
+name: Pomoshnik formatting QA
+on:
+  push:
+    branches: ['night/pomoshnik-format-20261229-1700']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node pomoshnik/format-requirements.test.cjs
+      - run: python -m pip install playwright==1.51.0
+      - run: google-chrome --version && python pomoshnik/format-browser.test.py
