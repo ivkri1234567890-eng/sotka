@@ -1,4 +1,5 @@
-import json, mimetypes, base64, tempfile, subprocess
+import json, mimetypes, base64, tempfile
+import fitz
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright
@@ -38,7 +39,8 @@ with sync_playwright() as pw:
   p.evaluate("window.print=()=>window.qaPrinted=true");p.locator('header [data-a=print]').click();p.wait_for_function('window.qaPrinted===true')
   with tempfile.TemporaryDirectory() as tmp:
    pdf=Path(tmp)/'act.pdf';p.pdf(path=pdf,format='A4');assert pdf.read_bytes().startswith(b'%PDF-') and pdf.stat().st_size>10000
-   txt=subprocess.check_output(['pdftotext',str(pdf),'-'],text=True);assert 'Synthetic crack' in txt and 'Без отметки' in txt
+   with fitz.open(pdf) as doc:
+    txt=' '.join(page.get_text() for page in doc);assert 'Synthetic crack' in txt and 'Без отметки' in txt;assert any(page.get_images() for page in doc)
   p.evaluate("Object.defineProperty(navigator,'share',{value:undefined,configurable:true})")
   with p.expect_download() as dl:p.locator('[data-a=sharetxt]').click()
   txt=Path(dl.value.path()).read_text(encoding='utf-8');assert 'Synthetic crack' in txt and 'Без отметки' in txt

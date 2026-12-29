@@ -17,10 +17,12 @@ jobs:
           python-version: '3.12'
       - name: Install Chromium
         run: |
-          python -m pip install playwright==1.51.0
+          python -m pip install playwright==1.51.0 pymupdf==1.26.7
           python -m playwright install --with-deps chromium
       - name: Actual IndexedDB and localStorage isolated fixture
         run: python priemka/tests/restore_browser_ui.py
+      - name: Synthetic safety tests
+        run: node priemka/tests/inspection-safety.cjs && node priemka/tests/restore-safety.cjs
       - name: Novice inspection actual UI and PDF
         run: python priemka/tests/inspection_browser_ui.py
       - name: Existing v7 service-worker cache upgrade to v8
