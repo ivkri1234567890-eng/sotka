@@ -71,6 +71,7 @@ table.t{width:100%;border-collapse:collapse;font-size:14px}table.t td,table.t th
 .act a.phl{color:#1f4e46;text-decoration:underline;white-space:nowrap}.act tr[id],.act figure[id]{scroll-margin-top:72px}
 .appx{break-before:page;page-break-before:always;margin-top:28px;border-top:2px dashed #999;padding-top:16px}.appx-h{text-align:right;font-size:12px;margin-bottom:6px}.appx-t{text-align:center;font-size:16px;margin:0 0 12px}
 .appx figure{margin:0 0 16px;break-inside:avoid;page-break-inside:avoid}.appx img{display:block;width:100%;max-height:115mm;object-fit:contain;background:#f3f3f3;border:1px solid #999}.appx figcaption{font-size:12px;margin-top:5px}
+#actTextPanel[hidden]{display:none}#actTextPanel textarea{min-height:180px;max-height:45vh;font-size:14px;line-height:1.45;resize:vertical}#actTextPanel h2{margin:0 0 6px}#actTextPanel .row{margin-top:8px}#actTextStatus{margin:8px 0 0;min-height:1.3em}
 .act .fix{color:#16723c;font-weight:700}.act .nofix{color:#b4320b;font-weight:700}
 @media print{.appx{border-top:0;margin-top:0;padding-top:0}body{background:#fff;padding:0}header.top,.rf,.noprint,#toast{display:none!important}main{max-width:none;padding:0}.act{border:0;padding:0;border-radius:0}.act .ph img{height:130px}@page{size:A4;margin:14mm 12mm}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;scroll-behavior:auto!important}}
@@ -417,7 +418,8 @@ function vAct(){const o=cur();if(!o){S.view='home';return vHome()}const D=defect
   const rv=o.parent?(d.it.revisit||'pending'):d.it.revisit;return`<tr id="d-${i+1}"><td>${i+1}</td><td>${esc(d.room?d.room.name:'Квартира в целом')}</td><td>${esc(d.c.t)}${o.parent&&d.it.prev?.note?'<br><b>До:</b> '+esc(d.it.prev.note):''}${d.it.note?'<br><i>'+(o.parent?'После: ':'')+esc(d.it.note)+'</i>':''}${d.it.pt?'<br><small>отмечено на схеме</small>':''}${rv?'<br>'+(rv==='fixed'?'<span class="fix">Устранено</span>':rv==='notfixed'?'<span class="nofix">Не устранено</span>':'<span class="nofix">Повторно не проверено</span>'):''}</td><td>${measCell(o,d,R.V)}</td><td>${R.html}</td><td>${ph.length?ph.map(n=>`<a class="phl" href="#ph-${n}">Прил.&nbsp;1, фото&nbsp;${n}</a>`).join('<br>'):'—'}</td></tr>`}).join('');
  const plans=o.rooms.map(r=>{const pts=[];D.forEach((d,i)=>{if(d.room===r&&d.it.pt)pts.push({...d.it.pt,n:i+1})});return pts.length?`<figure style="margin:0;break-inside:avoid"><figcaption style="font-weight:700;margin-bottom:4px">${esc(r.name)}</figcaption>${roomSVG(o,r,pts,{w:300})}</figure>`:''}).filter(Boolean);
  const fixed=D.filter(d=>d.it.revisit==='fixed').length;
- return topBar('Акт осмотра','back',`<button class="btn sm" data-a="print">PDF</button>`)+`<main><div class="row noprint" style="margin:10px 0"><button class="btn" data-a="print">Сохранить / распечатать PDF</button><button class="btn sec" data-a="sharetxt">Отправить текстом</button><button class="btn sec" data-a="claim">Претензия</button></div>
+ return topBar('Акт осмотра','back',`<button class="btn sm" data-a="print">PDF</button>`)+`<main><div class="row noprint" style="margin:10px 0"><button class="btn" data-a="print">Сохранить / распечатать PDF</button><button class="btn sec" data-a="sharetxt" aria-expanded="false" aria-controls="actTextPanel">Отправить текстом</button><button class="btn sec" data-a="claim">Претензия</button></div>
+ <section id="actTextPanel" class="card noprint" hidden aria-labelledby="actTextHeading"><h2 id="actTextHeading" tabindex="-1">Текст акта</h2><p class="small muted">Скопируйте текст и вставьте в Telegram, WhatsApp, MAX или почту. Для полного акта с фото используйте PDF.</p><textarea id="actTextValue" aria-label="Текст акта осмотра" readonly spellcheck="false"></textarea><div class="row"><button class="btn" data-a="copyact">Копировать текст</button><button class="btn sec" data-a="downloadact">Скачать TXT</button><button class="btn ghost" data-a="closeacttext">Закрыть</button></div><p class="small" id="actTextStatus" role="status" aria-live="polite"></p></section>
  <div class="act">${companyHead()}<h1>АКТ ${o.parent?'ПОВТОРНОГО ':''}ОСМОТРА КВАРТИРЫ</h1><div class="sub">${o.parent?'с проверкой устранения недостатков, выявленных при первичном осмотре':'с перечнем выявленных недостатков (дефектная ведомость)'}</div>
  <table><tr><td style="width:38%">Дата осмотра</td><td>${esc(o.date)}</td></tr><tr><td>Адрес, ЖК, квартира</td><td>${esc(o.addr)}${o.complex?', ЖК «'+esc(o.complex)+'»':''}${o.flat?', кв. '+esc(o.flat):''}</td></tr>
  <tr><td>Застройщик</td><td>${esc(o.developer)}</td></tr><tr><td>Участник долевого строительства</td><td>${esc(o.client)}</td></tr>${o.contractNo?`<tr><td>Договор</td><td>${esc(o.contractNo)}</td></tr>`:''}
@@ -493,6 +495,14 @@ async function openMarkup(key,i){const o=cur(),[rid,cid]=key.split('|'),it=items
 async function doPrint(){const o=cur();const title=((S.view==='claim'?'Претензия ':'Акт ')+(o.addr||'')+(o.flat?' кв '+o.flat:'')+' '+o.date).replace(/[\\/:*?"<>|]/g,'-');
  await fillThumbs(app);if(NATIVE&&NATIVE.printPage){NATIVE.printPage(title);return}const t=document.title;document.title=title;window.print();setTimeout(()=>document.title=t,1500)}
 function actText(o){const D=defects(o);let s='Акт осмотра квартиры '+o.date+'\n'+(o.addr||'')+(o.flat?', кв. '+o.flat:'')+'\n\n'+scopeText(o)+'\n\nНедостатки ('+D.length+'):\n';D.forEach((d,i)=>{const n=normOf(o,d.c.norm),ev=d.c.m?evaluate(n,d.c.m,d.it.v,d.room):null;s+=(i+1)+'. '+(d.room?d.room.name:'Квартира')+': '+d.c.t+(d.it.note?' — '+d.it.note:'')+(ev?' ('+ev.text+')':'')+(n?' — '+normRef(n):'')+(o.parent?' — '+reviewLabel(d.it.revisit)+(d.it.prev?.note?' · до: '+d.it.prev.note:''):'')+'\n'});return s}
+function openActText(o){const panel=$('#actTextPanel'),field=$('#actTextValue');if(!panel||!field)return;field.value=actText(o);panel.hidden=false;$('#actTextStatus').textContent='';app.querySelector('[data-a="sharetxt"]').setAttribute('aria-expanded','true');$('#actTextHeading').focus()}
+function closeActText(){const panel=$('#actTextPanel'),open=app.querySelector('[data-a="sharetxt"]');if(panel)panel.hidden=true;if(open){open.setAttribute('aria-expanded','false');open.focus()}}
+async function copyActText(){const field=$('#actTextValue'),status=$('#actTextStatus');if(!field||!status)return;let copied=false;
+ if(navigator.clipboard&&typeof navigator.clipboard.writeText==='function'){try{await navigator.clipboard.writeText(field.value);copied=true}catch(e){}}
+ if(!copied){field.focus();field.select();field.setSelectionRange(0,field.value.length);try{copied=document.execCommand('copy')===true}catch(e){}}
+ status.textContent=copied?'Текст скопирован. Вставьте его в нужный чат.':'Текст выделен. Нажмите Ctrl+C или выберите «Копировать».';
+}
+function downloadActText(){const field=$('#actTextValue'),status=$('#actTextStatus');if(!field||!status)return;const url=URL.createObjectURL(new Blob([field.value],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='Акт осмотра.txt';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);status.textContent='TXT подготовлен для скачивания.'}
 async function shareText(name,text,mime='text/plain'){if(NATIVE&&NATIVE.shareText){NATIVE.shareText(name,text,mime);return}
  if(navigator.share&&mime==='text/plain'){try{await navigator.share({title:name,text});return}catch(e){if(e.name==='AbortError')return}}
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;document.body.appendChild(a);a.click();a.remove()}
@@ -602,7 +612,10 @@ document.addEventListener('click',async e=>{const b=e.target.closest('[data-a]')
  else if(a==='addphoto'||a==='addgal'){photoKey=b.dataset.key;const inp=$(a==='addphoto'?'#photoIn':'#photoGal');inp.value='';inp.click()}
  else if(a==='photo')openMarkup(b.dataset.key,+b.dataset.i);
  else if(a==='act'){S.view='act';render()}else if(a==='print')doPrint();
- else if(a==='sharetxt')shareText('Акт осмотра.txt',actText(o));
+ else if(a==='sharetxt')openActText(o);
+ else if(a==='copyact')await copyActText();
+ else if(a==='downloadact')downloadActText();
+ else if(a==='closeacttext')closeActText();
  else if(a==='sigclr'){delete o.sign[b.dataset.k];save();render()}
  else if(a==='revisit'){if(!defects(o).length){toast('В этой приёмке нет недостатков');return}const n=newInspection(o);n.date=today();save();S.id=n.id;S.view='obj';render();toast('Создан повторный осмотр: '+defects(n).length+' недостатков к проверке')}
  else if(a==='a2hs'){LS.set('pr:a2hs',true);render()}
