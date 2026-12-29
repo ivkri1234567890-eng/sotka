@@ -1,0 +1,17 @@
+name: Anonymous daily hub entry audit
+on:
+  push:
+    branches:
+      - 'audit/hub-entry-20261230'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install playwright==1.51.0
+      - run: python qa/hub-entry-20261230.py
