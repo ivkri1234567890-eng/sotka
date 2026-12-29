@@ -70,7 +70,7 @@ main.wide{max-width:1240px}
 .ideas{margin:6px 0 0;padding-left:18px;line-height:1.45;color:var(--muted);font-size:15px}
 </style>
 <div class="gate" id="gate"><form id="gateForm" class="panel" autocomplete="off"><div class="brand">ЦЕНТР ОТЧЁТОВ</div><h2 style="margin-top:8px">Центр отчётов ДПГА</h2><label for="pw">Пароль<input type="password" id="pw" inputmode="numeric" required></label><button type="submit">Войти</button><p class="err" id="pwErr" hidden>Неверный пароль</p></form></div>
-<main id="app" hidden><div class="brand">ЦЕНТР ОТЧЁТОВ</div><h1>Центр отчётов ДПГА</h1><nav class="modes" aria-label="Тип отчёта"><button id="batchMode" aria-pressed="false">Пакет отчётов</button><button id="ratingMode" aria-pressed="true">Рейтинг ТП</button><button id="meetingMode" aria-pressed="false">К оперативному совещанию</button><button id="gibddMode" aria-pressed="false">ГИБДД по менеджерам</button><button id="opisiMode" aria-pressed="false">Описи</button><button id="obrazecMode" aria-pressed="false">По образцу</button><button id="salesMode" aria-pressed="false">Дашборд продаж</button><button id="skladMode" aria-pressed="false" type="button" onclick="location.href='sklad.html'">Склад ТС</button></nav><section id="ratingView"><p class="intro">Выберите период и три файла Excel. Расчёт выполняется на устройстве.</p>
+<main id="app" hidden><div class="brand">ЦЕНТР ОТЧЁТОВ</div><h1>Центр отчётов ДПГА</h1><nav class="modes" aria-label="Тип отчёта"><button id="batchMode" aria-pressed="false">Пакет отчётов</button><button id="ratingMode" aria-pressed="true">Рейтинг ТП</button><button id="meetingMode" aria-pressed="false">К оперативному совещанию</button><button id="gibddMode" aria-pressed="false">ГИБДД по менеджерам</button><button id="opisiMode" aria-pressed="false">Описи</button><button id="mergeMode" type="button" aria-pressed="false">Объединить файлы</button><button id="obrazecMode" aria-pressed="false">Отчёт по образцу</button><button id="salesMode" aria-pressed="false">Дашборд продаж</button><button id="skladMode" aria-pressed="false" type="button" onclick="location.href='sklad.html'">Склад ТС</button></nav><section id="ratingView"><p class="intro">Выберите период и три файла Excel. Расчёт выполняется на устройстве.</p>
 <form id="form">
  <div class="panel period"><label>Месяц<select id="month"></select></label><label>Год<input id="year" type="number" min="2000" max="2100" required></label></div>
  <div class="panel">
@@ -178,7 +178,7 @@ main.wide{max-width:1240px}
 <section id="obrazecView" hidden>
 <div class="seg mgkeep" role="group" aria-label="Режим"><button type="button" id="segObrazec" aria-pressed="true">Отчёт по образцу</button><button type="button" id="segMerge" aria-pressed="false">Объединить файлы</button></div>
 <section id="mgView" class="mgkeep">
-<p class="intro">Загрузите несколько файлов, заполненных по одной форме: отчёты филиалов, менеджеров, подразделений. Программа сведёт их в один файл в оформлении первого и приложит лист «Сверка» с итогами каждого файла.</p>
+<p class="intro">Соберите несколько Excel или CSV одной формы в один свод. Исходные файлы не изменяются.</p><ol class="ideas" aria-label="Как объединить файлы"><li>Выберите два или больше файлов с одинаковыми колонками.</li><li>Проверьте список и способ объединения: строки подряд или сложить значения.</li><li>Нажмите «Объединить», проверьте итог и скачайте новый Excel.</li></ol>
 <div class="panel">
  <h2>Файлы одной формы</h2>
  <div class="drop" id="mgDrop">Перетащите сюда файлы — или выберите<input type="file" id="mgFiles" multiple accept=".xlsx,.xlsm,.xls,.csv,.zip"><small>Можно архивом ZIP. Первый файл задаёт оформление — его можно сменить.</small></div>
@@ -428,6 +428,27 @@ el('save').onclick=()=>{
 })();
 </script>
 
+<script>
+/* Прямая навигация к объединению: отдельная кнопка и единое состояние вкладок. */
+(()=>{
+ const setup=()=>{
+ const sample=el('obrazecMode'), merge=el('mergeMode'), view=el('obrazecView');
+ const sync=()=>{
+  const visible=!view.hidden, merging=view.classList.contains('mg-mode');
+  sample.setAttribute('aria-pressed',String(visible&&!merging));
+  merge.setAttribute('aria-pressed',String(visible&&merging));
+ };
+ sample.addEventListener('click',()=>{el('segObrazec').click();sync();});
+ merge.onclick=()=>{sample.click();el('segMerge').click();sync();};
+ el('segObrazec').addEventListener('click',sync);
+ el('segMerge').addEventListener('click',sync);
+ document.querySelector('.modes').addEventListener('click',sync);
+ sync();
+ };
+ // Обработчики внутренних вкладок регистрируются в DOMContentLoaded.
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setup);else setup();
+})();
+</script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js',{scope:'./'}).catch(()=>{});</script>
 <script src="/sotka/hub.js" defer></script>
 </html>
