@@ -1,0 +1,20 @@
+name: Night candidate - Bibliography verifier UI acceptance
+on:
+  push:
+    branches: ["night/pomoshnik-verifier-20261229-1036"]
+    paths: [".github/workflows/night-pomoshnik-ui-20261229.yml", "pomoshnik/refs.js", "pomoshnik/ui.js", "pomoshnik/index.html", "pomoshnik/verifier-browser.test.py"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node pomoshnik/verifier.test.cjs
+      - run: |
+          python -m pip install --disable-pip-version-check playwright==1.51.0
+          python -m playwright install chromium
+      - run: python pomoshnik/verifier-browser.test.py
