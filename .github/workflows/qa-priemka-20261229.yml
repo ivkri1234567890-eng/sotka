@@ -22,10 +22,16 @@ jobs:
       - name: Actual IndexedDB and localStorage isolated fixture
         run: python priemka/tests/restore_browser_ui.py
       - name: Synthetic safety tests
-        run: node priemka/tests/inspection-safety.cjs && node priemka/tests/restore-safety.cjs
+        run: node priemka/tests/inspection-safety.cjs && node priemka/tests/restore-safety.cjs && node priemka/tests/zamer-import.cjs
       - name: Novice inspection actual UI and PDF
         run: python priemka/tests/inspection_browser_ui.py
-      - name: Existing v9 service-worker cache upgrade to v10
+      - name: Actual Zamer JSON export and Priemka import
         run: |
-          git fetch --depth 1 origin aa36435f13cbfdfb883d271e2707da6c0ad40f2e
-          python priemka/tests/inspection_sw_upgrade.py aa36435f13cbfdfb883d271e2707da6c0ad40f2e priemka-v9 priemka-v10 reviewCounts
+          git fetch --depth 1 origin 83e25406e087f379f9077ee283e62d4d081625aa
+          src=$(mktemp -d)
+          git archive 83e25406e087f379f9077ee283e62d4d081625aa zamer gate.js hub.js | tar -x -C "$src"
+          python priemka/tests/zamer-import-ui.py "$src"
+      - name: Existing v10 service-worker cache upgrade to v11
+        run: |
+          git fetch --depth 1 origin 565b6c7ce334874df0d40c37cd0b625541d106dc
+          python priemka/tests/inspection_sw_upgrade.py 565b6c7ce334874df0d40c37cd0b625541d106dc priemka-v10 priemka-v11 ZamerImport.parse
