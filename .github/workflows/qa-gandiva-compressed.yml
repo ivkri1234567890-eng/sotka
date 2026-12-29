@@ -1,0 +1,27 @@
+name: Gandiva compressed snapshot QA
+on:
+  push:
+    branches: [qa/gandiva-compressed-snapshot-20261229]
+permissions:
+  contents: read
+jobs:
+  synthetic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /gandiva/index.html
+            /gandiva/app-pin.js
+            /gandiva/style.css
+            /qa/gandiva-compressed/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: test ! -f gandiva/data.enc.json && node qa/gandiva-compressed/codec.test.mjs
+      - run: npm install --prefix qa/gandiva-compressed --no-package-lock --no-save playwright@1.51.1
+      - run: qa/gandiva-compressed/node_modules/.bin/playwright install --with-deps chromium webkit
+      - run: node qa/gandiva-compressed/browser.test.mjs
