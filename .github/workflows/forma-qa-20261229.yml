@@ -1,0 +1,42 @@
+name: Forma candidate browser QA
+on:
+  push:
+    branches: ['qa/forma-1.2.1-save-race-20261229-1038']
+    paths: ['forma-src/**', '.github/workflows/forma-qa-20261229.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: forma-src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Locked build and unit tests
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vitest run --maxWorkers=1 --minWorkers=1
+          npx vite build --mode web
+          npx vite build
+          sha256sum dist-web/assets/index-*.js dist/assets/index-*.js
+      - name: Install isolated Playwright
+        run: |
+          npm install --prefix "$RUNNER_TEMP/forma-ui" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          node "$RUNNER_TEMP/forma-ui/node_modules/playwright/cli.js" install --with-deps chromium --only-shell
+      - name: Desktop and iPhone 13 on built candidate
+        run: |
+          set -euo pipefail
+          python3 -m http.server 4179 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/forma-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4179/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:4179/ > /dev/null
+          NODE_PATH="$RUNNER_TEMP/forma-ui/node_modules" FORMA_TEST_URL=http://127.0.0.1:4179/ FORMA_SOFTWARE_GL=1 node tests/e2e-save-order.cjs
