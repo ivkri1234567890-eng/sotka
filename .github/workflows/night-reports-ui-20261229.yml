@@ -1,0 +1,23 @@
+name: Night candidate - Reports UI acceptance
+on:
+  push:
+    branches: ["night/reports-merge-ux-20261229-1036"]
+    paths: [".github/workflows/night-reports-ui-20261229.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          node otchety/merge-navigation.test.cjs
+          node otchety/merge-analysis.test.cjs
+          node otchety/merge-output.test.cjs
+      - run: |
+          python -m pip install --disable-pip-version-check playwright==1.51.0
+          python -m playwright install chromium
+      - run: python otchety/merge-browser.test.py
