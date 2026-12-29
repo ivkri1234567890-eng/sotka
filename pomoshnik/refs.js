@@ -107,6 +107,17 @@ async function getJson(url, signal) {
   }
   return { limited: true };
 }
+// Сбои транспорта и ограничения не доказывают отсутствие публикации.
+async function lookupJson(url, signal) {
+  try { const data = await getJson(url, signal); return data && typeof data === 'object' ? data : { unavailable: true }; }
+  catch (e) {
+    if (signal && signal.aborted || e && e.name === 'AbortError') throw e;
+    return { unavailable: true };
+  }
+}
+function lookupFailure(data, source) {
+  return source + (data.limited ? ': лимит запросов' : ': сервис недоступен или вернул неполный ответ');
+}
 async function checkEntry(entry, { signal, openAlex = true } = {}) {
   const res = { status: '', note: '', match: null };
   if (entry.kind !== 'публикация' && !entry.doi) {
@@ -114,12 +125,26 @@ async function checkEntry(entry, { signal, openAlex = true } = {}) {
     return res;
   }
   if (entry.doi) {
-    const j = await getJson('https://api.crossref.org/works/' + encodeURIComponent(entry.doi), signal);
-    if (j.notFound) {
-      const oa = openAlex ? await getJson('https://api.openalex.org/works/doi:' + encodeURIComponent(entry.doi), signal).catch(() => ({})) : {};
-      if (oa && oa.id) { res.match = fromOpenAlex(oa); }
-      else { res.status = 'не существует'; res.note = 'DOI ' + entry.doi + ' не зарегистрирован — такой публикации по этому DOI нет.'; return res; }
-    } else if (j.message) res.match = fromCrossref(j.message);
+    const j = await lookupJson('https://api.crossref.org/works/' + encodeURIComponent(entry.doi), signal);
+    const missed = [], failed = [];
+    if (j.message && j.message.DOI) res.match = fromCrossref(j.message);
+    else if (j.notFound) missed.push('Crossref');
+    else failed.push(lookupFailure(j, 'Crossref'));
+    if (!res.match && openAlex) {
+      const oa = await lookupJson('https://api.openalex.org/works/doi:' + encodeURIComponent(entry.doi), signal);
+      if (oa.id) res.match = fromOpenAlex(oa);
+      else if (oa.notFound) missed.push('OpenAlex');
+      else failed.push(lookupFailure(oa, 'OpenAlex'));
+    }
+    if (!res.match) {
+      const noHit = missed.length ? ' DOI не найден в ' + missed.join(' и ') + '.' : '';
+      res.status = failed.length ? 'недоступно' : 'не подтверждён';
+      res.note = 'DOI ' + entry.doi + ' не подтверждён.' + noHit +
+        (failed.length ? ' Проверка не завершена: ' + failed.join('; ') + '. Повторите позже.' : '') +
+        (!openAlex ? ' OpenAlex не проверялся.' : '') +
+        ' Это не доказывает, что публикации не существует; сверьте DOI вручную.';
+      return res;
+    }
     if (res.match) {
       const s = score(entry, res.match);
       if (s.cov >= 0.6) { res.status = 'найден'; res.note = 'DOI верный' + (s.yearOk ? '' : ', год в ссылке не совпадает (' + res.match.year + ')') + '.'; }
@@ -128,13 +153,14 @@ async function checkEntry(entry, { signal, openAlex = true } = {}) {
     }
   }
   const q = entry.text.replace(/https?:\/\/\S+/g, '').slice(0, 300);
-  let best = null, bestS = null, limited = false;
-  const cr = await getJson('https://api.crossref.org/works?rows=5&select=DOI,title,author,issued,container-title,volume,issue,page,type,publisher&query.bibliographic=' + encodeURIComponent(q), signal);
-  for (const it of ((cr.message || {}).items || [])) { const c = fromCrossref(it), s = score(entry, c); if (!bestS || s.val > bestS.val) { best = c; bestS = s; } }
+  let best = null, bestS = null; const failed = [];
+  const cr = await lookupJson('https://api.crossref.org/works?rows=5&select=DOI,title,author,issued,container-title,volume,issue,page,type,publisher&query.bibliographic=' + encodeURIComponent(q), signal);
+  if (!Array.isArray((cr.message || {}).items)) failed.push(lookupFailure(cr, 'Crossref'));
+  for (const it of (Array.isArray((cr.message || {}).items) ? cr.message.items : [])) { const c = fromCrossref(it), s = score(entry, c); if (!bestS || s.val > bestS.val) { best = c; bestS = s; } }
   if ((!bestS || bestS.cov < 0.75) && openAlex) {
-    const oa = await getJson('https://api.openalex.org/works?per-page=5&select=id,doi,title,display_name,publication_year,authorships,primary_location&search=' + encodeURIComponent(q.slice(0, 200)), signal).catch(() => ({}));
-    if (oa.limited) limited = true;
-    for (const w of (oa.results || [])) { const c = fromOpenAlex(w), s = score(entry, c); if (!bestS || s.val > bestS.val) { best = c; bestS = s; } }
+    const oa = await lookupJson('https://api.openalex.org/works?per-page=5&select=id,doi,title,display_name,publication_year,authorships,primary_location&search=' + encodeURIComponent(q.slice(0, 200)), signal);
+    if (!Array.isArray(oa.results)) failed.push(lookupFailure(oa, 'OpenAlex'));
+    for (const w of (Array.isArray(oa.results) ? oa.results : [])) { const c = fromOpenAlex(w), s = score(entry, c); if (!bestS || s.val > bestS.val) { best = c; bestS = s; } }
   }
   res.match = best;
   if (bestS && bestS.cov >= 0.75 && (bestS.authorOk || bestS.yearOk)) {
@@ -146,8 +172,9 @@ async function checkEntry(entry, { signal, openAlex = true } = {}) {
   } else if (bestS && bestS.cov >= 0.6) {
     res.status = 'похоже'; res.note = 'Найдена похожая работа: «' + best.title + '» (' + (best.authors[0] || '') + ', ' + (best.year || '') + '). Сверьте вручную.';
   } else {
-    res.status = 'не найден';
-    res.note = 'Нет в Crossref' + (openAlex && !limited ? ' и OpenAlex' : '') + '. Источник может не существовать или просто не индексироваться (часто книги и российские журналы без DOI) — проверьте по ссылкам поиска.' + (limited ? ' Лимит OpenAlex на сегодня исчерпан.' : '');
+    res.status = failed.length ? 'недоступно' : 'не найден';
+    res.note = failed.length ? 'Источник не подтверждён. Проверка не завершена: ' + failed.join('; ') + '. Повторите позже или проверьте вручную.' :
+      'Не найден в Crossref' + (openAlex ? ' и OpenAlex' : '') + '. Отсутствие результата не доказывает, что источник не существует: книги и журналы без DOI могут не индексироваться — проверьте по ссылкам поиска.';
   }
   return res;
 }
