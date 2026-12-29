@@ -44,7 +44,10 @@ with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as 
   p=dict(id='synthetic',name='Synthetic',v='s',rooms=[a,b],layout={'A':dict(x=0,y=0,rot=0,status='confirmed'),'B':dict(x=4.12,y=0,rot=0,status='confirmed')},links=[dict(type='wall',a=dict(room='A',kind='wall',i=1),b=dict(room='B',kind='wall',i=3),gap=120)],doorLinks=[])
   page.evaluate("""p=>{WallThickness.write(p.rooms[0],1,{mm:120});DoorLink.ensureUids(p);DB.projects=[p];writeDB();R={view:'project',pid:p.id,rid:null,tab:'rooms'};render()}""",p)
   measured=page.evaluate("JSON.stringify(P().rooms.map(r=>[r.walls,r.ops,r.h,r.points]))")
-  page.locator('[data-a=tab][data-t="3d"]').click();page.locator('#c3d27').wait_for();page.wait_for_function('typeof V3!=="undefined" && V3 && V3.stop',timeout=20000)
+  page.locator('[data-a=tab][data-t="3d"]').click();page.locator('#c3d27').wait_for()
+  try:page.wait_for_function('typeof V3!=="undefined" && !!(V3 && V3.stop)',timeout=20000)
+  except Exception:
+   print('renderer diagnostic',page.evaluate("()=>({v3:typeof V3,three:typeof THREE,canvas:!!document.querySelector('#c3d27'),webgl:!!document.createElement('canvas').getContext('webgl'),body:document.body.innerText.slice(0,800)})"),errors,flush=True);raise
   assert page.evaluate("""async()=>{const T=await loadThree27(),g=new T.Group();UI.v3fin=true;build3d27(T,P(),g);g.updateMatrixWorld(true);const B=g.children.filter(m=>m.geometry?.type==='BoxGeometry').map(m=>new T.Box3().setFromObject(m)),n=(x,y)=>Math.abs(x-y)<1e-5,L=B.filter(b=>n(b.min.y,2)&&n(b.max.y,2.7)&&n(b.min.z,1)&&n(b.max.z,1.8)&&b.min.x>=3.99999&&b.max.x<=4.12001).sort((a,b)=>a.min.x-b.min.x);return L.length===2&&n(L[0].max.x,4.06)&&n(L[1].min.x,4.06)}""")
   assert page.evaluate("JSON.stringify(P().rooms.map(r=>[r.walls,r.ops,r.h,r.points]))")==measured
   print('PASS',name,'real WebGL tab, measured 120mm gap mesh',flush=True)
