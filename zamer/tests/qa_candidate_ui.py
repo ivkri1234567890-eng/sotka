@@ -31,18 +31,36 @@ def enter(page):
 
 with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as pw:
  threading.Thread(target=srv.serve_forever,daemon=True).start();base=f'http://127.0.0.1:{srv.server_port}/sotka/'
- browser=pw.chromium.launch(args=['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+ browser=pw.chromium.launch(channel='chrome',args=['--enable-webgl','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
  for name,width,height,mobile in [('mobile',390,844,True),('desktop',1280,900,False)]:
   context=browser.new_context(viewport={'width':width,'height':height},is_mobile=mobile,has_touch=mobile,service_workers='block',accept_downloads=True)
   page=context.new_page();page.set_default_timeout(20000);errors=[];page.on('pageerror',lambda e: errors.append(str(e)));enter(page)
   page.locator('[data-a=newproj]').click();page.locator('[data-a=tab][data-t=rooms]').click();page.locator('[data-a=addroom]').first.click()
-  page.locator('#ra').fill('4000');page.locator('#rb').fill('3000');page.locator('.rectangle-start [data-a=rect]').click()
+  before=page.evaluate('JSON.stringify(DB)');page.locator('#ra').fill('4');page.locator('#rb').fill('3');assert '4 × 3' in page.locator('#rectPreview').inner_text();page.once('dialog',lambda d:d.dismiss());page.locator('.rectangle-start [data-a=rect]').click();assert page.evaluate('JSON.stringify(DB)')==before
+  page.locator('#rectUnit').select_option('m');assert page.locator('#ra').input_value()=='4' and page.locator('#rb').input_value()=='3';assert '4000 × 3000' in page.locator('#rectPreview').inner_text();page.locator('#ra').fill('-4');page.locator('.rectangle-start [data-a=rect]').click();assert page.evaluate('JSON.stringify(DB)')==before
+  page.locator('#ra').fill('4');page.locator('.rectangle-start [data-a=rect]').click()
+  print('PASS',name,'unit preview, accidental mm cancel preserves DB, explicit metres, invalid input unchanged',flush=True)
   assert page.evaluate('RM().walls.length===4 && Math.abs(geo(RM()).floor-12)<1e-8')
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
   print('PASS',name,'new room via buttons 12 m2',flush=True)
   a,b=room('A',4,3),room('B',2,3);a['ops']=[dict(type='door',passage=True,wall=2,w=.8,h=2,offset=1)]
-  p=dict(id='synthetic',name='Synthetic',v='s',rooms=[a,b],layout={'A':dict(x=0,y=0,rot=0,status='confirmed'),'B':dict(x=4.12,y=0,rot=0,status='confirmed')},links=[dict(type='wall',a=dict(room='A',kind='wall',i=1),b=dict(room='B',kind='wall',i=3),gap=120)],doorLinks=[])
-  page.evaluate("""p=>{WallThickness.write(p.rooms[0],1,{mm:120});DoorLink.ensureUids(p);DB.projects=[p];writeDB();R={view:'project',pid:p.id,rid:null,tab:'rooms'};render()}""",p)
+  p=dict(id='synthetic',name='Synthetic',v='s',rooms=[a,b],layout={'A':dict(x=0,y=0,rot=0,status='confirmed'),'B':dict(x=4.12,y=0,rot=0,status='confirmed')},links=[dict(id='link-A-B',type='wall',a=dict(room='A',kind='wall',i=1),b=dict(room='B',kind='wall',i=3),gap=120)],doorLinks=[])
+  import json
+  fixture=page.evaluate("""p=>{WallThickness.write(p.rooms[0],1,{mm:120});DoorLink.ensureUids(p);const d={...DB,projects:[p]};validateBackup(d);return JSON.stringify(d)}""",p).encode()
+  original=hashlib.sha256(fixture).hexdigest()
+  page.locator('[data-a=back]').first.click();page.locator('[data-a=back]').first.click()
+  existing=page.evaluate("JSON.stringify(DB.projects[0])")
+  def upload(accept):
+   page.locator('[data-a=settings]').click();page.once('dialog',lambda dialog:dialog.accept() if accept else dialog.dismiss())
+   with page.expect_file_chooser() as picker:page.locator('[data-a=import]').click()
+   picker.value.set_files(dict(name='shared-wall.json',mimeType='application/json',buffer=fixture))
+  upload(False);page.wait_for_timeout(300);assert page.evaluate('DB.projects.length')==1 and page.evaluate('JSON.stringify(DB.projects[0])')==existing
+  page.locator('[data-a=back]').first.click();upload(True);page.wait_for_function('DB.projects.length===2')
+  assert page.evaluate('JSON.stringify(DB.projects[0])')==existing and hashlib.sha256(fixture).hexdigest()==original
+  page.locator('[data-a=open][data-id="synthetic"]').click()
+  page.locator('[data-a=tab][data-t=rooms]').click()
+  assert page.evaluate("P().rooms.length===2 && Math.abs(geo(P().rooms[0]).floor-12)<1e-8 && P().rooms[0].ops[0].w===.8 && P().rooms[0].ops[0].h===2 && P().rooms[0].ops[0].offset===1 && P().layout.B.x===4.12")
+  print('PASS',name,'actual JSON picker, decline and import, preserved prior project + source',flush=True)
   measured=page.evaluate("JSON.stringify(P().rooms.map(r=>[r.walls,r.ops,r.h,r.points]))")
   page.locator('[data-a=tab][data-t="3d"]').click();page.locator('#c3d27').wait_for()
   try:page.wait_for_function('typeof V3!=="undefined" && !!(V3 && V3.stop)',timeout=20000)
