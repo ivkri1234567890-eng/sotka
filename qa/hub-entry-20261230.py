@@ -24,10 +24,11 @@ with sync_playwright() as pw:
                 resp=page.goto(BASE+path,wait_until="domcontentloaded",timeout=20000)
                 page.wait_for_timeout(700)
                 body=page.locator("body")
-                info=body.evaluate("""el=>({visible:!!(el.offsetWidth&&el.offsetHeight),viewport:innerWidth,scroll:document.documentElement.scrollWidth,buttons:el.querySelectorAll('button,a,input').length,visibleText:el.innerText.trim().length>0})""")
+                # The real authentication overlay uses position:fixed, so the body may have zero height.
+                info=body.evaluate("""el=>{const shown=e=>{if(!e)return false;const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&r.bottom>0&&r.right>0&&r.top<innerHeight&&r.left<innerWidth&&s.visibility!=='hidden'&&s.display!=='none';};const gate=document.querySelector('#sotkaGate');const locked=!!gate;const visible=locked?shown(gate)&&shown(gate.querySelector('input[type=password]'))&&shown(gate.querySelector('button[type=submit]')):shown(el)&&[...el.querySelectorAll('button,a,input')].some(shown);return {visible,locked,viewport:innerWidth,scroll:document.documentElement.scrollWidth,buttons:el.querySelectorAll('button,a,input').length,visibleText:el.innerText.trim().length>0}}""")
                 result={"app":app,"viewport":label,"status":resp.status if resp else None,"body":info,"pageErrors":len(errors)}
                 print("AUDIT "+json.dumps(result),flush=True)
-                if not resp or resp.status!=200 or not info["visible"] or not info["visibleText"] or errors:
+                if not resp or resp.status!=200 or not info["visible"] or not info["visibleText"] or errors or info["scroll"]>info["viewport"]+2:
                     failures.append([app,label,"entry"])
             except Exception as e:
                 print("AUDIT "+json.dumps({"app":app,"viewport":label,"error":type(e).__name__}),flush=True)
