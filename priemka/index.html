@@ -458,8 +458,75 @@ async function shareText(name,text,mime='text/plain'){if(NATIVE&&NATIVE.shareTex
  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:mime}));a.download=name;document.body.appendChild(a);a.click();a.remove()}
 async function backup(){const ids=new Set();DB.list.forEach(o=>Object.values(o.items).forEach(r=>Object.values(r).forEach(it=>(it.photos||[]).concat(it.prev&&it.prev.photos||[]).forEach(p=>ids.add(p)))));const photos={};for(const id of ids){const u=await phURL(id);if(u)photos[id]=u}
  await shareText('priemka-backup-'+new Date().toISOString().slice(0,10)+'.json',JSON.stringify({app:'priemka',v:1,db:DB,photos}),'application/json')}
-async function restore(file){try{const d=JSON.parse(await file.text());if(d.app!=='priemka'||!d.db||!Array.isArray(d.db.list))throw Error('это не копия «Приёмки квартиры»');const have=new Set(DB.list.map(o=>o.id));let n=0;
- for(const o of d.db.list)if(!have.has(o.id)){DB.list.push(o);n++}for(const[id,data]of Object.entries(d.photos||{})){await PH.put({id,data});phCache.set(id,data)}save();toast('Добавлено приёмок: '+n);render()}catch(e){toast('Не удалось восстановить: '+e.message,4000)}}
+/* Candidate only: restore is a staged import, never overwrites existing photo rows. */
+let restoreRunning=false;
+function prepareRestore(d,db){
+ const obj=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+ if(!obj(d)||d.app!=='priemka'||d.v!==1||!obj(d.db)||!Array.isArray(d.db.list)||!obj(d.photos||{}))throw Error('это не копия «Приёмки квартиры»');
+ const have=new Set(db.list.map(o=>o.id)),seen=new Set(),add=[],refs=new Set();
+ for(const o of d.db.list){
+  if(!obj(o)||typeof o.id!=='string'||!o.id||seen.has(o.id))throw Error('некорректный или повторный ID приёмки');
+  seen.add(o.id);if(have.has(o.id))continue;
+  if(!Array.isArray(o.rooms)||!obj(o.items))throw Error('некорректная структура приёмки');
+  for(const group of Object.values(o.items)){
+   if(!obj(group))throw Error('некорректные пункты проверки');
+   for(const it of Object.values(group)){
+    if(!obj(it)||it.prev!=null&&!obj(it.prev))throw Error('некорректный пункт проверки');
+    for(const photos of [it.photos,it.prev?.photos]){
+     if(photos==null)continue;if(!Array.isArray(photos))throw Error('некорректный список фотографий');
+     for(const id of photos){if(typeof id!=='string'||!id)throw Error('некорректный ID фотографии');refs.add(id)}
+    }
+   }
+  }
+  add.push(o);
+ }
+ const entries=[...refs].map(id=>{
+  const data=Object.prototype.hasOwnProperty.call(d.photos||{},id)?d.photos[id]:null;
+  if(typeof data!=='string'||!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/i.test(data))throw Error('в копии отсутствует или повреждена фотография: '+id);
+  return{id,data};
+ });
+ return{add,entries};
+}
+async function insertImportPhotos(entries){
+ if(!entries.length)return 0;
+ const db=await PH.open();
+ return new Promise((resolve,reject)=>{
+  const t=db.transaction('ph','readwrite'),st=t.objectStore('ph');let inserted=0,reason;
+  const abort=e=>{reason=e;try{t.abort()}catch(_){reject(e)}};
+  t.oncomplete=()=>resolve(inserted);
+  t.onabort=()=>reject(reason||t.error||Error('фотографии не сохранены'));
+  t.onerror=()=>{}; // default IndexedDB error event aborts the transaction
+  for(const row of entries){
+   const req=st.get(row.id);
+   req.onsuccess=()=>{
+    const old=req.result;
+    if(old){if(old.data!==row.data)abort(Error('совпадает ID разных фотографий: '+row.id));return}
+    try{const a=st.add(row);a.onsuccess=()=>inserted++}catch(e){abort(e)}
+   };
+  }
+ });
+}
+async function restore(file){
+ if(restoreRunning){toast('Уже выполняется восстановление');return}
+ restoreRunning=true;let inserted=0,added=0;
+ try{
+  const d=JSON.parse(await file.text()),before=JSON.stringify(DB),beforeStorage=localStorage.getItem('pr:db');
+  const {add,entries}=prepareRestore(d,DB);
+  if(!add.length){toast('Новых приёмок нет — данные не изменены');return}
+  inserted=await insertImportPhotos(entries);
+  // The IDB transaction above is atomic only inside IDB. LocalStorage is separate.
+  // A later failure may leave only newly inserted, unreferenced photo records; never delete existing rows.
+  if(JSON.stringify(DB)!==before||localStorage.getItem('pr:db')!==beforeStorage)throw Error('приёмки изменились во время восстановления; повторите импорт');
+  const next={...DB,list:[...DB.list,...add]};
+  if(!LS.set('pr:db',next))throw Error('не удалось сохранить список приёмок');
+  DB.list=next.list;
+  for(const row of entries)phCache.set(row.id,row.data);
+  added=add.length;
+ }catch(e){toast('Не удалось восстановить: '+e.message+(inserted?'. Новые непривязанные фото могли остаться в памяти; исходные приёмки не заменены.':''),4000)}
+ finally{restoreRunning=false}
+ if(added){toast('Добавлено приёмок: '+added);render()}
+}
+
 
 /* ============ events ============ */
 document.addEventListener('submit',async e=>{if(e.target.id!=='loginF')return;e.preventDefault();const p=$('#pass').value.trim(),h=await sha256(PASS_SALT+p);
