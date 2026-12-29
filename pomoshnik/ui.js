@@ -161,7 +161,7 @@ function renderAi() {
     box.append(d);
   }
 }
-const STAT = { 'найден': ['ok', 'Найден'], 'похоже': ['warn', 'Похожая работа'], 'расхождение': ['bad', 'DOI ведёт на другую работу'], 'не существует': ['bad', 'DOI не существует'], 'не найден': ['bad', 'Не найден'], 'вручную': ['muted', 'Проверить вручную'], 'ошибка': ['muted', 'Ошибка сети'] };
+const STAT = { 'найден': ['ok', 'Найден'], 'похоже': ['warn', 'Похожая работа'], 'расхождение': ['bad', 'DOI ведёт на другую работу'], 'не существует': ['bad', 'DOI не существует'], 'не найден': ['warn', 'Не найден в проверенных базах'], 'не подтверждён': ['warn', 'DOI не подтверждён'], 'недоступно': ['muted', 'Проверка недоступна'], 'вручную': ['muted', 'Проверить вручную'], 'ошибка': ['muted', 'Ошибка сети'] };
 function renderRefs() {
   const tb = $('refRows'); tb.replaceChildren();
   const filter = $('refFilter').value;
@@ -172,7 +172,7 @@ function renderRefs() {
     const td = el('td'); const [cls, label] = c ? STAT[c.status] || ['muted', c.status] : ['muted', 'проверяется…'];
     td.append(el('span', 'chip ' + cls, label), el('div', 'reftext', e.text));
     if (c && c.note) td.append(el('small', '', c.note));
-    if (c && /не найден|похоже|вручную/.test(c.status) && e.kind === 'публикация') {
+    if (c && /не найден|не подтверждён|недоступно|похоже|вручную/.test(c.status) && e.kind === 'публикация') {
       const links = el('small', 'links');
       for (const [n, u] of PomRefs.searchLinks(e)) { const a = el('a', '', n); a.href = u; a.target = '_blank'; a.rel = 'noopener'; links.append(a); }
       td.append(links);
@@ -181,7 +181,7 @@ function renderRefs() {
     tr.append(td); tb.append(tr);
   });
   const done = checks.filter(Boolean), cnt = s => done.filter(c => c.status === s).length;
-  $('refTiles').replaceChildren(...[[cnt('найден'), 'найдено'], [cnt('похоже') + cnt('вручную'), 'проверить'], [cnt('не найден') + cnt('расхождение') + cnt('не существует'), 'проблемных']].map(([v, t]) => { const d = el('div', 'tile'); d.append(el('b', '', String(v)), t); return d; }));
+  $('refTiles').replaceChildren(...[[cnt('найден'), 'найдено'], [cnt('похоже') + cnt('вручную') + cnt('не подтверждён') + cnt('недоступно') + cnt('ошибка') + cnt('не найден'), 'проверить'], [cnt('расхождение') + cnt('не существует'), 'расхождения']].map(([v, t]) => { const d = el('div', 'tile'); d.append(el('b', '', String(v)), t); return d; }));
 }
 $('refFilter').onchange = renderRefs;
 async function runChecks() {
@@ -200,7 +200,7 @@ async function runChecks() {
   await Promise.all([worker(), worker(), worker()]);
   if (my !== ctrl) return;
   $('refStop').hidden = true; $('sciReport').disabled = false;
-  $('refProgress').textContent = my.signal.aborted ? 'Проверка остановлена: ' + done + ' из ' + E.length + '.' : 'Готово. «Не найден» не всегда значит «не существует»: книги, сборники и журналы без DOI часто не индексируются — сверьте их по ссылкам поиска.';
+  $('refProgress').textContent = my.signal.aborted ? 'Проверка остановлена: ' + done + ' из ' + E.length + '.' : 'Готово. «Не найден» и «DOI не подтверждён» не означают, что источник не существует. «Проверка недоступна» — повторите позже. Сверьте источники по ссылкам поиска.';
 }
 $('refStop').onclick = () => { if (ctrl) ctrl.abort(); };
 $('sciReport').onclick = async () => {
