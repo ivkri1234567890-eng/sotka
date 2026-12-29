@@ -5,6 +5,7 @@ import { PROJECT_SCHEMA, PROJECT_VERSION } from '../core/schema';
 import { CATS, blank, STYLE_NAMES, type CatalogItem } from '../core/catalog';
 import { buildModel } from '../core/engine';
 import { listProjects, saveProject, deleteProject, type Stored } from '../platform/store';
+import { ProjectWrites } from '../platform/projectWrites';
 import { isNative, pickFile, readText, saveFile } from '../platform/files';
 import { migrateProject } from '../core/migrate';
 import { Editor } from './Editor';
@@ -13,7 +14,8 @@ import { Toaster, toast, Modal, Boundary } from './common';
 import { projectJson, safeName } from '../docs/bundle';
 import { thumb } from './offscreen';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.2.1';
+export type DiskState = 'idle' | 'saving' | 'error';
 const PIN_HASH = '3f83c39e586b757844029ad05bdde398b8df962206745d31450bb4cacee3fe1d';
 async function sha(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
 const uid = () => 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -89,7 +91,12 @@ export function App() {
   const [projects, setProjects] = useState<Stored[]>([]);
   const [cur, setCur] = useState<Stored | null>(null);
   const [leave, setLeave] = useState(false);
-  const saveTimer = useRef<any>(null);
+  const writes = useRef(new ProjectWrites());
+  const writeNumber = useRef(0);
+  const [diskState, setDiskState] = useState<DiskState>('idle');
+  const diskRef = useRef<DiskState>('idle');
+  const setDisk = (state: DiskState) => { diskRef.current = state; setDiskState(state); };
+  const leaveBusy = useRef(false);
   const reload = async () => setProjects(await listProjects());
   useEffect(() => { reload(); const f = () => { const r = parseHash(); setRoute(r); if (r.s === 'docs') window.scrollTo(0, 0); }; window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []);
   useEffect(() => { if (route.s !== 'home') { const p = projects.find(x => x.id === route.id); if (p && (!cur || cur.id !== p.id)) setCur(p); } }, [route, projects]);
@@ -101,27 +108,79 @@ export function App() {
       if (r.s === 'home') CapApp.exitApp(); else if (r.s === 'edit') requestLeave(); else history.back();
     }); return () => { h.then(x => x.remove()); };
   }, []);
-  useEffect(() => { const f = (e: BeforeUnloadEvent) => { if (curRef.current?.draft && routeRef.current.s !== 'home') { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', f); return () => window.removeEventListener('beforeunload', f); }, []);
+  useEffect(() => { const f = (e: BeforeUnloadEvent) => { if (routeRef.current.s !== 'home' && (curRef.current?.draft || diskRef.current !== 'idle')) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', f); return () => window.removeEventListener('beforeunload', f); }, []);
   const go = (h: string) => { location.hash = h; };
   const create = async (name: string, c: ProductConfig) => { const p = newProject(name, c); await saveProject(p); setCur(p); await reload(); go('/p/' + p.id); };
-  const change = (p: Project) => { const s: Stored = { ...p, updated: new Date().toISOString(), draft: cur?.draft }; setCur(s); clearTimeout(saveTimer.current); saveTimer.current = setTimeout(() => { saveProject(s).then(reload).catch(e => toast('Не удалось сохранить: ' + e.message)); }, 500); };
-  const saveNow = async () => { if (!cur) return; const s = { ...cur, draft: false, updated: new Date().toISOString() }; setCur(s); await saveProject(s); await reload(); toast('Проект сохранён на устройстве'); };
-  function requestLeave() { if (curRef.current?.draft) setLeave(true); else history.back(); }
+  // Save committed edits immediately in order. Even a rapid click on Save or
+  // Discard must not leave a delayed draft that can overwrite/resurrect it.
+  const persist = (p: Stored) => {
+    const number = ++writeNumber.current;
+    setDisk('saving');
+    const pending = writes.current.enqueue(async () => { await saveProject(p); await reload(); });
+    pending.then(
+      () => { if (number === writeNumber.current) setDisk('idle'); },
+      e => { if (number === writeNumber.current) { setDisk('error'); toast('Не удалось сохранить: ' + e.message); } }
+    );
+    return pending;
+  };
+  const change = (p: Project) => {
+    const s: Stored = { ...p, updated: new Date().toISOString(), draft: curRef.current?.draft };
+    curRef.current = s; setCur(s); void persist(s).catch(() => {});
+  };
+  const saveNow = async (): Promise<boolean> => {
+    const current = curRef.current; if (!current) return false;
+    const s = { ...current, draft: false, updated: new Date().toISOString() };
+    curRef.current = s; setCur(s);
+    try { await persist(s); toast('Проект сохранён на устройстве'); return true; }
+    catch {
+      // Preserve current edits and allow retry. Do not mark an unsaved draft
+      // as retained if this was the latest attempt and it failed.
+      if (current.draft && curRef.current === s) { const draft = { ...s, draft: true }; curRef.current = draft; setCur(draft); }
+      return false;
+    }
+  };
+  async function requestLeave() {
+    if (leaveBusy.current) return;
+    if (curRef.current?.draft) { setLeave(true); return; }
+    leaveBusy.current = true;
+    try {
+      await writes.current.idle();
+      if (diskRef.current === 'error') { toast('Изменения не сохранены. Повторите сохранение или скачайте JSON.'); return; }
+      history.back();
+    } finally { leaveBusy.current = false; }
+  }
+  const discard = async () => {
+    if (leaveBusy.current) return; const id = curRef.current?.id; if (!id) return;
+    leaveBusy.current = true;
+    ++writeNumber.current;
+    setDisk('saving');
+    try {
+      await writes.current.enqueue(async () => { await deleteProject(id); await reload(); });
+      setDisk('idle'); setLeave(false); curRef.current = null; setCur(null); go('/');
+    } catch (e: any) { setDisk('error'); toast('Не удалось удалить черновик: ' + e.message); }
+    finally { leaveBusy.current = false; }
+  };
+  const retainAndLeave = async () => {
+    if (leaveBusy.current) return;
+    leaveBusy.current = true;
+    try { if (await saveNow()) { setLeave(false); go('/'); } }
+    finally { leaveBusy.current = false; }
+  };
   if (!unlocked) return <><Lock onOk={() => setUnlocked(true)} /><Toaster /></>;
   let body: React.ReactNode;
   if (route.s === 'home' || !cur || cur.id !== route.id) body = route.s !== 'home' && !projects.find(x => x.id === (route as any).id) && projects.length ? <div className="wrap"><p>Проект не найден.</p><button className="btn" onClick={() => go('/')}>На главную</button></div>
     : route.s === 'home' ? <Home open={id => go('/p/' + id)} create={create} projects={projects} reload={reload} /> : <div className="wrap">Загрузка…</div>;
-  else if (route.s === 'edit') body = <Boundary what="Редактор" onBack={() => go('/')}><EditorWrap cur={cur} change={change} saveNow={saveNow} onDocs={() => go('/p/' + cur.id + '/docs')} onBack={requestLeave} /></Boundary>;
+  else if (route.s === 'edit') body = <Boundary what="Редактор" onBack={() => go('/')}><EditorWrap cur={cur} change={change} saveNow={saveNow} diskState={diskState} onDocs={() => go('/p/' + cur.id + '/docs')} onBack={requestLeave} /></Boundary>;
   else body = <Boundary what="Документы" onBack={() => go('/p/' + cur.id)}><Docs project={cur} onChange={change} onBack={() => history.length > 1 ? history.back() : go('/p/' + cur.id)} /></Boundary>;
   return <>{body}
     {leave && <Modal title="Сохранить проект?" text="Проект ещё не сохранён. Сохранить его в «Мои проекты»?" actions={[
       { label: 'Отмена', kind: 'sec', onClick: () => setLeave(false) },
-      { label: 'Не сохранять', kind: 'sec', onClick: async () => { setLeave(false); if (cur) await deleteProject(cur.id); await reload(); go('/'); } },
-      { label: 'Сохранить', onClick: async () => { setLeave(false); await saveNow(); go('/'); } }]} />}
+      { label: 'Не сохранять', kind: 'sec', onClick: discard },
+      { label: 'Сохранить', onClick: retainAndLeave }]} />}
     <Toaster /></>;
 }
-function EditorWrap({ cur, change, saveNow, onDocs, onBack }: { cur: Stored; change: (p: Project) => void; saveNow: () => void; onDocs: () => void; onBack: () => void }) {
-  return <Editor project={cur} onChange={change} onSave={saveNow} onDocs={onDocs} saved={!cur.draft} onBack={onBack}
+function EditorWrap({ cur, change, saveNow, diskState, onDocs, onBack }: { cur: Stored; change: (p: Project) => void; saveNow: () => void; diskState: DiskState; onDocs: () => void; onBack: () => void }) {
+  return <Editor project={cur} onChange={change} onSave={saveNow} diskState={diskState} onDocs={onDocs} saved={!cur.draft} onBack={onBack}
     onJson={async () => { const ok = await saveFile(`${safeName(cur.name)}.forma.json`, projectJson(cur)); if (ok) toast(isNative() ? 'Файл проекта сохранён' : 'Файл проекта скачан'); }} />;
 }
 export { buildModel };

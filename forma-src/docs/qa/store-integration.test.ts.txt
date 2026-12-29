@@ -1,0 +1,41 @@
+import { describe,it,expect,beforeEach,afterEach,vi } from 'vitest';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { ProjectWrites } from '../src/platform/projectWrites';
+import { saveProject, deleteProject, getProject, listProjects, type Stored } from '../src/platform/store';
+import { NIGHTSTANDS } from '../src/core/catalog';
+import { PROJECT_SCHEMA,PROJECT_VERSION } from '../src/core/schema';
+const fixture=(width=480,draft=true):Stored=>({
+ schema:PROJECT_SCHEMA,version:PROJECT_VERSION,id:'fixture-1',name:'Synthetic fixture',
+ created:'2026-12-29T00:00:00Z',updated:'2026-12-29T00:00:00Z',
+ config:{...structuredClone(NIGHTSTANDS[2].config),size:{...NIGHTSTANDS[2].config.size,width}},
+ draft,photos:[],prices:null,docVersion:1
+});
+const data=new Map<string,string>();
+beforeEach(()=>{data.clear();vi.stubGlobal('indexedDB',new IDBFactory());vi.stubGlobal('localStorage',{getItem:(k:string)=>data.get(k)??null,setItem:(k:string,v:string)=>data.set(k,v)});});
+afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals()});
+describe('Storage integration fixture (emulated IndexedDB, not browser UI)',()=>{
+ it('serial draft/edit/save persists latest value and retained flag on reopen', async()=>{
+  const q=new ProjectWrites();
+  await Promise.all([q.enqueue(()=>saveProject(fixture(480))),q.enqueue(()=>saveProject(fixture(520))),q.enqueue(()=>saveProject(fixture(520,false)))]);
+  const reopened=await getProject('fixture-1');
+  expect(reopened?.config.size.width).toBe(520);expect(reopened?.draft).toBe(false);expect(data.size).toBe(0);
+  expect(JSON.parse(JSON.stringify(reopened)).config.size.width).toBe(520);
+ });
+ it('discard after pending edits leaves no record on a fresh storage read',async()=>{
+  const q=new ProjectWrites();
+  await Promise.all([q.enqueue(()=>saveProject(fixture(480))),q.enqueue(()=>saveProject(fixture(520))),q.enqueue(()=>deleteProject('fixture-1'))]);
+  expect(await listProjects()).toEqual([]);expect(data.size).toBe(0);
+ });
+ it('a request success followed by transaction abort rejects without false fallback; retry saves correctly',async()=>{
+  await saveProject(fixture(480,false));
+  const original=IDBObjectStore.prototype.put;
+  const spy=vi.spyOn(IDBObjectStore.prototype,'put').mockImplementation(function(this:IDBObjectStore,...args:Parameters<IDBObjectStore['put']>){
+    const req=original.apply(this,args);req.addEventListener('success',()=>this.transaction.abort(),{once:true});return req;
+  });
+  const q=new ProjectWrites();
+  await expect(q.enqueue(()=>saveProject(fixture(520,false)))).rejects.toBeTruthy();
+  expect((await getProject('fixture-1'))?.config.size.width).toBe(480);expect(data.size).toBe(0);
+  spy.mockRestore();await q.enqueue(()=>saveProject(fixture(520,false)));
+  expect((await getProject('fixture-1'))?.config.size.width).toBe(520);
+ });
+});

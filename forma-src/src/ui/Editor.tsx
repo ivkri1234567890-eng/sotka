@@ -7,6 +7,7 @@ import { Viewer } from './Viewer';
 import { SizePane, StylePane, MaterialsPane, FillPane, HandlesPane, ProdPane } from './panels';
 import { fmtMoney, toast } from './common';
 import { parseRequest } from '../core/request';
+import type { DiskState } from './App';
 
 const TABS = [['size', 'Размеры'], ['style', 'Стиль'], ['mat', 'Материалы и цвет'], ['fill', 'Наполнение'], ['base', 'Ручки и основание'], ['prod', 'Для производства']] as const;
 type Tab = typeof TABS[number][0];
@@ -14,7 +15,7 @@ type Tab = typeof TABS[number][0];
 const uiMemo: Record<string, { tab: Tab; mview: 'model' | 'set'; scroll: Record<string, number> }> = {};
 const isMobile = () => window.matchMedia('(max-width:860px)').matches;
 
-export function Editor({ project, onChange, onSave, onDocs, saved, onBack, onJson }: { project: Project; onChange: (p: Project) => void; onSave: () => void; onDocs: () => void; saved: boolean; onBack: () => void; onJson: () => void }) {
+export function Editor({ project, onChange, onSave, onDocs, saved, diskState, onBack, onJson }: { project: Project; onChange: (p: Project) => void; onSave: () => void; onDocs: () => void; saved: boolean; diskState: DiskState; onBack: () => void; onJson: () => void }) {
   const mem = uiMemo[project.id] || (uiMemo[project.id] = { tab: 'size', mview: 'set', scroll: {} });
   const [tab, setTabS] = useState<Tab>(mem.tab);
   const [mview, setMviewS] = useState<'model' | 'set'>(mem.mview);
@@ -64,8 +65,8 @@ export function Editor({ project, onChange, onSave, onDocs, saved, onBack, onJso
       <input className="name" aria-label="Название проекта" value={project.name} onChange={e => onChange({ ...project, name: e.target.value })} />
       <button className="icon" aria-label="Отменить" title="Отменить (Ctrl+Z)" disabled={!hist.current.past.length} onClick={undo}>↶</button>
       <button className="icon" aria-label="Повторить" title="Повторить (Ctrl+Y)" disabled={!hist.current.future.length} onClick={redo}>↷</button>
-      <button className="btn sec" onClick={onSave} data-testid="save" aria-label={saved ? 'Проект в «Мои проекты», изменения сохраняются автоматически' : 'Сохранить в «Мои проекты»'} title={saved ? 'Проект в «Мои проекты». Изменения сохраняются автоматически.' : 'Черновик сохраняется автоматически. Нажмите, чтобы оставить проект в «Мои проекты».'}>
-        <span className="only-d">{saved ? '✓ В моих проектах' : 'В мои проекты'}</span><span className="only-m">{saved ? '✓' : '💾'}</span></button>
+      <button className="btn sec" onClick={onSave} data-testid="save" aria-label="Сохранить проект в «Мои проекты»" title="Сохранить проект в «Мои проекты»">
+        <span className="only-d">{diskState === 'error' ? 'Повторить сохранение' : saved && diskState === 'idle' ? '✓ В моих проектах' : 'В мои проекты'}</span><span className="only-m">{saved && diskState === 'idle' ? '✓' : '💾'}</span></button>
       <button className="btn hide-m" onClick={goDocs} data-testid="docs">Документы →</button>
     </div>
     <div className={'ed' + (mview === 'model' ? ' full' : '')}>
@@ -76,7 +77,9 @@ export function Editor({ project, onChange, onSave, onDocs, saved, onBack, onJso
             <small>{(project.prices?.demo ?? true) ? 'по демонстрационным ставкам — замените своими в «Смете»' : 'по вашим ставкам'}{est.incomplete.length ? ` · не посчитано: ${est.incomplete.length}` : ''}</small></div>
           <div className="small muted" style={{ textAlign: 'right' }}>{model.parts.length} дет.<br />≈{model.massKg} кг</div>
         </div>
-        <div className="savebar small" data-testid="savestate">{saved ? '✓ Проект в «Мои проекты» · изменения сохраняются на этом устройстве автоматически' : 'Черновик · сохраняется автоматически. Чтобы оставить в «Мои проекты» — 💾'}</div>
+        <div className="savebar small" data-testid="savestate" role="status" style={diskState === 'error' ? { color: 'var(--err)' } : undefined}>
+          {diskState === 'saving' ? 'Сохраняем изменения… Не закрывайте страницу.' : diskState === 'error' ? 'Не удалось сохранить. Нажмите 💾 ещё раз или скачайте JSON внизу.' : saved ? '✓ Сохранено на этом устройстве · автосохранение включено' : 'Черновик сохранён на устройстве. Чтобы оставить его в «Мои проекты», нажмите 💾.'}
+        </div>
         <div className="tabs only-dflex" role="tablist">{TABS.map(([k, n]) => <button key={k} role="tab" className="tab" aria-selected={tab === k} onClick={() => setTab(k)}>{n}</button>)}</div>
         <div className="secsel only-mblock">
           <button className="secbtn" aria-expanded={secOpen} onClick={() => setSecOpen(!secOpen)} data-testid="secbtn"><span className="muted small">Раздел {TABS.findIndex(t => t[0] === tab) + 1} из {TABS.length}</span><b>{TABS.find(t => t[0] === tab)![1]}</b><span aria-hidden>▾ все разделы</span></button>
@@ -95,7 +98,7 @@ export function Editor({ project, onChange, onSave, onDocs, saved, onBack, onJso
         </div>
         <div className="pane" style={{ paddingTop: 0 }}>
           <div className="box"><h4>Сохранение и файлы</h4>
-            <div className="small">• <b>Автосохранение</b> — проект хранится в этом браузере/приложении, ничего нажимать не нужно.{!saved && ' Сейчас это черновик: при выходе программа спросит, оставить ли его.'}</div>
+            <div className="small">• <b>Автосохранение</b> — изменения записываются на это устройство; статус виден вверху.{!saved && ' Сейчас это черновик: при выходе программа спросит, оставить ли его.'}</div>
             <div className="chips">{!saved && <button className="btn sm" onClick={onSave}>Сохранить в «Мои проекты»</button>}
               <button className="btn sm sec" onClick={onJson} data-testid="ed-json">Скачать файл проекта (JSON)</button>
               <button className="btn sm sec" onClick={goDocs}>Документы для мастерской →</button></div>
