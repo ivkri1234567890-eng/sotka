@@ -1,0 +1,17 @@
+name: Priemka owner code QA
+on:
+  push:
+    branches: ['qa/priemka-pin-20261229']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python -m pip install playwright==1.51.0
+      - run: google-chrome --version && python priemka/tests/owner-code-ui.py
