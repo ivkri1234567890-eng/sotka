@@ -40,7 +40,10 @@ with sync_playwright() as pw:
   p.locator('[data-a=open][data-id="scan_synthetic01"]').click();p.locator('[data-a=tab][data-t=rooms]').click()
   assert p.evaluate("(()=>{const r=P().rooms[0],g=geo(r);return g.closed&&Math.abs(g.floor-12)<1e-8&&r.h===2.7&&r.ops[0].w===.9&&r.ops[0].offset===.6&&r.ops[1].sill===.9})()")
   assert p.evaluate("P().layout[P().rooms[0].id].rot") == 0
-  p.locator('[data-a=back]').first.click();stored=p.evaluate("localStorage.getItem('zs:db')");p.reload();p.locator('[data-a=open][data-id=scan_synthetic01]').wait_for();assert p.evaluate("localStorage.getItem('zs:db')")==stored
+  p.locator('[data-a=back]').first.click();stored=p.evaluate("localStorage.getItem('zs:db')");p.reload();gate=p.locator('#sotkaGate')
+  if gate.count():
+   gate.get_by_label('Пароль').fill('123456');gate.get_by_role('button',name='Войти').click();gate.wait_for(state='detached')
+  p.locator('[data-a=open][data-id=scan_synthetic01]').wait_for();assert p.evaluate("localStorage.getItem('zs:db')")==stored
   assert p.evaluate("localStorage.getItem('scan3d:list')")==before and hashlib.sha256(data).hexdigest()==digest
   upload(True);p.wait_for_function('DB.projects.length===3');assert p.evaluate('new Set(DB.projects.map(p=>p.id)).size')==3
   assert p.evaluate('JSON.stringify(DB.projects[0])')==existing and not errors,errors
