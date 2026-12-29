@@ -52,7 +52,9 @@ with sync_playwright() as pw:
   p.locator('header [data-a=back]').click();p.locator('header [data-a=home]').click();p.locator('[data-a=settings]').click();
   with p.expect_download() as dl:p.locator('[data-a=backup]').click()
   backup=Path(dl.value.path()).read_bytes();bd=json.loads(backup);assert len(bd['photos'])==1 and len(bd['db']['list'])==2
-  stored=p.evaluate("localStorage.getItem('pr:db')");p.reload();p.locator('[data-a=open]').first.click();assert p.evaluate("localStorage.getItem('pr:db')")==stored
+  stored=p.evaluate("localStorage.getItem('pr:db')");p.reload();gate=p.locator('#sotkaGate');
+  if gate.count():gate.get_by_label('Пароль').fill('123456');gate.get_by_role('button',name='Войти').click();gate.wait_for(state='detached')
+  p.locator('[data-a=open]').first.click();assert p.evaluate("localStorage.getItem('pr:db')")==stored
   p.locator('header [data-a=home]').click();upload(payload);p.locator('#zproject').select_option('1');assert 'не указан в файле' in p.locator('main').inner_text();p.locator('[data-a=zcreate]').click();p.locator('[data-a=room]').nth(1).wait_for();assert p.evaluate("cur().addr===''&&cur().zamerImport.name==='No address source'&&DB.list.length===3")
   p.locator('header [data-a=home]').click();upload(payload);p.locator('#zproject').select_option('1');p.locator('[data-a=zcreate]').click();p.locator('[data-a=room]').nth(1).wait_for();assert p.evaluate("DB.list.length===4&&DB.list[0].id!==DB.list[1].id")
   assert not errors,errors
