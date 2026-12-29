@@ -50,5 +50,12 @@ with sync_playwright() as pw:
   with p.expect_download() as dl:p.locator('[data-a=backup]').click()
   backup=json.loads(Path(dl.value.path()).read_text(encoding='utf-8'));assert len(backup['db']['list'])==1 and len(backup['photos'])==1
   assert not errors,errors
-  print('PASS',name,'reload preserved exact DB/defect/photo; backup file contains actual photo',flush=True);c.close()
+  print('PASS',name,'reload preserved exact DB/defect/photo; backup file contains actual photo',flush=True)
+  p.locator('header [data-a=home]').click();p.locator('[data-a=open]').click();before=p.evaluate('JSON.stringify(DB)');p.once('dialog',lambda d:d.dismiss());p.locator('[data-a=preset][data-p="2"]').click();assert p.evaluate('JSON.stringify(DB)')==before
+  p.once('dialog',lambda d:d.accept());p.locator('[data-a=preset][data-p="2"]').click();assert p.evaluate("cur().rooms.map(r=>r.type)")==['living','living','kitchen','hall','bath'];assert p.evaluate("JSON.stringify(cur().rooms[0])")==json.dumps(backup['db']['list'][0]['rooms'][0],ensure_ascii=False,separators=(',',':'))
+  assert p.evaluate("JSON.stringify(cur().items)")==json.dumps(backup['db']['list'][0]['items'],ensure_ascii=False,separators=(',',':'))
+  before=p.evaluate('JSON.stringify(DB)');p.locator('[data-a=preset][data-p="2"]').click();assert p.evaluate('JSON.stringify(DB)')==before
+  p.locator('[data-a=room]').nth(1).click();row('w-vert').locator('summary').click();assert 'миллиметрах' in row('w-vert').locator('details').inner_text();row('e-sock').locator('summary').click();assert 'Не открывайте щит' in row('e-sock').locator('details').inner_text();assert p.locator('.check').count()==p.locator('.check details').count()
+  assert p.evaluate("(()=>{let n=0;for(const f of Object.keys(FINISH))for(const t of Object.keys(ROOM_TYPES)){const o={...cur(),finish:f},r={type:t};for(const item of [...checklist(o,r),...checklist(o,null)]){const g=checkGuide(item);if(!g.tool||!g.how||!g.photo)return false;n++}}return n>200})()")
+  print('PASS',name,'preset cancel/merge/idempotency preserves room data and photos; specific safe guides for every checklist type',flush=True);c.close()
  browser.close()

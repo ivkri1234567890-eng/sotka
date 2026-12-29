@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parents[2];phase={'old':True}
+old_cache=sys.argv[2] if len(sys.argv)>2 else 'priemka-v7';new_cache=sys.argv[3] if len(sys.argv)>3 else 'priemka-v8';feature=sys.argv[4] if len(sys.argv)>4 else 'visualCandidates'
 old={n:subprocess.check_output(['git','show',sys.argv[1]+':priemka/'+n],cwd=root) for n in ('index.html','sw.js')}
 class Site(BaseHTTPRequestHandler):
  def do_GET(self):
@@ -26,11 +27,11 @@ with tempfile.TemporaryDirectory() as tmp:
   b=pw.chromium.launch(args=['--ignore-certificate-errors']);c=b.new_context(ignore_https_errors=True,viewport={'width':390,'height':844},is_mobile=True,has_touch=True)
   c.add_init_script("if(location.hostname==='localhost')localStorage.setItem('pr:auth','true')")
   p=c.new_page();p.goto(base);p.locator('[data-a=newobj]').wait_for();p.wait_for_function('navigator.serviceWorker.controller',timeout=45000)
-  assert p.evaluate("async()=> (await caches.keys()).includes('priemka-v7')")
+  assert p.evaluate(f"async()=> (await caches.keys()).includes('{old_cache}')")
   p.locator('[data-a=newobj]').click();photo=p.evaluate("""async()=>{const o=DB.list.at(-1),cv=document.createElement('canvas');cv.width=2;cv.height=2;const data=cv.toDataURL('image/png');o.addr='Synthetic v7';o.items={flat:{door:{photos:['P-old']}}};await PH.put({id:'P-old',data});save();return data}""");before=p.evaluate("localStorage.getItem('pr:db')")
-  phase['old']=False;p.evaluate('async()=>{const reg=await navigator.serviceWorker.getRegistration();await reg.update()}');p.wait_for_function("async()=>{const k=await caches.keys();return k.includes('priemka-v8')&&!k.includes('priemka-v7')}",timeout=60000)
-  p.reload();p.locator('[data-a=newobj]').wait_for();assert p.evaluate('typeof visualCandidates === "function"') and p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
-  print('PASS v7->v8 actual HTTPS cache activation, stored DB and photo identical',flush=True)
-  p.wait_for_function("async()=>{const c=await caches.open('priemka-v8');return !!(await c.match('/sotka/gate.js'))&&!!(await c.match('/sotka/hub.js'))}",timeout=12000)
-  c.set_offline(True);p.reload();p.locator('[data-a=newobj]').wait_for();assert p.evaluate('typeof visualCandidates === "function"') and p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
-  print('PASS v8 offline reload with original inspection and photo',flush=True);b.close();srv.shutdown()
+  phase['old']=False;p.evaluate('async()=>{const reg=await navigator.serviceWorker.getRegistration();await reg.update()}');p.wait_for_function(f"async()=>{{const k=await caches.keys();return k.includes('{new_cache}')&&!k.includes('{old_cache}')}}",timeout=60000)
+  p.reload();p.locator('[data-a=newobj]').wait_for();assert p.evaluate(f'typeof {feature} === "function"') and p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
+  print(f'PASS {old_cache}->{new_cache} actual HTTPS cache activation, stored DB and photo identical',flush=True)
+  p.wait_for_function(f"async()=>{{const c=await caches.open('{new_cache}');return !!(await c.match('/sotka/gate.js'))&&!!(await c.match('/sotka/hub.js'))}}",timeout=12000)
+  c.set_offline(True);p.reload();p.locator('[data-a=newobj]').wait_for();assert p.evaluate(f'typeof {feature} === "function"') and p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
+  print(f'PASS {new_cache} offline reload with original inspection and photo',flush=True);b.close();srv.shutdown()
