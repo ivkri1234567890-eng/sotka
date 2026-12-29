@@ -2,7 +2,7 @@ name: Night candidate - Reports UI acceptance
 on:
   push:
     branches: ["night/reports-merge-ux-20261229-1036"]
-    paths: [".github/workflows/night-reports-ui-20261229.yml"]
+    paths: [".github/workflows/night-reports-ui-20261229.yml", "otchety/index.html", "otchety/merge-browser.test.py"]
 permissions:
   contents: read
 jobs:
