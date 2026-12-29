@@ -21,3 +21,9 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Synthetic real browser UI and export
         run: python zamer/tests/qa_candidate_ui.py
+      - name: Installed previous build upgrade and offline reload
+        run: |
+          git fetch --depth 1 origin d3aa01349b319eca5fee87502ce84deb82c9f750
+          baseline="$(mktemp -d)"
+          git archive d3aa01349b319eca5fee87502ce84deb82c9f750 zamer gate.js hub.js zamer-update.html | tar -xf - -C "$baseline"
+          python zamer/tests/rectangle_start_ui.py "$baseline"
