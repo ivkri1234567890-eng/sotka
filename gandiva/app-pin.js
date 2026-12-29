@@ -9,8 +9,27 @@ function unb64(s){if(typeof s!=='string'||!/^[A-Za-z0-9_-]+$/.test(s)||s.length>
 async function decrypt(box,aad){if(box.v!==1)throw Error('Неподдерживаемый формат');let nonce=unb64(box.nonce);if(nonce.length!==12)throw Error('Неверный формат данных');let val=await crypto.subtle.decrypt({name:'AES-GCM',iv:nonce,additionalData:enc.encode(aad)},key,unb64(box.cipher));return JSON.parse(dec.decode(val))}
 async function encrypt(value,aad){let nonce=crypto.getRandomValues(new Uint8Array(12));let cipher=await crypto.subtle.encrypt({name:'AES-GCM',iv:nonce,additionalData:enc.encode(aad)},key,enc.encode(JSON.stringify(value)));return {v:1,nonce:b64(nonce),cipher:b64(new Uint8Array(cipher))}}
 function validate(d){if(!Number.isInteger(d?.revision)||!Array.isArray(d.state?.projects)||!Array.isArray(d.state?.tasks)||!Array.isArray(d.state?.findings)||!Array.isArray(d.state?.journal)||d.state.projects.length>5000||d.state.tasks.length>30000)throw Error('Неверный формат базы');return d}
-async function readSnapshot(box){let d=validate(await decrypt(box,'gandiva-snapshot-v1:'+box.revision));if(d.revision!==box.revision)throw Error('Несовпадение ревизии');return d}
-async function refresh(){if(loading)return;loading=true;try{let cache=readStore(localStorage,'snapshot'),saved=null;try{if(cache)saved=await readSnapshot(JSON.parse(cache))}catch{}let box=null,newest=null;try{let r=await fetch('data.enc.json?r='+Date.now(),{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});if(!r.ok)throw Error('Ошибка загрузки');box=await r.json();newest=await readSnapshot(box)}catch(err){if(!saved&&!source)throw err}if(newest&&(!saved||newest.revision>=saved.revision)&&(!source||newest.revision>=source.revision)){source=newest;putStore(localStorage,'snapshot',JSON.stringify(box))}else if(!source||saved&&saved.revision>source.revision)source=saved; if(!source)throw Error('Данных нет');render();$('syncText').textContent=(newest?'Данные обновлены':'Офлайн-копия')+' · ревизия '+source.revision+' · '+(source.updated?new Date(source.updated).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}):'')+' МСК · '+localCount()+' местных правок';return true}finally{loading=false}}
+const SNAPSHOT_MAX_BYTES=32*1024*1024;
+async function decodeGzipSnapshot(bytes){
+ if(typeof DecompressionStream!=='function')throw Error('Для обновления базы откройте сайт в актуальном Chrome, Edge или Safari.');
+ const reader=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip')).getReader();
+ const chunks=[];let total=0;
+ try{for(;;){const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>SNAPSHOT_MAX_BYTES)throw Error('Слишком большая база');chunks.push(value)}}
+ catch(err){await reader.cancel().catch(()=>{});throw err}finally{reader.releaseLock()}
+ const result=new Uint8Array(total);let offset=0;for(const chunk of chunks){result.set(chunk,offset);offset+=chunk.byteLength}return JSON.parse(dec.decode(result));
+}
+async function readSnapshot(box){
+ if(!Number.isSafeInteger(box?.revision)||box.revision<0)throw Error('Неверный формат базы');
+ let value;
+ if(box.v===1)value=await decrypt(box,'gandiva-snapshot-v1:'+box.revision);
+ else if(box.v===2){
+  const nonce=unb64(box.nonce);if(nonce.length!==12)throw Error('Неверный формат данных');
+  const bytes=await crypto.subtle.decrypt({name:'AES-GCM',iv:nonce,additionalData:enc.encode('gandiva-snapshot-v2-gzip:'+box.revision)},key,unb64(box.cipher));
+  value=await decodeGzipSnapshot(bytes);
+ }else throw Error('Неподдерживаемый формат базы');
+ const d=validate(value);if(d.revision!==box.revision)throw Error('Несовпадение ревизии');return d;
+}
+async function refresh(){if(loading)return;loading=true;try{let cache=readStore(localStorage,'snapshot'),saved=null;try{if(cache)saved=await readSnapshot(JSON.parse(cache))}catch{}let box=null,newest=null,formatError='';try{let r=await fetch('data.enc.json?r='+Date.now(),{cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});if(!r.ok)throw Error('Ошибка загрузки');box=await r.json();newest=await readSnapshot(box)}catch(err){if(!saved&&!source)throw err;if(err.message?.includes('Неподдерживаемый формат')||err.message?.includes('актуальном'))formatError=' · Для обновления откройте актуальную версию приложения.'}if(newest&&(!saved||newest.revision>=saved.revision)&&(!source||newest.revision>=source.revision)){source=newest;putStore(localStorage,'snapshot',JSON.stringify(box))}else if(!source||saved&&saved.revision>source.revision)source=saved; if(!source)throw Error('Данных нет');render();$('syncText').textContent=(newest?'Данные обновлены':'Офлайн-копия')+' · ревизия '+source.revision+' · '+(source.updated?new Date(source.updated).toLocaleString('ru-RU',{timeZone:'Europe/Moscow'}):'')+' МСК · '+localCount()+ ' местных правок'+formatError;return true}finally{loading=false}}
 const PIN_AAD='gandiva-device-pin-v2',PIN_DB='gandiva-pin-v2';
 function pinDb(){return new Promise((resolve,reject)=>{let r=indexedDB.open(PIN_DB,1);r.onupgradeneeded=()=>r.result.createObjectStore('vault');r.onerror=()=>reject(r.error);r.onsuccess=()=>resolve(r.result)})}
 async function vault(mode,value){let db=await pinDb();try{return await new Promise((resolve,reject)=>{let tx=db.transaction('vault',mode),s=tx.objectStore('vault'),r=mode==='readonly'?s.get('pin'):s.put(value,'pin');tx.oncomplete=()=>resolve(r.result);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}finally{db.close()}}
