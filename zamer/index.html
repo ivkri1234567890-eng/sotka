@@ -3446,7 +3446,7 @@ function survey3dWallCap(seg,G,sign,owner,footprints,depth){
    if(d<.001||(dz*nx-dx*nz)*face.sign/d>-.02)continue; // only an entry face of the other room
    const c=along(C),e=along(D),gc=gap(C),ge=gap(D);if(Math.abs(c-e)<.001)continue;
    const m=(ge-gc)/(e-c),b=gc-m*c;let a=Math.max(0,Math.min(c,e)),z=Math.min(L,Math.max(c,e));
-   if(Math.abs(m)<1e-8){if(b<-.001||b>=depth)continue;}
+   if(Math.abs(m)<1e-8){if(b<-.001||b>=2*depth)continue;} // cap parallel display shells before their combined depths overlap; no measured thickness is assigned
    else {const v=(-.001-b)/m,w=(depth-b)/m;a=Math.max(a,Math.min(v,w));z=Math.min(z,Math.max(v,w));}
    if(z-a<.0005)continue;
    const k=Math.abs(m)<1e-6?.5:1; // facing parallel faces share the physical gap

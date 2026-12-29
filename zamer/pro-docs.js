@@ -5,6 +5,8 @@
 (function () {
   'use strict';
   const RELEASE='3.8.9-web-20261229.1';
+  // The recorded room schema has no survey-line height. Do not claim a norm or a measured value.
+  const MEASURE_SCOPE_NOTES=['Площади рассчитаны по нанесённым контурам.','Высота линии замера в проекте не указана.'];
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };
   const call = (n, ...a) => { try { return typeof eval(n) === 'function' ? eval(n)(...a) : null; } catch (e) { return null; } };
 
@@ -469,7 +471,7 @@
       const b=ProSheets.bbox(entries.flatMap(a=>ProSheets.contourOf(a.room).map(a.G))),T=q=>[(q[0]-b.x0)*1000+dx,(q[1]-b.y0)*1000];
       overallItems({...g,entries,roomOnly:!!roomId},T,items,40);
       for(const {room} of entries)if(room.levels)for(const sheet of levelInputs(room))sheets.push(ProSheets.levelSheet({...sheet,room,stamp:false}));
-      if(!roomId){let y=-1200;for(const note of [...(g.common?.some(v=>v.th==null)?['Общая стена показана условно, толщина не измерена']:[]),...(g.common?.some(v=>v.openings.some(o=>o.oneSided))?['Проёмы на общих стенах показаны по одному замеру']:[]),'Обмер на высоте 0,9–1,2 м; площади по внутреннему контуру.']){items.push({t:'text',x:dx,y,size:100,s:note,layer:'TEXT'});y-=220;}}dx+=b.w*1000+4000;
+      {let y=-1200;for(const note of [...(!roomId&&g.common?.some(v=>v.th==null)?['Общая стена показана условно, толщина не измерена']:[]),...(!roomId&&g.common?.some(v=>v.openings.some(o=>o.oneSided))?['Проёмы на общих стенах показаны по одному замеру']:[]),...MEASURE_SCOPE_NOTES]){items.push({t:'text',x:dx,y,size:100,s:note,layer:'TEXT'});y-=220;}}dx+=b.w*1000+4000;
     }
     // A separate drawing schedule below the plan; original model coordinates/scale are unchanged.
     let bottom=0;
@@ -645,7 +647,8 @@
     items.push({ t: 'text', x: 30, y: 258, s: 'Дата: ' + (project.date || '') + '   ·   Замерщик: ' + (project.master || '') + '   ·   Масштаб указан на листах', size: 3.2, color: '#333', layer: 'TEXT' });
     const note=[
       'Назначение: планирование ремонта, сверка сметы и расчёт объёмов материалов по исходным замерам.',
-      'Площади рассчитаны по нанесённым контурам. Если размеры предоставил заказчик, выезд не подразумевается.',
+      ...MEASURE_SCOPE_NOTES,
+      'Если размеры предоставил заказчик, выезд не подразумевается.',
       'Чертёж не заменяет техпаспорт или официальный поэтажный план БТИ, а также технический план для ЕГРН',
       '(ст. 24 Федерального закона от 13.07.2015 № 218-ФЗ) и проект перепланировки (ст. 26 ЖК РФ).',
       'Перед изготовлением мебели, монтажом или закупкой по точным размерам выполните контрольный замер',
