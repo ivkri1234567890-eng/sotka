@@ -431,6 +431,7 @@ el('save').onclick=()=>{
 <script>
 /* Прямая навигация к объединению: отдельная кнопка и единое состояние вкладок. */
 (()=>{
+ const setup=()=>{
  const sample=el('obrazecMode'), merge=el('mergeMode'), view=el('obrazecView');
  const sync=()=>{
   const visible=!view.hidden, merging=view.classList.contains('mg-mode');
@@ -443,6 +444,9 @@ el('save').onclick=()=>{
  el('segMerge').addEventListener('click',sync);
  document.querySelector('.modes').addEventListener('click',sync);
  sync();
+ };
+ // Обработчики внутренних вкладок регистрируются в DOMContentLoaded.
+ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',setup);else setup();
 })();
 </script>
 <script>if('serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js',{scope:'./'}).catch(()=>{});</script>
