@@ -41,9 +41,9 @@ with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as 
   assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
   print('PASS',name,'new room via buttons 12 m2',flush=True)
   a,b=room('A',4,3),room('B',2,3);a['ops']=[dict(type='door',passage=True,wall=2,w=.8,h=2,offset=1)]
-  p=dict(id='synthetic',name='Synthetic',v='s',rooms=[a,b],layout={'A':dict(x=0,y=0,rot=0,status='confirmed'),'B':dict(x=4.12,y=0,rot=0,status='confirmed')},links=[dict(type='wall',a=dict(room='A',kind='wall',i=1),b=dict(room='B',kind='wall',i=3),gap=120)],doorLinks=[])
+  p=dict(id='synthetic',name='Synthetic',v='s',rooms=[a,b],layout={'A':dict(x=0,y=0,rot=0,status='confirmed'),'B':dict(x=4.12,y=0,rot=0,status='confirmed')},links=[dict(id='link-A-B',type='wall',a=dict(room='A',kind='wall',i=1),b=dict(room='B',kind='wall',i=3),gap=120)],doorLinks=[])
   import json
-  fixture=page.evaluate("""p=>{WallThickness.write(p.rooms[0],1,{mm:120});DoorLink.ensureUids(p);return JSON.stringify({...DB,projects:[p]})}""",p).encode()
+  fixture=page.evaluate("""p=>{WallThickness.write(p.rooms[0],1,{mm:120});DoorLink.ensureUids(p);const d={...DB,projects:[p]};validateBackup(d);return JSON.stringify(d)}""",p).encode()
   original=hashlib.sha256(fixture).hexdigest()
   page.locator('[data-a=back]').first.click();page.locator('[data-a=back]').first.click()
   existing=page.evaluate("JSON.stringify(DB.projects[0])")
