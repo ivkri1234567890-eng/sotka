@@ -1,0 +1,23 @@
+name: Scanner to Zamer integration
+on:
+  push:
+    branches: ['review/scan-geometry-20261229']
+    paths: ['.github/workflows/scan-zamer-integration.yml','scan/tests/scan-zamer-ui.py','scan/index.html']
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 83e25406e087f379f9077ee283e62d4d081625aa
+          path: zamer-ref
+          persist-credentials: false
+      - run: python -m pip install playwright==1.51.0
+      - run: google-chrome --version
+      - run: python scan/tests/scan-zamer-ui.py zamer-ref
