@@ -17,7 +17,7 @@ def route(r):
  if rel=='gate.js':body=re.sub(rb"H='[a-f0-9]{64}'",b"H='"+testhash.encode()+b"'",body)
  r.fulfill(body=body,content_type=mimetypes.guess_type(f.name)[0] or 'application/octet-stream')
 with sync_playwright() as pw:
- browser=pw.chromium.launch()
+ browser=pw.chromium.launch(channel='chrome')
  for name,width,height,mobile in [('desktop',1280,900,False),('mobile',390,844,True)]:
   c=browser.new_context(viewport={'width':width,'height':height},is_mobile=mobile,has_touch=mobile,accept_downloads=True,service_workers='block',permissions=['clipboard-read','clipboard-write'])
   c.route('**/*',route)
