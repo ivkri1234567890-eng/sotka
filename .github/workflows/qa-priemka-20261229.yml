@@ -25,7 +25,7 @@ jobs:
         run: node priemka/tests/inspection-safety.cjs && node priemka/tests/restore-safety.cjs
       - name: Novice inspection actual UI and PDF
         run: python priemka/tests/inspection_browser_ui.py
-      - name: Existing v8 service-worker cache upgrade to v9
+      - name: Existing v9 service-worker cache upgrade to v10
         run: |
-          git fetch --depth 1 origin fc4bbed2e98f14889d49cf4e5fb6ed94cc2d8e82
-          python priemka/tests/inspection_sw_upgrade.py fc4bbed2e98f14889d49cf4e5fb6ed94cc2d8e82 priemka-v8 priemka-v9 checkGuide
+          git fetch --depth 1 origin aa36435f13cbfdfb883d271e2707da6c0ad40f2e
+          python priemka/tests/inspection_sw_upgrade.py aa36435f13cbfdfb883d271e2707da6c0ad40f2e priemka-v9 priemka-v10 reviewCounts

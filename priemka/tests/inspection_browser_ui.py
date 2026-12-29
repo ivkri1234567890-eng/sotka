@@ -57,5 +57,34 @@ with sync_playwright() as pw:
   before=p.evaluate('JSON.stringify(DB)');p.locator('[data-a=preset][data-p="2"]').click();assert p.evaluate('JSON.stringify(DB)')==before
   p.locator('[data-a=room]').nth(1).click();row('w-vert').locator('summary').click();assert 'миллиметрах' in row('w-vert').locator('details').inner_text();row('e-sock').locator('summary').click();assert 'Не открывайте щит' in row('e-sock').locator('details').inner_text();assert p.locator('.check').count()==p.locator('.check details').count()
   assert p.evaluate("(()=>{let n=0;for(const f of Object.keys(FINISH))for(const t of Object.keys(ROOM_TYPES)){const o={...cur(),finish:f},r={type:t};for(const item of [...checklist(o,r),...checklist(o,null)]){const g=checkGuide(item);if(!g.tool||!g.how||!g.photo)return false;n++}}return n>200})()")
-  print('PASS',name,'preset cancel/merge/idempotency preserves room data and photos; specific safe guides for every checklist type',flush=True);c.close()
+  print('PASS',name,'preset cancel/merge/idempotency preserves room data and photos; specific safe guides for every checklist type',flush=True)
+  for cid,note in [('c-def','Synthetic ceiling'),('o-surf','Synthetic window')]:
+   row(cid).locator('[data-v=def]').click();row(cid).locator('textarea').fill(note);row(cid).locator('textarea').press('Tab')
+  source=p.evaluate('JSON.stringify(cur())');source_id=p.evaluate('cur().id');rid=p.evaluate('S.room');before_photo=p.evaluate("async()=>{const id=cur().items[S.room]['w-crack'].photos[0];return{id,data:(await PH.get(id)).data}}")
+  p.locator('header [data-a=back]').click();p.locator('[data-a=revisit]').click();assert p.evaluate('cur().parent')==source_id
+  assert 'повторно не проверено: 3' in p.locator('main').inner_text();p.locator('[data-a=room]').nth(1).click();assert p.locator('.check').count()==3
+  p.wait_for_function("document.querySelector('.check img[data-ph]')?.naturalWidth>0");assert row('w-crack').locator('img[alt="До, фото 1"]').count()==1;assert row('w-crack').locator('img[data-a=photo]').count()==0
+  row('w-crack').locator('[data-v=fixed]').click();row('w-crack').locator('textarea').fill('Synthetic after');row('w-crack').locator('textarea').press('Tab');row('c-def').locator('[data-v=notfixed]').click();
+  with p.expect_file_chooser() as picker:row('w-crack').locator('[data-a=addgal]').click()
+  picker.value.set_files(dict(name='after.png',mimeType='image/png',buffer=base64.b64decode(img)));p.locator('.modal [data-t=cancel]').click();p.wait_for_function("document.querySelector('.check img[data-a=photo]')?.naturalWidth>0")
+  assert p.evaluate('reviewCounts(cur())')==dict(fixed=1,notfixed=1,pending=1,tot=3)
+  assert p.evaluate('(id)=>JSON.stringify(DB.list.find(o=>o.id===id))',source_id)==source
+  assert p.evaluate('async id=>(await PH.get(id)).data',before_photo['id'])==before_photo['data']
+  # User can explicitly restore the pending state, then choose status again.
+  row('w-crack').locator('[data-v=pending]').click();assert p.evaluate('reviewCounts(cur()).pending')==2;row('w-crack').locator('[data-v=fixed]').click()
+  p.locator('header [data-a=back]').click();p.locator('header [data-a=act]').click();assert 'повторно не проверено: 1' in p.locator('[data-coverage]').inner_text();assert 'До (первичный осмотр)' in p.locator('.appx').inner_text() and 'После (повторный осмотр)' in p.locator('.appx').inner_text();p.wait_for_function("[...document.querySelectorAll('.appx img')].every(x=>x.naturalWidth>0)")
+  with tempfile.TemporaryDirectory() as tmp:
+   pdf=Path(tmp)/'repeat.pdf';p.pdf(path=pdf,format='A4');
+   with fitz.open(pdf) as doc:
+    txt=' '.join(page.get_text() for page in doc);assert 'Повторно не проверено' in txt and 'Synthetic after' in txt and 'До (первичный осмотр)' in txt and 'После (повторный осмотр)' in txt
+  p.evaluate("Object.defineProperty(navigator,'share',{value:undefined,configurable:true})")
+  with p.expect_download() as dl:p.locator('[data-a=sharetxt]').click()
+  txt=Path(dl.value.path()).read_text(encoding='utf-8');assert 'Повторно не проверено' in txt and 'Synthetic crack' in txt and 'Synthetic after' in txt
+  p.locator('[data-a=claim]').click();assert 'Synthetic ceiling' in p.locator('.act').inner_text();assert 'Synthetic window' not in p.locator('.act').inner_text();assert p.locator('.act tr[id^="d-"]').count()==1
+  p.locator('header [data-a=obj]').click();p.locator('header [data-a=home]').click();p.locator('[data-a=settings]').click();
+  with p.expect_download() as dl:p.locator('[data-a=backup]').click()
+  repeat_backup=Path(dl.value.path()).read_bytes();data=json.loads(repeat_backup);assert len(data['db']['list'])==2 and len(data['photos'])==2
+  p.reload();p.locator('[data-a=open]').first.click();p.locator('[data-a=room]').nth(1).click();assert p.evaluate('reviewCounts(cur())')==dict(fixed=1,notfixed=1,pending=1,tot=3);assert p.evaluate('(id)=>JSON.stringify(DB.list.find(o=>o.id===id))',source_id)==source
+  assert not errors,errors
+  print('PASS',name,'repeat inspection actual controls: fixed/notfixed/pending, immutable source/old photo, new photo, PDF/TXT/claim, backup and reload',flush=True);c.close()
  browser.close()

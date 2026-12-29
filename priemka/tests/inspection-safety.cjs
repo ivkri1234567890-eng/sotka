@@ -12,3 +12,7 @@ const photo='data:image/png;base64,QQ==';let downloads=[],messages=[];const make
  let backup=make(async id=>id==='P'?{data:photo}:null);await backup();assert.equal(downloads.length,0);assert.equal(messages.length,1);console.log('PASS incomplete backup blocked without changing stored list');
  backup=make(async id=>{if(id==='P')DB.list[0].items.flat.door.photos.push('R');return{data:photo}});await backup();assert.equal(downloads.length,1);const data=JSON.parse(downloads[0][1]);assert.deepEqual(data.db.list[0].items.flat.door.photos,['P']);assert.deepEqual(Object.keys(data.photos),['P','Q']);console.log('PASS backup snapshot remains internally consistent during concurrent edit');
 })().catch(e=>{console.error(e);process.exitCode=1});
+
+const {reviewCounts,photoReferenced,reviewLabel}=new Function('DB',range('function reviewChecklist(','function defects(')+'return {reviewCounts,photoReferenced,reviewLabel}')(DB);
+const oldReview={items:{flat:{one:{st:'def',revisit:'pending',prev:{photos:['P']}},two:{st:'def',revisit:'fixed'},three:{st:'def',revisit:'notfixed'},four:{st:'def',prev:{}}}}};
+assert.deepEqual(reviewCounts(oldReview),{fixed:1,notfixed:1,pending:2,tot:4});assert.equal(reviewLabel(undefined),'Повторно не проверено');assert.ok(photoReferenced('P')&&photoReferenced('Q'));console.log('PASS repeat legacy missing status is pending, previous photo reference protects source');
