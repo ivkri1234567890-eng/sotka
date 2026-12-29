@@ -36,14 +36,14 @@ with sync_playwright() as pw:
   upload([copy('B','P'),copy('C','Q')],{'P':original['blue'],'Q':original['blue']})
   assert p.evaluate('JSON.stringify(DB)')==before and photo('P')==original['red'] and photo('Q') is None
   print('PASS',name,'real IDB conflicting photo transaction leaves original and DB unchanged',flush=True)
-  p.evaluate("window.qaAdd=IDBObjectStore.prototype.add;IDBObjectStore.prototype.add=function(row,...a){if(row.id==='R')throw new DOMException('synthetic quota','QuotaExceededError');return window.qaAdd.call(this,row,...a)}")
+  p.evaluate("()=>{window.qaAdd=IDBObjectStore.prototype.add;IDBObjectStore.prototype.add=function(row,...a){if(row.id==='R')throw new DOMException('synthetic quota','QuotaExceededError');return window.qaAdd.call(this,row,...a)}}")
   upload([copy('B','Q'),copy('C','R')],{'Q':original['blue'],'R':original['blue']})
-  p.evaluate('IDBObjectStore.prototype.add=window.qaAdd')
+  p.evaluate('()=>{IDBObjectStore.prototype.add=window.qaAdd}')
   assert p.evaluate('JSON.stringify(DB)')==before and photo('Q') is None and photo('R') is None
   print('PASS',name,'injected quota error aborts actual IDB batch',flush=True)
-  p.evaluate("window.qaSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='pr:db')throw new DOMException('synthetic quota','QuotaExceededError');return window.qaSet.call(this,k,v)}")
+  p.evaluate("()=>{window.qaSet=Storage.prototype.setItem;Storage.prototype.setItem=function(k,v){if(k==='pr:db')throw new DOMException('synthetic quota','QuotaExceededError');return window.qaSet.call(this,k,v)}}")
   upload([copy('B','Q')],{'Q':original['blue']})
-  p.evaluate('Storage.prototype.setItem=window.qaSet')
+  p.evaluate('()=>{Storage.prototype.setItem=window.qaSet}')
   assert p.evaluate('JSON.stringify(DB)')==before and p.evaluate("localStorage.getItem('pr:db')")==before and photo('Q')==original['blue'] and photo('P')==original['red']
   print('PASS',name,'localStorage failure preserves original, orphan photo remains for safe retry',flush=True)
   upload([copy('B','Q')],{'Q':original['blue'],'unused':original['blue']})
