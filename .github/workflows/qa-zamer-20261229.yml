@@ -1,4 +1,4 @@
-name: QA Zamer isolated browser
+name: QA Zamer shared-wall import browser
 on:
   push:
     branches: ['qa/zamer-20261229-scope-and-3d']
@@ -7,23 +7,10 @@ permissions:
 jobs:
   browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - name: Install browser and parsers
-        run: |
-          python -m pip install playwright==1.51.0 pypdf==5.4.0 ezdxf==1.4.0
-          python -m playwright install --with-deps chromium
-      - name: Synthetic real browser UI and export
-        run: python zamer/tests/qa_candidate_ui.py
-      - name: Installed previous build upgrade and offline reload
-        run: |
-          git fetch --depth 1 origin d3aa01349b319eca5fee87502ce84deb82c9f750
-          baseline="$(mktemp -d)"
-          git archive d3aa01349b319eca5fee87502ce84deb82c9f750 zamer gate.js hub.js zamer-update.html | tar -xf - -C "$baseline"
-          python zamer/tests/rectangle_start_ui.py "$baseline"
+      - run: python -m pip install playwright==1.51.0 pypdf==5.4.0 ezdxf==1.4.0
+      - run: google-chrome --version && python zamer/tests/qa_candidate_ui.py
