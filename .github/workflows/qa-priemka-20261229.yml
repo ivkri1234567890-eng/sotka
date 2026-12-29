@@ -21,3 +21,7 @@ jobs:
           python -m playwright install --with-deps chromium
       - name: Actual IndexedDB and localStorage isolated fixture
         run: python priemka/tests/restore_browser_ui.py
+      - name: Existing v6 service-worker cache upgrade to v7
+        run: |
+          git fetch --depth 1 origin d3aa01349b319eca5fee87502ce84deb82c9f750
+          python priemka/tests/restore_sw_upgrade.py d3aa01349b319eca5fee87502ce84deb82c9f750
