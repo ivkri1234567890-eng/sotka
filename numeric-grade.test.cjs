@@ -1,0 +1,22 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const h=fs.readFileSync(__dirname+'/index.html','utf8');
+const body=h.slice(h.indexOf('function grade(it,ans){'),h.indexOf('/* ---------- views ---------- */'));
+const grade=vm.runInNewContext(body+'\ngrade');
+const num=(a,numFormat)=>({type:'num',a,numFormat,pts:1});
+let count=0;function check(item,inp,expected){assert.equal(grade(item,inp),expected,JSON.stringify({item,inp}));count++}
+for(const inp of ['1.2.3','1,2,3','1:2:3','123.','123%%','123%','1 2 3','123abc',''])check(num('123'),inp,0);
+for(const inp of ['123','123.0','123,00',' 123 '])check(num('123'),inp,1);
+for(const inp of ['11,2','11.2','11,20'])check(num('11,2'),inp,1);
+for(const inp of ['11,,2','11.2,0','11, 2','112'])check(num('11,2'),inp,0);
+check(num('-4,5'),'−4.50',1);check(num('1234'),'1 234,0',1);check(num('1234'),'12 34',0);
+check(num('25','percent'),'25%',1);check(num('25','percent'),'25,0 %',1);check(num('25','percent'),'25%%',0);check(num('25','percent'),'2:5%',0);
+for(const inp of ['9331','9:3:3:1','9 : 3 : 3 : 1','9,3,3,1','9 3 3 1'])check(num('9331','sequence'),inp,1);
+for(const inp of ['933.1','9::3:3:1','9331%','9133'])check(num('9331','sequence'),inp,0);
+check({type:'order',a:'123',pts:1},'1.2.3',1);check({type:'order',a:'123',pts:1},'3:2:1',0);
+check({type:'word',a:'ёлка',pts:1},'Елка',1);check({type:'multi',a:'123',pts:1},'312',1);check({type:'match',a:'123',pts:2},'124',1);
+const bank=h.split('\n').filter(l=>l.includes("type:'num'")&&l.includes("{id:")).map(l=>({type:'num',id:l.match(/id:'([^']+)'/)[1],a:l.match(/,a:'([^']+)'/)[1],numFormat:l.match(/numFormat:'([^']+)'/)?.[1],pts:1}));
+assert.equal(bank.length,22);
+for(const item of bank)check(item,item.a,1);
+assert.deepEqual(bank.filter(i=>i.numFormat==='sequence').map(i=>i.id).sort(),['b10','b11','b35']);
+assert.equal(bank.filter(i=>i.numFormat==='percent').length,5);
+console.log(count+' grading cases PASS; all 22 actual numeric answers accepted; 3 sequence and 5 percentage tags; no learner data');
