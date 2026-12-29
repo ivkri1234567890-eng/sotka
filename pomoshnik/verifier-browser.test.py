@@ -1,4 +1,4 @@
-import json,pathlib,threading,urllib.parse
+import json,pathlib,threading,urllib.parse,re,hashlib
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
 base=pathlib.Path(__file__).resolve().parent
@@ -12,6 +12,11 @@ class Handler(BaseHTTPRequestHandler):
   asset=(base/rel).resolve()
   if not asset.is_file() or (asset.parent!=base and asset!=base.parent/'hub.js'):self.send_error(404);return
   b=asset.read_bytes()
+  # Local synthetic login fixture only; candidate and deployed password gate stay unchanged.
+  if asset.name=='index.html':
+   fixture,n=re.subn(r"(const want=')[0-9a-f]{64}(')",lambda m:m.group(1)+hashlib.sha256(b'826415').hexdigest()+m.group(2),b.decode('utf-8'),count=1)
+   assert n==1
+   b=fixture.encode()
   self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8' if asset.suffix=='.html' else 'application/javascript; charset=utf-8');self.end_headers();self.wfile.write(b)
  def log_message(self,*a):pass
 s=ThreadingHTTPServer(('127.0.0.1',0),Handler)
@@ -41,6 +46,7 @@ with sync_playwright() as p:
    if suffix=='offline':r.abort();return
    r.fulfill(status=429 if suffix=='limited' else 404,content_type='application/json',headers={'Access-Control-Allow-Origin':'*'},body='{}')
   pg.route('**/*',route);pg.goto(url,wait_until='load')
+  pg.locator('#pw').fill('826415');pg.locator('#gateForm button').click();pg.locator('#app').wait_for(state='visible')
   pg.locator('#sciTab').click();pg.locator('#sciText').fill(text);pg.locator('#sciRun').click()
   pg.wait_for_function("document.getElementById('refProgress').textContent.startsWith('Готово.')",timeout=30000)
   labels=pg.locator('#refRows tr .chip').all_text_contents()
