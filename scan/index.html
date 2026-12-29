@@ -67,8 +67,49 @@ const normDeg=a=>{a=((a+180)%360+360)%360-180;return Math.abs(a+180)<1e-9?180:a}
 const polyArea=P=>{let s=0;for(let i=0;i<P.length;i++){const a=P[i],b=P[(i+1)%P.length];s+=a[0]*b[1]-b[0]*a[1]}return s/2};
 function projOnSeg(p,a,b){const dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy)||1,t=((p[0]-a[0])*dx+(p[1]-a[1])*dy)/(L*L);return{t,along:t*L,d:Math.abs((p[0]-a[0])*dy-(p[1]-a[1])*dx)/L,L}}
 function nearestWall(C,p){let best=null;for(let i=0;i<C.length;i++){const q=projOnSeg(p,C[i],C[(i+1)%C.length]);const tt=Math.max(0,Math.min(1,q.t)),dd=Math.hypot(p[0]-(C[i][0]+(C[(i+1)%C.length][0]-C[i][0])*tt),p[1]-(C[i][1]+(C[(i+1)%C.length][1]-C[i][1])*tt));if(!best||dd<best.dd)best={i,dd,...q}}return best}
+
+// Geometry is a measured contour, not an inferred rectangle. Numerical tolerance
+// is only for topology; the app's AR accuracy is a separate issue.
+const GEO_EPS=1e-7;
+function validateContour(C){
+ if(!Array.isArray(C)||C.length<3||C.length>500)throw Error('Нужно от 3 до 500 углов');
+ if(C.some(p=>!Array.isArray(p)||p.length!==2||!p.every(Number.isFinite)))throw Error('Есть некорректная координата угла');
+ const n=C.length,R3=v=>Math.round(v*1000)/1000;
+ for(let i=0;i<n;i++)if(dist(C[i],C[(i+1)%n])<=GEO_EPS||R3(dist(C[i],C[(i+1)%n]))<=0)throw Error('Стена '+(i+1)+': нулевая длина после округления до мм; удалите повторный угол');
+ const sign=(a,b,c)=>{const d=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]),tol=GEO_EPS*Math.max(1,dist(a,b));return d>tol?1:d<-tol?-1:0};
+ const on=(a,b,p)=>p[0]>=Math.min(a[0],b[0])-GEO_EPS&&p[0]<=Math.max(a[0],b[0])+GEO_EPS&&p[1]>=Math.min(a[1],b[1])-GEO_EPS&&p[1]<=Math.max(a[1],b[1])+GEO_EPS;
+ const cross=(a,b,c,d)=>{const ab1=sign(a,b,c),ab2=sign(a,b,d),cd1=sign(c,d,a),cd2=sign(c,d,b);return (ab1*ab2<0&&cd1*cd2<0)||(!ab1&&on(a,b,c))||(!ab2&&on(a,b,d))||(!cd1&&on(c,d,a))||(!cd2&&on(c,d,b))};
+ // Adjacent straight segments may continue in one direction, but not backtrack
+ // along one another. Otherwise only non-adjacent pairs can intersect.
+ for(let i=0;i<n;i++){const a=C[(i+n-1)%n],b=C[i],c=C[(i+1)%n],dot=(a[0]-b[0])*(c[0]-b[0])+(a[1]-b[1])*(c[1]-b[1]);if(sign(a,b,c)===0&&dot>GEO_EPS*GEO_EPS)throw Error('Угол '+(i+1)+': соседние стены накладываются друг на друга')}
+ for(let i=0;i<n;i++)for(let j=i+1;j<n;j++){if(j===i+1||(i===0&&j===n-1))continue;if(cross(C[i],C[(i+1)%n],C[j],C[(j+1)%n]))throw Error('Стены '+(i+1)+' и '+(j+1)+': контур пересекает или касается сам себя')}
+ const rel=C.map(p=>[p[0]-C[0][0],p[1]-C[0][1]]);if(!Number.isFinite(polyArea(rel))||Math.abs(polyArea(rel))<=1e-8)throw Error('Площадь контура равна нулю');
+}
+function validateExportRoom(r){
+ validateContour(r.corners);
+ const R3=v=>Math.round(v*1000)/1000;
+ if(!Number.isFinite(r.h)||r.h<=0||R3(r.h)<=0)throw Error('Введите измеренную высоту помещения, м');
+ if(r.ops!=null&&!Array.isArray(r.ops))throw Error('Некорректный список проёмов');
+ for(let i=0;i<(r.ops||[]).length;i++){
+  const o=r.ops[i],label='Проём '+(i+1)+': ';
+  if(!o||!['door','window'].includes(o.type)||!Number.isInteger(o.wall)||o.wall<0||o.wall>=r.corners.length)throw Error(label+'не указана корректная стена или тип');
+  const L=dist(r.corners[o.wall],r.corners[(o.wall+1)%r.corners.length]);
+  if(!Number.isFinite(o.offset)||o.offset<0||!Number.isFinite(o.w)||o.w<=0||R3(o.w)<=0)throw Error(label+'укажите положительную ширину и корректный отступ');
+  if(o.offset+o.w>L+GEO_EPS||R3(o.offset)+R3(o.w)>R3(L)+GEO_EPS)throw Error(label+'ширина с отступом выходит за стену (в том числе после округления до мм)');
+  if(!Number.isFinite(o.h)||o.h<=0||R3(o.h)<=0)throw Error(label+'введите измеренную высоту, м');
+  if(o.type==='window'&&(!Number.isFinite(o.sill)||o.sill<0))throw Error(label+'укажите измеренную высоту подоконника, м');
+  const sill=o.type==='window'?o.sill:0;
+  if(sill+o.h>r.h+GEO_EPS||R3(sill)+R3(o.h)>R3(r.h)+GEO_EPS)throw Error(label+'высота проёма превышает высоту комнаты');
+ }
+ return true;
+}
+function roomExportWarning(r,ri){
+ try{validateExportRoom(r);return ''}catch(e){return 'Помещение '+(ri+1)+' ('+(r?.name||'без названия')+'): '+e.message;}
+}
+function roomExportNotice(r,ri){const warning=roomExportWarning(r,ri);return warning?'<p class="warn" role="status">'+esc(warning)+'. Исходный скан не изменён; уточните параметры или повторите обмер.</p>':'';}
+
 /* rooms of one session → backup of «Замер и смета» (also opened by «Студия дизайна») */
-function toZamer(scan){const rooms=scan.rooms.filter(r=>r.corners.length>=3);if(!rooms.length)throw Error('Нет замкнутых помещений');
+function toZamer(scan){const rooms=scan.rooms;if(!Array.isArray(rooms)||!rooms.length)throw Error('Нет замкнутых помещений');for(let i=0;i<rooms.length;i++){const warning=roomExportWarning(rooms[i],i);if(warning)throw Error(warning)}
  const hdg=C=>C.map((a,i)=>{const b=C[(i+1)%C.length];return Math.atan2(b[1]-a[1],b[0]-a[0])*180/Math.PI}),rotP=(p,deg)=>{const a=deg*Math.PI/180,c=Math.cos(a),s=Math.sin(a);return[p[0]*c-p[1]*s,p[0]*s+p[1]*c]},cen=P=>{const A=polyArea(P);if(Math.abs(A)<1e-9)return P.reduce((q,p)=>[q[0]+p[0]/P.length,q[1]+p[1]/P.length],[0,0]);let x=0,y=0;for(let i=0;i<P.length;i++){const a=P[i],b=P[(i+1)%P.length],f=a[0]*b[1]-b[0]*a[1];x+=(a[0]+b[0])*f;y+=(a[1]+b[1])*f}return[x/(6*A),y/(6*A)]};
  const A0=hdg(rooms[0].corners)[0],layout={},R3=v=>Math.round(v*1000)/1000;
  const out=rooms.map((r,ri)=>{const C=r.corners.map(p=>rotP(p,-A0)),n=C.length,hd=hdg(C);
@@ -76,8 +117,8 @@ function toZamer(scan){const rooms=scan.rooms.filter(r=>r.corners.length>=3);if(
   /* the app accepts only rot 0/90/180/270: take the nearest one and place the room by its centre */
   const rot=((Math.round(hd[0]/90)*90)%360+360)%360,Q=C.map(p=>rotP([p[0]-C[0][0],p[1]-C[0][1]],-hd[0]+rot)),mx=Math.min(...Q.map(p=>p[0])),my=Math.min(...Q.map(p=>p[1])),cq=cen(Q.map(p=>[p[0]-mx,p[1]-my])),cg=cen(C);
   const id='scan'+ri+'_'+scan.id;layout[id]={x:cg[0]-cq[0],y:cg[1]-cq[1],rot,skew:Math.abs(normDeg(hd[0]-rot))};
-  const ops=(r.ops||[]).filter(o=>o.w>0).map(o=>{const x={type:o.type==='window'?'window':'door',wall:o.wall+1,w:R3(o.w),h:R3(o.h||(o.type==='window'?1.4:2.0)),offset:R3(o.offset)};if(o.type==='window'&&o.sill!=null)x.sill=R3(o.sill);return x});
-  return{id,name:r.name||'Помещение '+(ri+1),h:R3(r.h||2.7),walls,ops,points:[],fin:{floor:'laminate',walls:'paint',ceiling:'stretch'},cnt:{},comment:'Отсканировано 3D Сканером (AR). Погрешность ±1–3 см — проверьте ключевые размеры дальномером.'+(r.h?'':' Высота не измерена — принято 2,70 м.')}});
+  const ops=(r.ops||[]).map(o=>{const x={type:o.type==='window'?'window':'door',wall:o.wall+1,w:R3(o.w),h:R3(o.h),offset:R3(o.offset)};if(o.type==='window'&&o.sill!=null)x.sill=R3(o.sill);return x});
+  return{id,name:r.name||'Помещение '+(ri+1),h:R3(r.h),walls,ops,points:[],fin:{floor:'laminate',walls:'paint',ceiling:'stretch'},cnt:{},comment:'Отсканировано 3D Сканером (AR). Проверьте ключевые размеры дальномером; геометрическая проверка не подтверждает натурную точность.'}});
  if(new Set(rooms.map(r=>r.frame||0)).size>1)for(const k in layout)delete layout[k];
  const L=Object.values(layout),ox=L.length?Math.min(...L.map(v=>v.x)):0,oy=L.length?Math.min(...L.map(v=>v.y)):0;for(const k in layout){const v=layout[k];layout[k]={x:R3(v.x-ox),y:R3(v.y-oy),rot:v.rot}}
  return{app:'3D Сканер',exported:new Date().toISOString(),settings:{},projects:[{id:'scan_'+scan.id,name:scan.name,kind:'flat',client:'',addr:'',date:new Date(scan.date).toLocaleDateString('ru-RU'),rooms:out,layout}]}}
@@ -109,7 +150,7 @@ function vHome(){const s=S.support,list=scans();
  <button class="btn sec" data-a="startRuler" ${s&&s.ar?'':'disabled'}>AR-рулетка<small>Расстояние между двумя точками в пространстве.</small></button></div>
  <h2 style="margin-top:20px">Сохранённые сканы</h2>${list.length?list.map(x=>`<button class="item" data-a="open" data-id="${x.id}"><span class="grow"><b>${esc(x.name)}</b><br><span class="small muted">${x.type==='rooms'?x.rooms.length+' пом.':(x.n||0).toLocaleString('ru-RU')+' точек'} · ${new Date(x.date).toLocaleString('ru-RU')}</span></span><span>›</span></button>`).join(''):'<p class="muted small">Пока пусто.</p>'}
  <p><button class="btn sec" data-a="help">Как сканировать</button></p>`}
-function vHelp(){return`<h1>Как сканировать</h1><div class="card"><h3>Помещение</h3><ol class="small"><li>Включите свет, уберите с пола лишнее у стен. Медленно ведите телефоном над полом, пока не появится кольцо.</li><li>Наведите кольцо на угол комнаты у пола и нажмите «Угол». Обойдите все углы по порядку (по или против часовой — неважно).</li><li>«Замкнуть» — после последнего угла.</li><li>Высота: наведите кольцо на потолок или верх стены и нажмите «Высота». Не ловится — «Пропустить», введёте рулеткой.</li><li>Проёмы: «Дверь»/«Окно» → наведите на один край, «Край», затем на другой край. Затем верх (и низ окна) — или пропустите.</li><li>«Следующая комната» — продолжайте, не закрывая сканер: комнаты встанут на план так, как стоят на самом деле.</li></ol><p class="small muted">Точность ARCore — обычно 1–3 см на стену. Ключевые размеры (ниши под мебель, проёмы) проверяйте дальномером.</p></div>
+function vHelp(){return`<h1>Как сканировать</h1><div class="card"><h3>Помещение</h3><ol class="small"><li>Включите свет, уберите с пола лишнее у стен. Медленно ведите телефоном над полом, пока не появится кольцо.</li><li>Наведите кольцо на угол комнаты у пола и нажмите «Угол». Обойдите все углы по порядку (по или против часовой — неважно).</li><li>«Замкнуть» — после последнего угла.</li><li>Высота: наведите кольцо на потолок или верх стены и нажмите «Высота». Не ловится — «Пропустить», затем внесите измеренную рулеткой высоту перед выгрузкой.</li><li>Проёмы: «Дверь»/«Окно» → наведите на один край, «Край», затем на другой край. Затем верх (и низ окна); если пропустили, внесите фактические размеры перед выгрузкой.</li><li>«Следующая комната» — продолжайте, не закрывая сканер: комнаты встанут на план так, как стоят на самом деле.</li></ol><p class="small muted">Точность ARCore — обычно 1–3 см на стену. Ключевые размеры (ниши под мебель, проёмы) проверяйте дальномером.</p></div>
  <div class="card"><h3>Предмет</h3><ol class="small"><li>Поставьте предмет на свободное место, отойдите на 1–2 м.</li><li>«Запись» и медленно обойдите предмет кругом, держа его в кадре.</li><li>«Стоп» — увидите облако точек и габариты. Файл PLY открывается в Blender, MeshLab, CloudCompare.</li></ol><p class="small muted">Нужен телефон с поддержкой глубины ARCore (Depth API). Мелкие детали меньше 3–5 см датчик не различает.</p></div>
  <button class="btn sec" data-a="home">Назад</button>`}
 function planRooms(scan){const rooms=scan.rooms.filter(r=>r.corners.length>=2),fr=[...new Set(rooms.map(r=>r.frame||0))];if(fr.length<2)return rooms;let x0=0;const out=[];
@@ -117,12 +158,13 @@ function planRooms(scan){const rooms=scan.rooms.filter(r=>r.corners.length>=2),f
 function roomPlanSVG(scan,sel){const rooms=planRooms(scan),all=rooms.flatMap(r=>r.corners);if(!all.length)return'';const xs=all.map(p=>p[0]),ys=all.map(p=>p[1]),mnx=Math.min(...xs),mxx=Math.max(...xs),mny=Math.min(...ys),mxy=Math.max(...ys),W=600,H=Math.max(260,Math.min(520,600*(mxy-mny+1)/(mxx-mnx+1))),pad=40,k=Math.min((W-2*pad)/Math.max(mxx-mnx,.5),(H-2*pad)/Math.max(mxy-mny,.5)),T=p=>[pad+(p[0]-mnx)*k,pad+(p[1]-mny)*k];
  let s=`<svg class="plan" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg">`;rooms.forEach((r,ri)=>{const P=r.corners.map(T);s+=`<polygon points="${P.map(p=>p.join(',')).join(' ')}" fill="${ri===sel?'#ffe2cc':'#ece7dc'}" stroke="#222" stroke-width="3"/>`;
   r.corners.forEach((a,i)=>{const b=r.corners[(i+1)%r.corners.length],A=T(a),B=T(b),m=[(A[0]+B[0])/2,(A[1]+B[1])/2];s+=`<text x="${m[0]}" y="${m[1]-6}" font-size="15" text-anchor="middle" fill="#222" paint-order="stroke" stroke="#fff" stroke-width="4">${fmt(dist(a,b),2)}</text>`});
-  (r.ops||[]).forEach(o=>{const a=r.corners[o.wall],b=r.corners[(o.wall+1)%r.corners.length],L=dist(a,b)||1,t0=o.offset/L,t1=(o.offset+o.w)/L,A=T([a[0]+(b[0]-a[0])*t0,a[1]+(b[1]-a[1])*t0]),B=T([a[0]+(b[0]-a[0])*t1,a[1]+(b[1]-a[1])*t1]);s+=`<line x1="${A[0]}" y1="${A[1]}" x2="${B[0]}" y2="${B[1]}" stroke="${o.type==='window'?'#2f8fd6':'#e0620d'}" stroke-width="7"/>`});
+  (r.ops||[]).forEach(o=>{if(!o||!Number.isInteger(o.wall)||o.wall<0||o.wall>=r.corners.length||!Number.isFinite(o.offset)||!Number.isFinite(o.w))return;const a=r.corners[o.wall],b=r.corners[(o.wall+1)%r.corners.length],L=dist(a,b)||1,t0=o.offset/L,t1=(o.offset+o.w)/L,A=T([a[0]+(b[0]-a[0])*t0,a[1]+(b[1]-a[1])*t0]),B=T([a[0]+(b[0]-a[0])*t1,a[1]+(b[1]-a[1])*t1]);s+=`<line x1="${A[0]}" y1="${A[1]}" x2="${B[0]}" y2="${B[1]}" stroke="${o.type==='window'?'#2f8fd6':'#e0620d'}" stroke-width="7"/>`});
   const c=P.reduce((q,p)=>[q[0]+p[0]/P.length,q[1]+p[1]/P.length],[0,0]);s+=`<text x="${c[0]}" y="${c[1]}" font-size="17" font-weight="700" text-anchor="middle" fill="#111">${esc(r.name||'Помещение '+(ri+1))}</text><text x="${c[0]}" y="${c[1]+20}" font-size="14" text-anchor="middle" fill="#444">${fmt(Math.abs(polyArea(r.corners)),2)} м²</text>`});
  return s+'</svg>'}
 function vRoomReview(){const sc=S.scan;return`<div class="row"><button class="btn sec" data-a="home">‹ Сканы</button><span class="grow"></span><button class="btn bad" data-a="delScan">Удалить</button></div>
  <h1><input data-f="name" value="${esc(sc.name)}" aria-label="Название"></h1><div class="card">${roomPlanSVG(sc)}<p class="small muted" style="margin:8px 0 0">Оранжевым — двери, синим — окна. Комнаты стоят так, как были отсканированы.</p></div>
  ${sc.rooms.map((r,ri)=>`<div class="card"><div class="row"><input data-f="r.${ri}.name" value="${esc(r.name||'Помещение '+(ri+1))}" class="grow" aria-label="Название помещения"><button class="btn bad" data-a="delRoom" data-i="${ri}">×</button></div>
+  ${roomExportNotice(r,ri)}
   <table style="margin-top:8px"><tr><td>Площадь</td><td class="n">${fmt(Math.abs(polyArea(r.corners)),2)} м²</td></tr><tr><td>Высота, м</td><td><input inputmode="decimal" data-f="r.${ri}.h" value="${r.h?fmt(r.h,3):''}" placeholder="не измерена"></td></tr><tr><td>Стены, м</td><td class="n small">${r.corners.map((a,i)=>fmt(dist(a,r.corners[(i+1)%r.corners.length]),3)).join(' · ')}</td></tr></table>
   ${(r.ops||[]).length?`<table style="margin-top:8px"><tr><th>Проём</th><th>Стена</th><th>Ширина</th><th>Высота</th><th>Подок.</th><th></th></tr>${r.ops.map((o,oi)=>`<tr><td>${o.type==='window'?'Окно':'Дверь'}</td><td>${o.wall+1}</td><td><input inputmode="decimal" data-f="o.${ri}.${oi}.w" value="${fmt(o.w,3)}"></td><td><input inputmode="decimal" data-f="o.${ri}.${oi}.h" value="${o.h?fmt(o.h,3):''}" placeholder="—"></td><td>${o.type==='window'?`<input inputmode="decimal" data-f="o.${ri}.${oi}.sill" value="${o.sill!=null?fmt(o.sill,3):''}" placeholder="—">`:''}</td><td><button class="btn bad" style="min-height:34px;padding:4px 10px" data-a="delOp" data-r="${ri}" data-i="${oi}">×</button></td></tr>`).join('')}</table>`:'<p class="small muted">Проёмов нет.</p>'}</div>`).join('')}
  <div class="card"><h2>Выгрузка</h2><p class="small muted">Сохраните файл JSON. В «Замер и смета»: ⚙ → «Восстановить копию» → выберите файл — объект добавится к вашим, ничего не сотрётся. В «Студии дизайна»: «Загрузить JSON из «Замер и смета»».</p><button class="btn" data-a="exportZamer">Отправить в «Замер и смета» / «Студию»</button></div>`}
@@ -190,7 +232,7 @@ function arAction(a){const h=AR.hit,c=AR.cur;
  if(a==='corner'){if(!needHit())return;if(AR.floorY==null){if(!h.horiz){toast('Наведите на пол');return}AR.floorY=h.y}const p=[h.x,h.z];if(c.corners.length&&dist(p,c.corners[c.corners.length-1])<.05){toast('Слишком близко к предыдущему углу');return}
   c.corners.push(p);c.mk=c.mk||[];c.mk.push(addMarker(h.x,AR.floorY,h.z,0xff8a3d));if(c.corners.length>1){const a2=c.corners[c.corners.length-2];c.mk.push(addLine([a2[0],AR.floorY,a2[1]],[p[0],AR.floorY,p[1]],0xffffff));c.mk.push(addLabel(fmt(dist(a2,p),2),(a2[0]+p[0])/2,AR.floorY+.05,(a2[1]+p[1])/2))}}
  else if(a==='undo'){c.corners.pop();const k=c.corners.length?3:1;for(let i=0;i<k&&c.mk&&c.mk.length;i++){AR.scene.remove(c.mk.pop())}if(!c.corners.length&&!AR.rooms.length)AR.floorY=null}
- else if(a==='close'){const a2=c.corners[c.corners.length-1],p=c.corners[0];addLine([a2[0],AR.floorY,a2[1]],[p[0],AR.floorY,p[1]]);addLabel(fmt(dist(a2,p),2),(a2[0]+p[0])/2,AR.floorY+.05,(a2[1]+p[1])/2);AR.step='height';toast('Контур замкнут: '+fmt(Math.abs(polyArea(c.corners)),2)+' м²')}
+ else if(a==='close'){try{validateContour(c.corners)}catch(e){toast(e.message,5000);return}const a2=c.corners[c.corners.length-1],p=c.corners[0];addLine([a2[0],AR.floorY,a2[1]],[p[0],AR.floorY,p[1]]);addLabel(fmt(dist(a2,p),2),(a2[0]+p[0])/2,AR.floorY+.05,(a2[1]+p[1])/2);AR.step='height';toast('Контур замкнут: '+fmt(Math.abs(polyArea(c.corners)),2)+' м²')}
  else if(a==='height'){if(!needHit())return;const hh=h.y-AR.floorY;if(hh<1.5||hh>8){toast('Высота '+fmt(hh,2)+' м — наведите точнее на потолок');return}c.h=hh;AR.step='ops';drawWalls(c)}
  else if(a==='skipH'){AR.step='ops'}
  else if(a==='door'||a==='window'){AR.op={type:a};AR.step='opE1'}
@@ -242,7 +284,7 @@ document.addEventListener('click',async e=>{const ar=e.target.closest('[data-ar]
  else if(a==='delScan'){if(!b.dataset.sure){b.dataset.sure=1;b.textContent='Точно удалить?';return}const id=(S.screen==='room'?S.scan:S.cloud).id;saveScans(scans().filter(s=>s.id!==id));try{await IDB.del(id)}catch(err){}S.screen='home';render()}
  else if(a==='delRoom'){S.scan.rooms.splice(+b.dataset.i,1);persistScan();render()}
  else if(a==='delOp'){S.scan.rooms[+b.dataset.r].ops.splice(+b.dataset.i,1);persistScan();render()}
- else if(a==='exportZamer'){if(!S.scan.rooms.some(r=>r.corners.length>=3)){toast('Нет замкнутых помещений');return}await shareOrSave(S.scan.name.replace(/[\\/:*?"<>|]/g,'-')+'.json',new Blob([JSON.stringify(toZamer(S.scan))],{type:'application/json'}))}
+ else if(a==='exportZamer'){try{const data=toZamer(S.scan);await shareOrSave(S.scan.name.replace(/[\\/:*?"<>|]/g,'-')+'.json',new Blob([JSON.stringify(data)],{type:'application/json'}))}catch(e){toast('Выгрузка не подготовлена: '+e.message,6000)}}
  else if(a==='exportPly'){await shareOrSave(S.cloud.name.replace(/[\\/:*?"<>|]/g,'-')+'.ply',plyBlob(S.cloud.points,S.cloud.n,S.cloud.floorY))}
  else if(a==='exportDims'){const c=S.cloud,t='﻿Предмет;Ширина, мм;Глубина, мм;Высота, мм;Точек\r\n'+[c.name,c.dims?mm(c.dims.w):'',c.dims?mm(c.dims.d):'',c.dims?mm(c.dims.h):'',c.n].join(';');await shareOrSave(c.name.replace(/[\\/:*?"<>|]/g,'-')+'.csv',new Blob([t],{type:'text/csv'}))}});
 function persistScan(){const l=scans(),i=l.findIndex(s=>s.id===S.scan.id);if(i>=0){l[i]=S.scan;saveScans(l)}}
