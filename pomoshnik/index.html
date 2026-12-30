@@ -136,6 +136,8 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
   <h2>Работа</h2>
   <label>Файл статьи или работы (.docx лучше всего; также .pdf, .odt, .rtf, .txt)<input type="file" id="fmtFile" accept=".docx,.pdf,.odt,.rtf,.txt,.md"></label>
   <p class="tip">Word оформляется на месте: таблицы, рисунки, формулы и сноски остаются. Из PDF и текста берётся только текст — таблицы и рисунки придётся вставить заново.</p>
+  <label class="tip" style="font-weight:500"><input type="checkbox" id="fmtRefConsent" autocomplete="off" disabled> Разрешаю отправить строки списка литературы в Crossref для уточнения библиографических данных</label>
+  <p class="tip" id="fmtRefConsentNote">По умолчанию оформление локальное: текст библиографических записей сохраняется. Разрешение действует только для выбранного файла; в режиме «Не менять» запросов не будет.</p>
   <button type="button" id="fmtRun" disabled>Оформить</button>
   <p id="fmtStatus" class="status tip" role="status" aria-live="polite"></p>
   <ul id="fmtReport" class="plain"></ul>
@@ -231,7 +233,7 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 <script src="diff.js?v=202611111857"></script>
 <script src="refs.js?v=202612290900"></script>
 <script src="format.js?v=202612291700"></script>
-<script src="ui.js?v=202612290900"></script>
+<script src="ui.js?v=202612300700"></script>
 <script src="file-viewer.js?v=20261210"></script>
 <script>
 (()=>{

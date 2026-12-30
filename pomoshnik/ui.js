@@ -218,7 +218,11 @@ $('sciReport').onclick = async () => {
 const F = window.PomFormat, P = F.PRESETS;
 const FIELDS = ['font', 'size', 'spacing', 'indent', 'left', 'right', 'top', 'bottom', 'align', 'pageNum', 'refStyle', 'captions', 'tableSize'];
 const CHECKS = ['noFirstNum', 'upperStructural', 'newPage', 'sectionIndent', 'hanging', 'dropEmpty'];
-let fmtFile = null, fmtOut = null, custom = null;
+let fmtFile = null, fmtOut = null, custom = null, fmtJob = null;
+// Consent is per selected file only; reset even if a browser restores a form.
+$('fmtRefConsent').checked = false;
+$('fmtRefConsent').disabled = true;
+window.addEventListener('pageshow', () => { $('fmtRefConsent').checked = false; });
 for (const [k, v] of Object.entries(P)) $('fmtPreset').add(new Option(v.name, k));
 $('fmtPreset').add(new Option('Свои параметры (по загруженным требованиям)', 'custom'));
 function fill(s) {
@@ -261,18 +265,27 @@ function readReq() {
   if (miss.length) ul.append(el('li', 'bad', 'Не найдено: ' + miss.map(k => LABEL[k].toLowerCase()).join(', ') + ' — оставлены значения выбранного стандарта.'));
   $('fmtPreset').value = 'custom'; $('fmtPreset').onchange();
 }
-$('fmtFile').onchange = e => { fmtFile = e.target.files[0] || null; e.target.value = ''; $('fmtRun').disabled = !fmtFile; $('fmtDownload').hidden = true; $('fmtReport').replaceChildren(); $('fmtStatus').textContent = fmtFile ? 'Файл: ' + fmtFile.name : ''; };
+$('fmtFile').onchange = e => {
+  if (fmtJob) { fmtJob.abort(); fmtJob = null; }
+  fmtFile = e.target.files[0] || null; fmtOut = null; e.target.value = '';
+  $('fmtRefConsent').checked = false; $('fmtRefConsent').disabled = !fmtFile;
+  $('fmtRun').disabled = !fmtFile; $('fmtDownload').hidden = true; $('fmtReport').replaceChildren(); $('fmtStatus').textContent = fmtFile ? 'Файл: ' + fmtFile.name : '';
+};
 $('fmtRun').onclick = async () => {
   if (!fmtFile) return;
-  const s = current(); $('fmtRun').disabled = true; $('fmtDownload').hidden = true; $('fmtReport').replaceChildren();
+  const s = current(), file = fmtFile, job = new AbortController(); fmtJob = job;
+  const allowLookup = s.refStyle !== 'keep' && $('fmtRefConsent').checked;
+  let requested = false; $('fmtRefConsent').disabled = true;
+  $('fmtRun').disabled = true; $('fmtDownload').hidden = true; $('fmtReport').replaceChildren();
   $('fmtStatus').textContent = 'Оформляю…';
   try {
-    let bytes = new Uint8Array(await fmtFile.arrayBuffer());
+    let bytes = new Uint8Array(await file.arrayBuffer());
     const isDocx = bytes[0] === 0x50 && bytes[1] === 0x4B && (await JSZip.loadAsync(bytes)).file('word/document.xml');
-    if (!isDocx) bytes = await F.textToDocx(await PomText.extract(bytes, fmtFile.name));
-    const lookup = async text => { const e = PomRefs.parseEntry(text, 1); if (e.kind !== 'публикация') return null; const r = await PomRefs.checkEntry(e, { openAlex: false }); return r.status === 'найден' && r.match && r.match.people ? r.match : null; };
-    const { bytes: out, report: r } = await F.formatDocx(bytes, s, { refLookup: s.refStyle === 'keep' ? null : lookup, onProgress: (i, n) => { $('fmtStatus').textContent = 'Список литературы: ищу данные источников в Crossref — ' + i + ' из ' + n; } });
-    fmtOut = { name: fmtFile.name.replace(/\.[^.]+$/, '') + ' — оформлено.docx', bytes: out };
+    if (!isDocx) bytes = await F.textToDocx(await PomText.extract(bytes, file.name));
+    const lookup = async text => { if (job.signal.aborted) return null; const e = PomRefs.parseEntry(text, 1); if (e.kind !== 'публикация') return null; requested = true; const r = await PomRefs.checkEntry(e, { openAlex: false, signal: job.signal }); return r.status === 'найден' && r.match && r.match.people ? r.match : null; };
+    const { bytes: out, report: r } = await F.formatDocx(bytes, s, { refLookup: allowLookup ? lookup : null, onProgress: (i, n) => { if (fmtJob !== job) return; $('fmtStatus').textContent = 'Список литературы: ищу данные источников в Crossref — ' + i + ' из ' + n; } });
+    if (fmtJob !== job || job.signal.aborted) return;
+    fmtOut = { name: file.name.replace(/\.[^.]+$/, '') + ' — оформлено.docx', bytes: out };
     const ul = $('fmtReport'); const add = (t, bad) => ul.append(el('li', bad ? 'bad' : '', t));
     add('Страница: A4, поля ' + [s.left, s.right, s.top, s.bottom].map(v => String(v).replace('.', ',')).join(' / ') + ' мм; ' + s.font + ' ' + s.size + ' пт, интервал ' + String(s.spacing).replace('.', ',') + ', абзац ' + String(s.indent).replace('.', ',') + ' см.');
     add('Абзацев текста: ' + r.body + '; заголовков разделов: ' + r.headings + '; структурных элементов («Введение», «Заключение»…): ' + r.struct + '.');
@@ -280,15 +293,18 @@ $('fmtRun').onclick = async () => {
     if (r.tables) add('Абзацев в таблицах: ' + r.tables + ' (кегль ' + s.tableSize + ', одинарный интервал).');
     if (r.emptyRemoved) add('Убрано лишних пустых строк: ' + r.emptyRemoved + '.');
     if (r.refsAll) {
-      add(s.refStyle === 'keep' ? 'Список литературы: ' + r.refsAll + ' записей, оформление не менялось.' : 'Список литературы: переоформлено ' + r.refsDone + ' из ' + r.refsAll + ' по ' + (SHOW[s.refStyle] || s.refStyle) + ' (по данным Crossref).');
-      if (r.refsLeft.length) add('Не найдены в Crossref, оставлены как были — оформите вручную: ' + r.refsLeft.map(x => '«' + x + '…»').join('; '), true);
+      if (!allowLookup || !requested) add('Список литературы: ' + r.refsAll + ' записей. Текст записей не переформирован, запросов в Crossref не было. Локальное форматирование абзацев и шрифта применено.');
+      else {
+        add('Список литературы: переоформлено ' + r.refsDone + ' из ' + r.refsAll + ' по ' + (SHOW[s.refStyle] || s.refStyle) + ' (по данным Crossref).');
+        if (r.refsLeft.length) add('Не подтверждены по Crossref, оставлены как были — проверьте вручную: ' + r.refsLeft.map(x => '«' + x + '…»').join('; '), true);
+      }
     } else add('Список литературы не найден (нужен заголовок «Список литературы», «Литература» или «References»).', true);
     if (!isDocx) add('Исходник не в формате Word: собран новый документ только из текста.', true);
     for (const n of r.notes) add(n);
     $('fmtStatus').textContent = 'Готово. Откройте файл и проверьте титульный лист и заголовки — их распознавание автоматическое.';
     $('fmtDownload').hidden = false;
-  } catch (err) { $('fmtStatus').textContent = 'Не удалось оформить: ' + (err.message || err); }
-  finally { $('fmtRun').disabled = !fmtFile; }
+  } catch (err) { if (fmtJob === job) $('fmtStatus').textContent = 'Не удалось оформить: ' + (err.message || err); }
+  finally { if (fmtJob === job) { fmtJob = null; $('fmtRun').disabled = !fmtFile; $('fmtRefConsent').disabled = !fmtFile; } }
 };
 $('fmtDownload').onclick = () => { if (fmtOut) saveFile(fmtOut.name, fmtOut.bytes, DOCX); };
 })();

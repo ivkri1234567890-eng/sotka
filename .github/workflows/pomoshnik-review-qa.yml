@@ -1,0 +1,21 @@
+name: Pomoshnik privacy review - browser QA
+on:
+  push:
+    branches: ['review/pomoshnik-format-consent-20261230']
+    paths: ['pomoshnik/**', '.github/workflows/pomoshnik-review-qa.yml']
+permissions:
+  contents: read
+jobs:
+  consent:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-save --ignore-scripts --no-package-lock playwright@1.58.2
+      - run: node --check pomoshnik/ui.js
+      - run: node pomoshnik/format-consent-ui.test.mjs
