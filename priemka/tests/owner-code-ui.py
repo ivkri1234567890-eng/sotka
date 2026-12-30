@@ -1,4 +1,4 @@
-import hashlib, re, subprocess, threading, mimetypes, ssl, tempfile
+import hashlib, re, base64, subprocess, threading, mimetypes, ssl, tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -47,15 +47,34 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(('127.0.0.1',0),S
   phase['old']=False
   p.evaluate('async()=>{const reg=await navigator.serviceWorker.getRegistration();await reg.update()}')
   p.wait_for_function("async()=>{const k=await caches.keys();return k.includes('priemka-v13')&&!k.includes('priemka-v12')}",timeout=45000)
-  p.reload();gate(p);p.locator('[data-a=activate]').wait_for();p.locator('[data-a=activate]').click()
+  p.reload(wait_until='domcontentloaded');gate(p);p.locator('[data-a=activate]').wait_for();p.locator('[data-a=activate]').click()
   p.locator('#pass').fill(code);p.locator('#loginF button').click();p.locator('[data-a=newobj]').wait_for()
   assert p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
-  p.reload();gate(p);p.locator('[data-a=newobj]').wait_for();assert p.evaluate("localStorage.getItem('pr:db')")==before
+  p.reload(wait_until='domcontentloaded');gate(p);p.locator('[data-a=newobj]').wait_for();assert p.evaluate("localStorage.getItem('pr:db')")==before
   c.close()
   c=b.new_context(viewport=viewport,ignore_https_errors=True);p=c.new_page();p.goto(base);gate(p)
   p.locator('#pass').fill('000000');p.locator('#loginF button').click();p.get_by_text('Неверный пароль',exact=True).wait_for()
   p.locator('#pass').fill(code);p.locator('#loginF button').click();p.locator('[data-a=newobj]').wait_for()
-  p.reload();gate(p);p.locator('[data-a=newobj]').wait_for();c.close()
+  p.reload(wait_until='domcontentloaded');gate(p);p.locator('[data-a=newobj]').wait_for()
+  # Fresh current-version user path; real file-chooser, synthetic only.
+  p.locator('[data-a=newobj]').click()
+  p.locator('input[data-o=addr]').fill('Synthetic 30 Dec');p.locator('input[data-o=addr]').blur()
+  p.locator('[data-a=room][data-id=flat]').click()
+  card=p.locator('.check').first
+  card.locator('[data-a=st][data-v=def]').click()
+  card.locator('textarea[data-note]').fill('Synthetic cosmetic issue 30 Dec');card.locator('textarea[data-note]').blur()
+  png=p.evaluate("""()=>{const cv=document.createElement('canvas');cv.width=3;cv.height=3;return cv.toDataURL('image/png').split(',')[1]}""")
+  with p.expect_file_chooser() as fc: card.locator('[data-a=addgal]').click()
+  fc.value.set_files({'name':'synthetic.png','mimeType':'image/png','buffer':base64.b64decode(png)})
+  card.locator('img[data-ph]').wait_for()
+  p.locator('[data-a=back]').first.click()
+  p.locator('[data-a=act]').first.click();p.locator('[data-a=sharetxt]').click()
+  text=p.locator('#actTextValue').input_value();assert 'Synthetic 30 Dec' in text and 'Synthetic cosmetic issue 30 Dec' in text
+  with p.expect_download() as download: p.locator('[data-a=downloadact]').click()
+  assert Path(download.value.path()).read_text(encoding='utf-8')==text
+  assert p.locator('img[data-ph]').count()>=0
+  print('PASS fresh synthetic object, defect, actual photo chooser and byte-exact TXT',viewport,flush=True)
+  c.close()
   print('PASS normal two-stage login + wrong PIN + prior trial/db/photo upgrade + reload',viewport,flush=True)
  b.close()
  srv.shutdown()

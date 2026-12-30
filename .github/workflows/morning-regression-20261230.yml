@@ -19,4 +19,5 @@ jobs:
       - run: node numeric-grade.test.cjs
       - run: python numeric-grade-browser.test.py
       - run: python priemka/tests/owner-code-ui.py
-      - run: python qa/smu-live-20261230.py
+      - if: always()
+        run: python qa/smu-live-20261230.py
