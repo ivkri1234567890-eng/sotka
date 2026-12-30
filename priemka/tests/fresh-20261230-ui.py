@@ -52,6 +52,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(('127.0.0.1',0),S
   png=p.evaluate("""()=>{const cv=document.createElement('canvas');cv.width=3;cv.height=3;return cv.toDataURL('image/png').split(',')[1]}""")
   with p.expect_file_chooser() as fc: card.locator('[data-a=addgal]').click()
   fc.value.set_files({'name':'synthetic.png','mimeType':'image/png','buffer':base64.b64decode(png)})
+  p.locator('.modal [data-t=save]').wait_for();p.locator('.modal [data-t=save]').click();p.locator('.modal').wait_for(state='detached')
   card.locator('img[data-ph]').wait_for()
   p.locator('[data-a=back]').first.click()
   p.locator('[data-a=act]').first.click();p.locator('[data-a=sharetxt]').click()
