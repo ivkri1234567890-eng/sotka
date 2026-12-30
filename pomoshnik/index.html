@@ -219,7 +219,7 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 <section id="pxView" hidden>
  <div class="panel">
   <h2>PDF → Excel</h2>
-  <p class="tip">Извлекаем таблицы из PDF, сканов и фотографий прямо на устройстве. OCR распознаёт русский и английский; при первом запуске требуется интернет для загрузки модели (~12–16 МБ). Документы не отправляются.</p>
+  <p class="tip">Извлекаем таблицы из PDF, сканов и фотографий прямо на устройстве. OCR распознаёт русский и английский; при первом запуске требуется загрузка модели с этого сайта (~7,5 МБ). Документы не отправляются.</p>
   <label>Выберите PDF или фото (до 20 МБ)<input id="pxFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"></label>
   <label>Распознавание<select id="pxMode"><option value="auto">Авто: текст PDF + OCR сканов</option><option value="ocr">OCR всех страниц / фото</option><option value="text">Только текстовый слой PDF</option></select></label><label>Язык OCR<select id="pxLang"><option value="rus+eng">Русский + английский</option><option value="rus">Русский</option><option value="eng">Английский</option></select><small>До 60 страниц PDF; не более 10 страниц OCR за раз. Фото выровняйте и снимайте без бликов.</small></label><button id="pxRun" type="button" disabled>Распознать таблицы</button><button id="pxCancel" type="button" class="secondary" hidden>Отменить обработку</button>
   <p id="pxStatus" class="tip" role="status" style="overflow-wrap:anywhere" aria-live="polite"></p>

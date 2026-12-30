@@ -27,7 +27,9 @@ def fixtures(d):
     return p,j,pdf,blank,bad
 def load(page,path):
     page.locator('#pxFile').set_input_files(str(path));page.locator('#pxRun').click()
-    page.locator('#pxResult').wait_for(state='visible',timeout=180000)
+    page.wait_for_function("!document.querySelector('#pxResult').hidden || document.querySelector('#pxStatus').textContent.startsWith('Не удалось')",timeout=70000)
+    print('OCR status',page.locator('#pxStatus').inner_text(),flush=True)
+    assert page.locator('#pxResult').is_visible(),page.locator('#pxStatus').inner_text()
 def check_ocr(page):
     vals=page.locator('#pxTable textarea').evaluate_all('(es)=>es.map(e=>e.value)')
     print('OCR cells',vals,flush=True)
@@ -39,8 +41,8 @@ def check_ocr(page):
 def save(page,target):
     with page.expect_download(timeout=20000) as dl:page.locator('#pxSave').click()
     dl.value.save_as(target);return load_workbook(target)
-CORE='https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0/'
-LANG='https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd/'
+CORE='/ocr-vendor/tesseract-core-lstm.wasm.js'
+LANG='/ocr-vendor/'
 with tempfile.TemporaryDirectory() as tmp:
     d=pathlib.Path(tmp);png,jpg,pdf,blank,bad=fixtures(d)
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler);url=f'http://127.0.0.1:{server.server_port}/sotka/pomoshnik/'
@@ -49,9 +51,9 @@ with tempfile.TemporaryDirectory() as tmp:
         b=pw.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
         for tag,w,h in [('desktop',1280,900),('mobile',390,844)]:
             c=b.new_context(viewport={'width':w,'height':h},accept_downloads=True,is_mobile=tag=='mobile',has_touch=tag=='mobile');page=c.new_page()
-            errors=[];requests=[];page.on('pageerror',lambda e:errors.append(str(e)));c.on('request',lambda r:requests.append((r.method,r.url)))
+            errors=[];requests=[];page.on('pageerror',lambda e:(errors.append(str(e)),print('PAGE ERROR',e,flush=True)));c.on('request',lambda r:requests.append((r.method,r.url)));c.on('requestfailed',lambda r:print('REQ FAILED',r.url,r.failure,flush=True));page.on('console',lambda m:print('CONSOLE',m.type,m.text[:400],flush=True))
             # Block unrelated pre-existing CDN scripts; actual OCR resources are allowed.
-            c.route('**/*',lambda route:route.continue_() if route.request.url.startswith(('http://127.0.0.1:',CORE,LANG)) else route.abort())
+            c.route('**/*',lambda route:route.continue_() if route.request.url.startswith('http://127.0.0.1:') else route.abort())
             page.goto(url,wait_until='load');page.locator('#pw').fill(PIN);page.locator('#gateForm button').click();page.locator('#app').wait_for(state='visible');page.locator('#pxTab').click()
             # Digital PDF regression test is separate. For mixed PDF, only pages without text use OCR.
             if tag=='desktop':
@@ -75,9 +77,10 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert wb['Стр 1']['A2'].data_type=='s'
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+2')
             assert not errors,errors
-            ocrreq=[(m,u) for m,u in requests if u.startswith((CORE,LANG))]
-            assert all(m=='GET' for m,u in ocrreq),ocrreq
-            print(tag,'OCR PASS, actual XLSX, review gate, bounded UI, external OCR downloads only GET',ocrreq,flush=True)
+            ocrreq=[(m,u) for m,u in requests if CORE in u or LANG in u]
+            assert all(m=='GET' and u.startswith('http://127.0.0.1:') for m,u in ocrreq),ocrreq
+            assert any('tesseract-core-lstm.wasm.js' in u for m,u in ocrreq),ocrreq
+            print(tag,'OCR PASS, actual XLSX, review gate, bounded UI, same-origin OCR downloads only GET',ocrreq,flush=True)
             # Failure invalidates the previous downloadable result; source remains unmodified.
             page.locator('#pxFile').set_input_files(str(bad));page.locator('#pxRun').click()
             page.get_by_text('Неподдерживаемый файл',exact=False).wait_for(timeout=10000)

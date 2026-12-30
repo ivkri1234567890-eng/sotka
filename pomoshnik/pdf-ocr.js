@@ -1,8 +1,8 @@
 /* Browser OCR adapter: Tesseract.js 6.0.1, local worker; only downloadable public resources. */
 (function(root){
 'use strict';
-const CORE='https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0';
-const LANG='https://cdn.jsdelivr.net/gh/tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd';
+const CORE='ocr-vendor/tesseract-core-lstm.wasm.js';
+const LANG='ocr-vendor';
 const MAX_PIXELS=3500000, MAX_SIDE=2200, TARGET_WIDTH=1600;
 function fit(w,h,upscale){
   if(!(w>0&&h>0&&Number.isFinite(w)&&Number.isFinite(h)))throw Error('Неверные размеры изображения');
@@ -56,7 +56,7 @@ function session(lang,log){
     if(!pending){
       pending=load().then(T=>{
         if(cancelled)throw Error('Отменено');
-        return T.createWorker(lang,1,{workerPath:new URL('ocr-vendor/worker.min.js',document.baseURI).href,workerBlobURL:false,corePath:CORE,langPath:LANG,gzip:false,cacheMethod:'write',cachePath:'pom-ocr-fast-87416418',logger:m=>{if(!cancelled)log(m);},errorHandler:e=>{if(rejectActive)rejectActive(Error(String(e)));cancel();}});
+        return T.createWorker(lang,1,{workerPath:new URL('ocr-vendor/worker.min.js',document.baseURI).href,workerBlobURL:false,corePath:new URL(CORE,document.baseURI).href,langPath:new URL(LANG,document.baseURI).href,gzip:true,cacheMethod:'write',cachePath:'pom-ocr-fast-87416418-local',logger:m=>{if(!cancelled)log(m);},errorHandler:e=>{if(rejectActive)rejectActive(Error(String(e)));cancel();}});
       }).then(w=>{if(cancelled){Promise.resolve(w.terminate()).catch(()=>{});throw Error('Отменено');}worker=w;return w;});
     }
     return guarded(pending,150000,'OCR не загрузился за 150 секунд. Проверьте интернет и попробуйте снова.');
