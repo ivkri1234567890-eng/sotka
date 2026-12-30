@@ -12,7 +12,7 @@ function layout(items, viewport, transform){
     const size=Math.max(1,Math.hypot(m[2],m[3])||Math.hypot(m[0],m[1])||10);
     if(!finite(m[4])||!finite(m[5])||!finite(it.width))throw Error('Некорректные координаты текста');
     if(Math.abs(m[1])>Math.abs(m[0])*0.25||m[0]<0)rotated++;
-    tokens.push({s:it.str,x:m[4],y:m[5],w:Math.max(0,it.width*viewport.scale),h:size});
+    tokens.push({s:it.str,x:m[4],y:m[5],w:Math.max(0,it.width*viewport.scale),h:size,low:Number.isFinite(it.conf)&&it.conf<75});
   }
   if(tokens.length>40000)throw Error('На странице слишком много фрагментов текста');
   tokens.sort((a,b)=>a.y-b.y||a.x-b.x);
@@ -30,8 +30,8 @@ function layout(items, viewport, transform){
       // Join normal word spacing; preserve genuine larger gaps as possible column separation.
       if(p&&gap<=Math.max(2,Math.min(p.h,t.h)*.65)){
         p.s+=(gap>Math.min(p.h,t.h)*.12&&!/\s$/.test(p.s)&&!/^\s/.test(t.s)?' ':'')+t.s;
-        p.end=Math.max(p.end,t.x+t.w);
-      } else r.parts.push({s:t.s,x:t.x,end:t.x+t.w,h:t.h});
+        p.end=Math.max(p.end,t.x+t.w);p.low=p.low||t.low;
+      } else r.parts.push({s:t.s,x:t.x,end:t.x+t.w,h:t.h,low:t.low});
     }
   }
   const counts=new Map();for(const r of rows){let n=r.parts.length;if(n>=2&&n<=40)counts.set(n,(counts.get(n)||0)+1);}
@@ -53,17 +53,17 @@ function parseCuts(value){
   return result;
 }
 function grid(page,cuts=page.cuts){
-  let collisions=0, crossing=0;
+  let collisions=0, crossing=0;const lowCells=[];
   const data=page.rows.map(r=>{
-    const cells=Array(cuts.length+1).fill('');
+    const cells=Array(cuts.length+1).fill(''),low=Array(cuts.length+1).fill(false);
     for(const p of r.parts){
       let i=0;while(i<cuts.length&&p.x>=cuts[i]*page.width/100)i++;
       if(i<cuts.length&&p.end>cuts[i]*page.width/100+1)crossing++;
-      if(cells[i]){collisions++;cells[i]+=' ';}cells[i]+=p.s;
+      if(cells[i]){collisions++;cells[i]+=' ';}cells[i]+=p.s;low[i]=low[i]||!!p.low;
     }
-    return cells;
+    lowCells.push(low);return cells;
   });
-  return {data,collisions,crossing};
+  return {data,collisions,crossing,lowCells};
 }
 function clean(s){s=String(s??'');if(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(s)||/[\uD800-\uDFFF]/u.test(s))throw Error('Ячейка содержит недопустимый символ; исправьте её в предпросмотре');if(s.length>32767)throw Error('Ячейка длиннее 32767 символов');return s;}
 function xml(s){return clean(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/\r/g,'&#13;');}
@@ -86,7 +86,7 @@ function sheetXML(rows,numbers){
 }
 async function workbook(Zip,pages,numbers){
   const zip=new Zip(), prefix='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',ns='http://schemas.openxmlformats.org';
-  const sheets=[{name:'Проверка',data:[['Страница','Строки','Столбцы','Примечание'],...pages.map((p,i)=>[String(i+1),String(p.data.length),String(p.cuts.length+1),p.data.length?(p.rotated?'Есть повернутый текст. ':'')+'Только текстовый слой; сверьте с PDF.':'Нет извлекаемого текста; OCR не выполнен.'])]},...pages.map((p,i)=>({name:'Стр '+(i+1),data:p.data}))];
+  const sheets=[{name:'Проверка',data:[['Страница','Строки','Столбцы','Примечание'],...pages.map((p,i)=>[String(i+1),String(p.data.length),String(p.cuts.length+1),p.ocr?(p.data.length?'OCR; слов '+p.total+', низкая уверенность '+p.low+'; обязательно сверить.':'OCR выполнено; текст не распознан.'):(p.data.length?(p.rotated?'Есть повернутый текст. ':'')+'Только текстовый слой; сверьте с PDF.':'Нет извлекаемого текста; OCR не выполнен.')])]},...pages.map((p,i)=>({name:'Стр '+(i+1),data:p.data}))];
   zip.file('[Content_Types].xml',prefix+'<Types xmlns="'+ns+'/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>'+sheets.map((_,i)=>'<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('')+'</Types>');
   zip.file('_rels/.rels',prefix+'<Relationships xmlns="'+ns+'/package/2006/relationships"><Relationship Id="rId1" Type="'+ns+'/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>');
   zip.file('xl/workbook.xml',prefix+'<workbook xmlns="'+ns+'/spreadsheetml/2006/main" xmlns:r="'+ns+'/officeDocument/2006/relationships"><sheets>'+sheets.map((s,i)=>'<sheet name="'+xml(s.name)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>').join('')+'</sheets></workbook>');

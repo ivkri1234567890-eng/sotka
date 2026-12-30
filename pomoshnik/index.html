@@ -33,7 +33,7 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 .checks{display:grid;gap:6px;margin-top:12px}.checks label{font-weight:450;margin:0;display:flex;gap:8px;align-items:flex-start}.found{margin:8px 0 0;padding-left:18px;font-size:14px;line-height:1.45}.found small{display:block}
 .gate{min-height:100vh;display:grid;place-items:center;padding:24px 18px}.gate form{width:min(360px,100%)}.gate input{font-size:20px;letter-spacing:.3em;text-align:center}.err{color:var(--bad)}
 [hidden]{display:none!important}
-#pxView .pxgrid td,#pxView .pxgrid th{min-width:112px}#pxView .pxgrid .pxcell{width:100%;min-width:100px;min-height:45px;margin:0;padding:7px;resize:vertical;font-size:16px;white-space:pre-wrap}#pxView .pxgrid{table-layout:auto}#pxView [hidden]{display:none!important}
+#pxView .pxgrid td,#pxView .pxgrid th{min-width:112px}#pxView .pxgrid .pxcell{width:100%;min-width:100px;min-height:45px;margin:0;padding:7px;resize:vertical;font-size:16px;white-space:pre-wrap}#pxView .pxgrid{table-layout:auto}#pxView .pxgrid .pxlow{border:2px solid #d97706;background:var(--warnbg);color:var(--ink)}#pxView [hidden]{display:none!important}
 </style>
 <body>
 <div class="gate" id="gate"><form id="gateForm" class="panel" autocomplete="off"><div class="brand">ПОМОЩНИК</div><h2 style="margin-top:8px">Вход</h2><label for="pw">Пароль<input type="password" id="pw" inputmode="numeric" required></label><button type="submit">Войти</button><p class="err" id="pwErr" hidden>Неверный пароль</p></form></div>
@@ -219,15 +219,15 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 <section id="pxView" hidden>
  <div class="panel">
   <h2>PDF → Excel</h2>
-  <p class="tip">Извлекаем таблицы из текстового PDF прямо на устройстве. Сканы и картинки пока не распознаются. Сложные таблицы требуют проверки.</p>
-  <label>Выберите PDF (до 20 МБ, 60 страниц)<input id="pxFile" type="file" accept=".pdf,application/pdf"></label>
-  <button id="pxRun" type="button" disabled>Распознать таблицы</button>
+  <p class="tip">Извлекаем таблицы из PDF, сканов и фотографий прямо на устройстве. OCR распознаёт русский и английский; при первом запуске требуется загрузка модели с этого сайта (~7,5 МБ). Документы не отправляются.</p>
+  <label>Выберите PDF или фото (до 20 МБ)<input id="pxFile" type="file" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp"></label>
+  <label>Распознавание<select id="pxMode"><option value="auto">Авто: текст PDF + OCR сканов</option><option value="ocr">OCR всех страниц / фото</option><option value="text">Только текстовый слой PDF</option></select></label><label>Язык OCR<select id="pxLang"><option value="rus+eng">Русский + английский</option><option value="rus">Русский</option><option value="eng">Английский</option></select><small>До 60 страниц PDF; не более 10 страниц OCR за раз. Фото выровняйте и снимайте без бликов.</small></label><button id="pxRun" type="button" disabled>Распознать таблицы</button><button id="pxCancel" type="button" class="secondary" hidden>Отменить обработку</button>
   <p id="pxStatus" class="tip" role="status" style="overflow-wrap:anywhere" aria-live="polite"></p>
  </div>
  <div id="pxResult" class="panel" hidden>
   <h2>Проверьте таблицу</h2>
   <label>Страница<select id="pxPage"></select></label>
-  <p id="pxPageInfo" class="tip"></p><p id="pxWarning" class="tip"></p>
+  <p id="pxPageInfo" class="tip"></p><p id="pxWarning" class="tip"></p><details id="pxImageBox" hidden><summary>Посмотреть исходное изображение</summary><img id="pxImage" alt="Исходная страница" style="max-width:100%;max-height:480px;display:block;margin:10px auto"></details>
   <div class="scroll" style="max-height:420px"><table id="pxTable" class="pxgrid"></table></div>
   <div class="navbar"><button id="pxPrev" type="button" class="mini">←</button><span id="pxRowsInfo"></span><button id="pxNext" type="button" class="mini">→</button></div>
   <input id="pxChunk" type="hidden" value="0">
@@ -237,9 +237,9 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
     <button type="button" id="pxApply" class="secondary">Пересчитать столбцы страницы</button>
   </details>
   <label style="font-weight:450"><input type="checkbox" id="pxNumbers"> Сохранять простые числа как числа (по умолчанию весь текст сохраняется без преобразований; артикулы лучше оставить текстом).</label>
-  <label id="pxConfirm" hidden style="font-weight:450"><input type="checkbox" id="pxAccept"> Понимаю, что страницы без текстового слоя будут пустыми в Excel.</label>
-  <button type="button" id="pxSave" disabled>Скачать Excel (.xlsx)</button>
-  <p class="tip">Каждая страница — отдельный лист. Лист «Проверка» показывает страницы без текста. Исходный PDF не меняется.</p>
+  <label id="pxConfirm" hidden style="font-weight:450"><input type="checkbox" id="pxAccept"> Понимаю, что страницы, на которых текст не распознан, будут пустыми в Excel.</label>
+  <label id="pxReviewBox" hidden style="font-weight:450"><input type="checkbox" id="pxReviewed"> Я сверил распознанные данные с оригиналом (OCR может ошибаться даже без выделения ячеек).</label><button type="button" id="pxSave" disabled>Скачать Excel (.xlsx)</button>
+  <p class="tip">Каждая страница — отдельный лист. Лист «Проверка» показывает способ распознавания и страницы без данных. Исходный PDF не меняется.</p>
  </div>
 </section>
 </main>
@@ -261,8 +261,9 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 <script src="refs.js?v=202612290900"></script>
 <script src="format.js?v=202612291700"></script>
 <script src="ui.js?v=202612300835"></script>
-<script src="pdf-excel.js?v=202612300835"></script>
-<script src="pdf-excel-ui.js?v=202612300835"></script>
+<script src="pdf-excel.js?v=202612300855"></script>
+<script src="pdf-ocr.js?v=202612300855"></script>
+<script src="pdf-excel-ui.js?v=202612300855"></script>
 <script src="file-viewer.js?v=20261210"></script>
 <script>
 (()=>{
