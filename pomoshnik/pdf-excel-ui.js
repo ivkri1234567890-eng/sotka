@@ -9,10 +9,10 @@ function reset(){generation++;if(ocrSession){ocrSession.cancel();ocrSession=null
 // Inspect image painting operators rather than assume any text makes a page complete.
 async function imageCheck(page){
   try{
-    const imageOps=new Set(Object.entries(pdfjsLib.OPS||{}).filter(([name])=>/^paint(?:Image|InlineImage|Jpeg)/.test(name)).map(([,id])=>id));
+    const imageOps=new Set(Object.entries(pdfjsLib.OPS||{}).filter(([name])=>/^paint(?:Image|InlineImage|Jpeg|SolidColorImageMask)/.test(name)).map(([,id])=>id));
     if(!imageOps.size)return 'unknown';
     const list=await page.getOperatorList();
-    return list.funcArray.some(op=>imageOps.has(op))?'raster':null;
+    return list.fnArray.some(op=>imageOps.has(op))?'raster':null;
   }catch(e){return 'unknown';}
 }
 function syncSave(){const nonempty=pages.some(p=>p.data.length);const missing=pages.some(p=>!p.data.length),hasOcr=pages.some(p=>p.ocr);const flagged=pages.map((p,i)=>p.imageCheck?i+1:null).filter(Boolean);$('pxConfirm').hidden=!missing;$('pxReviewBox').hidden=!hasOcr;$('pxHybrid').hidden=!flagged.length;$('pxHybridPages').textContent=flagged.join(', ');$('pxHybridOCR').disabled=busy;$('pxSave').disabled=busy||!nonempty||(missing&&!$('pxAccept').checked)||(hasOcr&&!$('pxReviewed').checked)||(flagged.length>0&&!$('pxHybridAccept').checked);}
