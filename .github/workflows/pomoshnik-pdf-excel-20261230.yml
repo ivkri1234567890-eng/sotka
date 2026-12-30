@@ -1,0 +1,17 @@
+name: PDF Excel browser QA
+on:
+  push:
+    branches: [qa/pomoshnik-pdf-excel-20261230]
+permissions:
+  contents: read
+jobs:
+  pdf:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: node --check pomoshnik/pdf-excel.js && node --check pomoshnik/pdf-excel-ui.js && node tests/pdf-excel-20261230.cjs
+      - run: python -m pip install playwright==1.51.0 reportlab==4.4.2 openpyxl==3.1.5
+      - run: python tests/pdf-excel-20261230.py
