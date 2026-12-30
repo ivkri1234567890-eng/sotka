@@ -1,4 +1,4 @@
-import hashlib, io, os, pathlib, re, subprocess, threading, tempfile, time
+import base64, hashlib, io, os, pathlib, re, subprocess, threading, tempfile, time
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from reportlab.pdfgen import canvas
 from reportlab.pdfbase import pdfmetrics
@@ -50,6 +50,9 @@ def run(page,path,mixed,empty_pdf,tag,d):
     assert page.locator('#pxTable textarea').count()==12
     vals=page.locator('#pxTable textarea').evaluate_all('(es)=>es.map(e=>e.value)')
     assert vals==['Артикул','Количество','Цена','00123','2','1 250,50','Болт М8','12','19,50','=2+3','','10'],vals
+    if page.locator('#pxSave').is_disabled():
+        print('Flagged pages',page.locator('#pxHybridPages').inner_text(),flush=True)
+        print('OP QA',page.evaluate("""async bytes=>{const data=Uint8Array.from(atob(bytes),c=>c.charCodeAt(0));let t=pdfjsLib.getDocument({data,isEvalSupported:false,disableFontFace:true,useSystemFonts:true,disableAutoFetch:true});try{let doc=await t.promise;let page=await doc.getPage(1);let ops=await page.getOperatorList();return {keys:Object.keys(pdfjsLib.OPS||{}).filter(k=>/^paint/.test(k)),funcType:typeof ops.funcArray,func:ops.funcArray,matched:ops.funcArray.filter(op=>Object.entries(pdfjsLib.OPS).some(([k,v])=>/^paint(?:Image|InlineImage|Jpeg)/.test(k)&&v===op))}}catch(e){return {error:e.message,name:e.name}}finally{await t.destroy()}}""",base64.b64encode(path.read_bytes()).decode()),flush=True)
     assert page.locator('#pxSave').is_enabled()
     page.get_by_label('Строка 3, столбец C',exact=True).fill('20,50')
     page.locator('#pxPage').select_option('1');assert page.locator('#pxTable textarea').count()==6
