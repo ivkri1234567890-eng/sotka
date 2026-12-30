@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp:
    ctx=b.new_context(viewport={'width':w,'height':h},is_mobile=tag=='mobile',has_touch=tag=='mobile',accept_downloads=True);p=ctx.new_page()
    errors=[];p.on('pageerror',lambda e:errors.append(str(e)));ctx.route('**/*',lambda r:r.continue_() if r.request.url.startswith('http://127.0.0.1:') else r.abort())
    p.goto(url,wait_until='load');p.locator('#pw').fill(PIN);p.locator('#gateForm button').click();p.locator('#app').wait_for(state='visible');p.locator('#pxTab').click()
-   upload(p,pdf);assert get(p)=='SOURCE';p.locator('#pxTable textarea').first.fill('MANUAL 0007')
+   upload(p,pdf);assert get(p)=='SOURCE';p.locator('#pxTable textarea').first.fill('MANUAL 0007');p.get_by_text('Настроить столбцы',exact=True).click()
    p.locator('#pxApply').click();assert get(p)=='MANUAL 0007','same boundaries reset user data'
    dialogs=[]
    def cancel(d):dialogs.append(d.message);d.dismiss()

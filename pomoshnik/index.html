@@ -233,7 +233,7 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
   <input id="pxChunk" type="hidden" value="0">
   <details style="margin:16px 0"><summary>Настроить столбцы</summary>
     <label style="margin-top:10px">Границы столбцов, % от ширины страницы<input id="pxCuts" type="text" inputmode="text" style="width:100%;padding:10px;margin-top:6px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)" placeholder="25; 50; 75"></label>
-    <small>Разделяйте числа точкой с запятой. Пустое поле — один столбец. Применение заново строит текущую страницу и сбрасывает её правки.</small>
+    <small>Разделяйте числа точкой с запятой. Пустое поле — один столбец. При изменении границ пересчёт заменит ручные правки только после подтверждения. Без изменения границ правки сохраняются.</small>
     <button type="button" id="pxApply" class="secondary">Пересчитать столбцы страницы</button>
   </details>
   <label style="font-weight:450"><input type="checkbox" id="pxNumbers"> Сохранять простые числа как числа (по умолчанию весь текст сохраняется без преобразований; артикулы лучше оставить текстом).</label>

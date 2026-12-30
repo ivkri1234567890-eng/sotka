@@ -12,14 +12,14 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - run: node --check pomoshnik/pdf-excel-ui.js
       - run: python -m pip install playwright==1.51.0 reportlab==4.4.2 openpyxl==3.1.5 pillow==11.2.1
       - name: Reproduce baseline and prove candidate
         run: |
           cp pomoshnik/pdf-excel-ui.js /tmp/candidate-px.js
-          git show HEAD^:pomoshnik/pdf-excel-ui.js > pomoshnik/pdf-excel-ui.js
+          git show 39f387d5eb044bc2af8a05241c7497fa0a6833cd:pomoshnik/pdf-excel-ui.js > pomoshnik/pdf-excel-ui.js
           if python tests/pdf-edit-guard-20261230.py > /tmp/baseline.log 2>&1; then cat /tmp/baseline.log; exit 1; fi
-          grep -F 'same boundaries reset user data' /tmp/baseline.log
+          grep -F 'AssertionError: same boundaries reset user data' /tmp/baseline.log
           cp /tmp/candidate-px.js pomoshnik/pdf-excel-ui.js
           python tests/pdf-edit-guard-20261230.py
