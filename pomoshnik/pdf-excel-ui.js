@@ -5,8 +5,17 @@ const $=id=>document.getElementById(id), core=window.PomPdfExcel, ocr=window.Pom
 let generation=0, job=null, pages=[], current=0, filename='', busy=false, ocrSession=null, renderTask=null;
 const status=s=>$('pxStatus').textContent=s;
 function reset(){generation++;if(ocrSession){ocrSession.cancel();ocrSession=null;}if(renderTask){renderTask.cancel();renderTask=null;}if(job){Promise.resolve(job.destroy()).catch(()=>{});job=null;}
-  pages=[];current=0;filename='';busy=false;$('pxResult').hidden=true;$('pxTable').replaceChildren();$('pxSave').disabled=true;$('pxRun').disabled=!$('pxFile').files.length;$('pxNumbers').checked=false;$('pxAccept').checked=false;$('pxReviewed').checked=false;$('pxCancel').hidden=true;$('pxImage').removeAttribute('src');$('pxImageBox').hidden=true;status('');}
-function syncSave(){const nonempty=pages.some(p=>p.data.length);const missing=pages.some(p=>!p.data.length),hasOcr=pages.some(p=>p.ocr);$('pxConfirm').hidden=!missing;$('pxReviewBox').hidden=!hasOcr;$('pxSave').disabled=busy||!nonempty||(missing&&!$('pxAccept').checked)||(hasOcr&&!$('pxReviewed').checked);}
+  pages=[];current=0;filename='';busy=false;$('pxResult').hidden=true;$('pxTable').replaceChildren();$('pxSave').disabled=true;$('pxRun').disabled=!$('pxFile').files.length;$('pxNumbers').checked=false;$('pxAccept').checked=false;$('pxReviewed').checked=false;$('pxHybridAccept').checked=false;$('pxHybrid').hidden=true;$('pxCancel').hidden=true;$('pxImage').removeAttribute('src');$('pxImageBox').hidden=true;status('');}
+// Inspect image painting operators rather than assume any text makes a page complete.
+async function imageCheck(page){
+  try{
+    const imageOps=new Set(Object.entries(pdfjsLib.OPS||{}).filter(([name])=>/^paint(?:Image|InlineImage|Jpeg|SolidColorImageMask)/.test(name)).map(([,id])=>id));
+    if(!imageOps.size)return 'unknown';
+    const list=await page.getOperatorList();
+    return list.fnArray.some(op=>imageOps.has(op))?'raster':null;
+  }catch(e){return 'unknown';}
+}
+function syncSave(){const nonempty=pages.some(p=>p.data.length);const missing=pages.some(p=>!p.data.length),hasOcr=pages.some(p=>p.ocr);const flagged=pages.map((p,i)=>p.imageCheck?i+1:null).filter(Boolean);$('pxConfirm').hidden=!missing;$('pxReviewBox').hidden=!hasOcr;$('pxHybrid').hidden=!flagged.length;$('pxHybridPages').textContent=flagged.join(', ');$('pxHybridOCR').disabled=busy;$('pxSave').disabled=busy||!nonempty||(missing&&!$('pxAccept').checked)||(hasOcr&&!$('pxReviewed').checked)||(flagged.length>0&&!$('pxHybridAccept').checked);}
 function render(){
   const p=pages[current];if(!p)return;const rowCount=p.data.length, cols=p.cuts.length+1;
   $('pxPage').value=String(current);$('pxCuts').value=p.cuts.join('; ');
@@ -14,6 +23,7 @@ function render(){
   $('pxImageBox').hidden=!p.thumb;$('pxImageBox').open=false;if(p.thumb)$('pxImage').src=p.thumb;else $('pxImage').removeAttribute('src');
   $('pxWarning').textContent=!rowCount?(p.ocr?'OCR не нашёл текста. Попробуйте более чёткий скан.':'На странице нет извлекаемого текста. OCR не выполнен.'):[
     p.ocr?'OCR: '+p.total+' слов, низкая уверенность у '+p.low+'. Это не гарантия точности.':'',
+    p.imageCheck?'Возможен пропуск таблицы в изображении: извлечён только текстовый слой. Проверьте оригинал или повторите с OCR.':'',
     p.rotated?'Есть повернутый текст; проверьте порядок.':'',
     p.crossing||p.collisions?'Есть фрагменты на границах столбцов или несколько фрагментов в ячейках. Сверьте результат.':'',
     p.ocr?'Сверьте цифры и артикулы с исходным изображением.':'Сверьте строки и числа с оригиналом. Для встроенных изображений выберите OCR всех страниц.'
@@ -68,6 +78,7 @@ $('pxRun').onclick=async()=>{
           if(mode!=='ocr'){
             const viewport=page.getViewport({scale:1}),content=await page.getTextContent({disableCombineTextItems:true});assertCurrent();
             p=core.layout(content.items,viewport,pdfjsLib.Util.transform);
+            if(p.tokenCount){p.imageCheck=await imageCheck(page);assertCurrent();}
           }
           if(mode==='ocr'||(mode==='auto'&&!p.tokenCount)){
             if(nOcr>=10)throw Error('В этом PDF более 10 страниц для OCR. Разделите PDF.');
@@ -81,10 +92,10 @@ $('pxRun').onclick=async()=>{
       const canvas=await ocr.imageCanvas(file);assertCurrent();append(await recognize(canvas,1));
     }
     assertCurrent();pages=out;filename=file.name.replace(/\.(pdf|png|jpe?g|webp)$/i,'')||'Таблица';current=0;
-    $('pxPage').replaceChildren(...pages.map((p,i)=>{const opt=document.createElement('option');opt.value=i;opt.textContent='Страница '+(i+1)+(p.ocr?' · OCR':'')+(p.data.length?'':' (без текста)');return opt;}));
+    $('pxPage').replaceChildren(...pages.map((p,i)=>{const opt=document.createElement('option');opt.value=i;opt.textContent='Страница '+(i+1)+(p.ocr?' · OCR':p.imageCheck?' · проверьте изображения':'')+(p.data.length?'':' (без текста)');return opt;}));
     $('pxChunk').value='0';$('pxResult').hidden=false;busy=false;
     const missing=pages.filter(p=>!p.data.length).length;
-    status(missing===pages.length?(mode==='text'?'Текст не извлечён. Выберите «Авто» или «OCR всех страниц».':'Текст не распознан. Попробуйте более чёткое изображение.'):'Готово: '+pages.length+' стр., OCR: '+nOcr+(missing?'. Без текста: '+missing+'.':''));
+    status(missing===pages.length?(mode==='text'?'Текст не извлечён. Выберите «Авто» или «OCR всех страниц».':'Текст не распознан. Попробуйте более чёткое изображение.'):'Готово: '+pages.length+' стр., OCR: '+nOcr+(missing?'. Без текста: '+missing+'.':'')+(pages.some(p=>p.imageCheck)?'. Возможен пропуск изображений — требуется сверка.':''));
     render();
   }catch(e){if(seq===generation){pages=[];$('pxResult').hidden=true;status('Не удалось обработать файл: '+(e?.name==='PasswordException'?'снимите пароль с копии PDF':(e.message||'повреждённый или защищённый файл')));}}
   finally{
@@ -103,7 +114,8 @@ $('pxApply').onclick=()=>{
     p.cuts=cuts;Object.assign(p,core.grid(p,cuts));if(p.ocr)$('pxReviewed').checked=false;$('pxChunk').value='0';render();status('Столбцы пересчитаны для страницы '+(current+1)+'.');
   }catch(e){status(e.message);}
 };
-$('pxAccept').onchange=syncSave;$('pxReviewed').onchange=syncSave;
+$('pxAccept').onchange=syncSave;$('pxReviewed').onchange=syncSave;$('pxHybridAccept').onchange=syncSave;
+$('pxHybridOCR').onclick=()=>{if(busy||!$('pxFile').files.length)return;$('pxMode').value='ocr';$('pxRun').click();};
 $('pxSave').onclick=async()=>{
   const seq=generation;if(!pages.some(p=>p.data.length)||busy||$('pxSave').disabled)return;
   busy=true;syncSave();try{

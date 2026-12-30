@@ -238,6 +238,7 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
   </details>
   <label style="font-weight:450"><input type="checkbox" id="pxNumbers"> Сохранять простые числа как числа (по умолчанию весь текст сохраняется без преобразований; артикулы лучше оставить текстом).</label>
   <label id="pxConfirm" hidden style="font-weight:450"><input type="checkbox" id="pxAccept"> Понимаю, что страницы, на которых текст не распознан, будут пустыми в Excel.</label>
+  <div id="pxHybrid" hidden style="padding:12px;margin:12px 0;border:1px solid #c78120;border-radius:8px"><strong>Внимание: возможен пропуск таблиц</strong><p class="tip">Страницы: <span id="pxHybridPages"></span>. В них есть изображения либо их наличие не удалось проверить. Текст заголовка может быть видимым, а таблица — сканом. Сверьте исходный PDF или повторите распознавание.</p><button id="pxHybridOCR" type="button" class="secondary">Повторить с OCR всех страниц (сброс правок)</button><label style="font-weight:450"><input type="checkbox" id="pxHybridAccept"> Я проверил эти страницы в оригинале и разрешаю экспорт только извлечённого текста.</label></div>
   <label id="pxReviewBox" hidden style="font-weight:450"><input type="checkbox" id="pxReviewed"> Я сверил распознанные данные с оригиналом (OCR может ошибаться даже без выделения ячеек).</label><button type="button" id="pxSave" disabled>Скачать Excel (.xlsx)</button>
   <p class="tip">Каждая страница — отдельный лист. Лист «Проверка» показывает способ распознавания и страницы без данных. Исходный PDF не меняется.</p>
  </div>
@@ -261,9 +262,9 @@ ul.ai{list-style:none;padding:0;margin:0;display:grid;gap:8px}ul.ai li{padding:8
 <script src="refs.js?v=202612290900"></script>
 <script src="format.js?v=202612291700"></script>
 <script src="ui.js?v=202612300835"></script>
-<script src="pdf-excel.js?v=202612300855"></script>
+<script src="pdf-excel.js?v=202612301450"></script>
 <script src="pdf-ocr.js?v=202612300855"></script>
-<script src="pdf-excel-ui.js?v=202612300855"></script>
+<script src="pdf-excel-ui.js?v=202612301450"></script>
 <script src="file-viewer.js?v=20261210"></script>
 <script>
 (()=>{
