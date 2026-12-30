@@ -69,7 +69,8 @@ with tempfile.TemporaryDirectory() as tmp, ThreadedTLS(('127.0.0.1',0),Site) as 
     assert not baseline,'unbounded baseline unexpectedly completed'
     assert elapsed<7,elapsed
     assert 'navigation' in hits[n:],hits
-    gate(p);p.locator('[data-a=newobj]').wait_for()
+    assert p.evaluate('window.SOTKA_GATE?.ok===true')
+    p.locator('[data-a=newobj]').wait_for()
     assert p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
     print('PASS cached document returned under 7s during 15s intentional network stall; DB/photo exact',viewport,round(elapsed,2),flush=True)
    except TimeoutError:
@@ -81,7 +82,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadedTLS(('127.0.0.1',0),Site) as 
    assert norm['ok'] and norm['len']>0 and 'norms' in hits[n:]
    assert not p.evaluate("async()=>{const cs=await caches.keys();for(const n of cs){const c=await caches.open(n);if((await c.keys()).some(r=>new URL(r.url).pathname.endsWith('norms.json')))return true}return false}")
    print('PASS norms request stays network-only, not cached',viewport,flush=True)
-   p.goto(base,wait_until='domcontentloaded');gate(p);p.locator('[data-a=newobj]').wait_for()
+   p.goto(base,wait_until='domcontentloaded');assert p.evaluate('window.SOTKA_GATE?.ok===true');p.locator('[data-a=newobj]').wait_for()
    assert p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
    print('PASS normal second navigation after timeout, DB/photo unchanged',viewport,flush=True)
    assert not errs,errs
