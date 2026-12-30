@@ -1,0 +1,25 @@
+name: PDF Excel manual edits QA
+on:
+  push:
+    branches: [qa/pomoshnik-manual-edit-20261230]
+permissions:
+  contents: read
+jobs:
+  guards:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - run: node --check pomoshnik/pdf-excel-ui.js
+      - run: python -m pip install playwright==1.51.0 reportlab==4.4.2 openpyxl==3.1.5 pillow==11.2.1
+      - name: Reproduce baseline and prove candidate
+        run: |
+          cp pomoshnik/pdf-excel-ui.js /tmp/candidate-px.js
+          git show HEAD^:pomoshnik/pdf-excel-ui.js > pomoshnik/pdf-excel-ui.js
+          if python tests/pdf-edit-guard-20261230.py > /tmp/baseline.log 2>&1; then cat /tmp/baseline.log; exit 1; fi
+          grep -F 'same boundaries reset user data' /tmp/baseline.log
+          cp /tmp/candidate-px.js pomoshnik/pdf-excel-ui.js
+          python tests/pdf-edit-guard-20261230.py

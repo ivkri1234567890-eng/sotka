@@ -31,7 +31,7 @@ function render(){
   const table=$('pxTable');table.replaceChildren();const head=table.createTHead().insertRow();for(let i=0;i<cols;i++){const th=document.createElement('th');th.textContent=core.col(i);head.append(th);}
   const body=table.createTBody(), size=100;let start=Number($('pxChunk').value)||0;start=Math.max(0,Math.min(start,Math.max(0,Math.floor((rowCount-1)/size)*size)));$('pxChunk').value=String(start);
   for(let i=start;i<Math.min(rowCount,start+size);i++){
-    const tr=body.insertRow();p.data[i].forEach((v,j)=>{const td=tr.insertCell();let input=document.createElement('textarea');input.rows=1;input.className='pxcell';if(p.ocr&&p.lowCells?.[i]?.[j]){input.classList.add('pxlow');input.title='Низкая уверенность OCR, проверьте ячейку';}input.value=v;input.setAttribute('aria-label','Строка '+(i+1)+', столбец '+core.col(j));input.addEventListener('input',()=>{p.data[i][j]=input.value;if(p.ocr){if(p.lowCells?.[i])p.lowCells[i][j]=false;input.classList.remove('pxlow');input.removeAttribute('title');$('pxReviewed').checked=false;syncSave();}});td.append(input);});
+    const tr=body.insertRow();p.data[i].forEach((v,j)=>{const td=tr.insertCell();let input=document.createElement('textarea');input.rows=1;input.className='pxcell';if(p.ocr&&p.lowCells?.[i]?.[j]){input.classList.add('pxlow');input.title='Низкая уверенность OCR, проверьте ячейку';}input.value=v;input.setAttribute('aria-label','Строка '+(i+1)+', столбец '+core.col(j));input.addEventListener('input',()=>{if(p.data[i][j]!==input.value)p.edited=true;p.data[i][j]=input.value;if(p.ocr){if(p.lowCells?.[i])p.lowCells[i][j]=false;input.classList.remove('pxlow');input.removeAttribute('title');$('pxReviewed').checked=false;syncSave();}});td.append(input);});
   }
   $('pxRowsInfo').textContent=rowCount?(start+1)+'–'+Math.min(rowCount,start+size)+' из '+rowCount:'Нет строк';
   $('pxPrev').disabled=start===0;$('pxNext').disabled=start+size>=rowCount;
@@ -109,13 +109,15 @@ $('pxPrev').onclick=()=>{$('pxChunk').value=String(Math.max(0,Number($('pxChunk'
 $('pxNext').onclick=()=>{$('pxChunk').value=String(Number($('pxChunk').value)+100);render();};
 $('pxApply').onclick=()=>{
   try{const cuts=core.parseCuts($('pxCuts').value),p=pages[current];if(!p)return;
+    if(cuts.length===p.cuts.length&&cuts.every((v,i)=>v===p.cuts[i])){status('Границы столбцов не изменились. Ручные правки сохранены.');return;}
     const newCells=pages.reduce((sum,q,i)=>sum+q.data.length*((i===current?cuts:q.cuts).length+1),0);
     if(newCells>60000)throw Error('Слишком много ячеек; уменьшите число столбцов');
-    p.cuts=cuts;Object.assign(p,core.grid(p,cuts));if(p.ocr)$('pxReviewed').checked=false;$('pxChunk').value='0';render();status('Столбцы пересчитаны для страницы '+(current+1)+'.');
+    if(p.edited&&!window.confirm('При пересчёте столбцов ручные правки этой страницы будут сброшены. Продолжить?')){$('pxCuts').value=p.cuts.join('; ');status('Пересчёт отменён. Ручные правки сохранены.');return;}
+    const grid=core.grid(p,cuts);p.cuts=cuts;Object.assign(p,grid);p.edited=false;if(p.ocr)$('pxReviewed').checked=false;$('pxChunk').value='0';render();status('Столбцы пересчитаны для страницы '+(current+1)+'.');
   }catch(e){status(e.message);}
 };
 $('pxAccept').onchange=syncSave;$('pxReviewed').onchange=syncSave;$('pxHybridAccept').onchange=syncSave;
-$('pxHybridOCR').onclick=()=>{if(busy||!$('pxFile').files.length)return;$('pxMode').value='ocr';$('pxRun').click();};
+$('pxHybridOCR').onclick=()=>{if(busy||!$('pxFile').files.length)return;if(pages.some(p=>p.edited)&&!window.confirm('Повторное OCR сбросит ручные правки всех страниц. Продолжить?')){status('Повторное OCR отменено. Ручные правки сохранены.');return;}$('pxMode').value='ocr';$('pxRun').click();};
 $('pxSave').onclick=async()=>{
   const seq=generation;if(!pages.some(p=>p.data.length)||busy||$('pxSave').disabled)return;
   busy=true;syncSave();try{
