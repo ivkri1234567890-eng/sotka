@@ -1,0 +1,23 @@
+name: QA Zamer finger sketch units
+on:
+  push:
+    branches: ['qa/zamer-20261231-finger-units']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python -m pip install playwright==1.51.0 pypdf==5.4.0 ezdxf==1.4.0
+      - run: google-chrome --version && python zamer/tests/finger_units_ui.py
+      - run: python zamer/tests/qa_candidate_ui.py
+      - name: Previous release update and offline preservation
+        run: |
+          git fetch --depth 1 origin cdba9c5f7467c7ca6f6a4b21822b3013ae234647
+          baseline="$(mktemp -d)"
+          git archive cdba9c5f7467c7ca6f6a4b21822b3013ae234647 zamer gate.js hub.js zamer-update.html | tar -xf - -C "$baseline"
+          python zamer/tests/rectangle_start_ui.py "$baseline"

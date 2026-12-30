@@ -1,4 +1,4 @@
-/* 3.8.9-web-20261230.1 */
+/* 3.8.9-web-20261231.1 */
 'use strict';
 const FingerSketch = (() => {
   const MIN_POINT_DISTANCE = 9;
@@ -48,9 +48,14 @@ const FingerSketch = (() => {
     return area / 2;
   }
 
-  function wallLength(raw) {
+  function wallLength(raw, unit) {
     const value = raw.trim();
-    if (!/^\d{1,5}(?:[,.]\d{1,3})?$/.test(value)) return 0;
+    if (unit === 'mm') {
+      if (!/^\d{1,8}$/.test(value)) return 0;
+      const mm = Number(value);
+      return mm > 0 && mm <= 10000000 ? mm / 1000 : 0;
+    }
+    if (unit !== 'm' || !/^\d{1,5}(?:[,.]\d{1,3})?$/.test(value)) return 0;
     const metres = Number(value.replace(',', '.'));
     return metres > 0 && metres <= 10000 ? metres : 0;
   }
@@ -123,7 +128,7 @@ const FingerSketch = (() => {
       return navigation().view === 'room' && mode.get(project()) === 'finger' && r && !r.walls.length ? r : null;
     };
     function draft(r) {
-      if (!drafts.has(r)) drafts.set(r, {points: [], closed: false, values: [], error: ''});
+      if (!drafts.has(r)) drafts.set(r, {points: [], closed: false, values: [], unit: 'mm', error: ''});
       return drafts.get(r);
     }
 
@@ -163,9 +168,10 @@ const FingerSketch = (() => {
         '<div class="chips finger-actions"><button type="button" class="chip" data-finger-action="undo"' + (s.points.length ? '' : ' disabled') + '>Отменить</button>' +
         '<button type="button" class="chip" data-finger-action="clear"' + (s.points.length ? '' : ' disabled') + '>Очистить</button>' +
         '<button type="button" class="chip" data-finger-action="close"' + (s.closed || s.points.length < 3 ? ' disabled' : '') + '>Контур замкнут</button></div>' +
-        (s.closed ? '<form data-finger-form><p class="small muted">Укажите длину каждой стены в метрах, например 3,245. Углы приблизительные. После сохранения их можно уточнить диагоналями.</p>' +
-          '<div class="grid2">' + s.points.map((_, i) => '<label class="f">Стена ' + (i + 1) + ', м<input data-finger-length="' + i +
-            '" inputmode="decimal" maxlength="9" autocomplete="off" value="' + escape(s.values[i] || '') + '"></label>').join('') + '</div>' +
+        (s.closed ? '<form data-finger-form><label class="f">Единицы длины стен<select data-finger-unit aria-label="Единицы длины стен"><option value="mm"' + (s.unit === 'mm' ? ' selected' : '') + '>Миллиметры (мм)</option><option value="m"' + (s.unit === 'm' ? ' selected' : '') + '>Метры (м)</option></select></label>' +
+          '<p class="small muted">Укажите длину каждой стены, например ' + (s.unit === 'mm' ? '3245 мм' : '3,245 м') + '. При переключении единиц введённые размеры пересчитываются. Углы приблизительные, их можно уточнить диагоналями.</p>' +
+          '<div class="grid2">' + s.points.map((_, i) => '<label class="f">Стена ' + (i + 1) + ', ' + (s.unit === 'mm' ? 'мм' : 'м') + '<input data-finger-length="' + i +
+            '" inputmode="' + (s.unit === 'mm' ? 'numeric' : 'decimal') + '" maxlength="9" autocomplete="off" value="' + escape(s.values[i] || '') + '"></label>').join('') + '</div>' +
           '<button class="btn wide" type="submit">Сохранить помещение</button></form>' : '') +
         '<p class="small danger" data-finger-error role="status">' + escape(s.error) + '</p></div>';
     }
@@ -262,6 +268,33 @@ const FingerSketch = (() => {
       event.target.removeAttribute('aria-invalid');
     });
 
+    app.addEventListener('change', event => {
+      if (!event.target.matches('[data-finger-unit]')) return;
+      const r = active();
+      if (!r) return;
+      const s = draft(r), next = event.target.value;
+      if (next === s.unit || !['mm', 'm'].includes(next)) return;
+      const invalid = s.values.findIndex(value => value && value.trim() && !wallLength(value, s.unit));
+      if (invalid >= 0) {
+        event.target.value = s.unit;
+        s.error = 'Исправьте длину стены ' + (invalid + 1) + ', затем переключите единицы.';
+        app.querySelector('[data-finger-error]').textContent = s.error;
+        const field = app.querySelector('[data-finger-length="' + invalid + '"]');
+        field?.setAttribute('aria-invalid', 'true');
+        field?.focus();
+        return;
+      }
+      s.values = s.values.map(value => {
+        if (!value || !value.trim()) return '';
+        const metres = wallLength(value, s.unit);
+        return next === 'mm' ? String(Math.round(metres * 1000)) : String(metres).replace('.', ',');
+      });
+      s.unit = next;
+      s.error = '';
+      redraw();
+      app.querySelector('[data-finger-unit]')?.focus();
+    });
+
     app.addEventListener('submit', event => {
       if (!event.target.matches('[data-finger-form]')) return;
       event.preventDefault();
@@ -269,7 +302,7 @@ const FingerSketch = (() => {
       if (!r) return;
       const s = draft(r);
       const fields = [...event.target.querySelectorAll('[data-finger-length]')];
-      const lengths = fields.map(field => wallLength(field.value));
+      const lengths = fields.map(field => wallLength(field.value, s.unit));
       const showError = message => {
         s.error = message;
         app.querySelector('[data-finger-error]').textContent = message;
@@ -278,7 +311,11 @@ const FingerSketch = (() => {
       if (invalid >= 0) {
         fields[invalid].setAttribute('aria-invalid', 'true');
         fields[invalid].focus();
-        showError('Введите длину стены ' + (invalid + 1) + ' в метрах, до трёх знаков после запятой.');
+        showError('Введите длину стены ' + (invalid + 1) + (s.unit === 'mm' ? ' в целых миллиметрах.' : ' в метрах, до трёх знаков после запятой.'));
+        return;
+      }
+      if (Math.max(...lengths) < 0.2 && !window.confirm('Все стены короче 200 мм. Проверьте единицы измерения. Сохранить такой маленький контур?')) {
+        showError('Контур не сохранён. Проверьте длины или переключите единицы.');
         return;
       }
       const fitted = buildWalls(s.points, lengths);
