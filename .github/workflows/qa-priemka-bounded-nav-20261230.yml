@@ -1,0 +1,27 @@
+name: Priemka bounded navigation QA
+on:
+  push:
+    branches: [qa/priemka-bounded-navigation-20261230]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /priemka/
+            /gate.js
+            /hub.js
+      - run: python -m pip install playwright==1.51.0
+      - run: google-chrome --version
+      - run: python priemka/tests/bounded-navigation-20261230.py
+      - if: always()
+        run: python priemka/tests/fresh-20261230-ui.py
+      - if: always()
+        run: python priemka/tests/owner-code-ui.py
