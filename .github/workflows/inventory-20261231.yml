@@ -38,8 +38,9 @@ jobs:
                     page.wait_for_timeout(1800)
                     metrics=page.evaluate("""() => ({title:document.title,visible:document.body.innerText.trim().length,viewport:innerWidth,width:document.documentElement.scrollWidth,hub:!!document.getElementById('hubBtn')})""")
                     result.update(status=r.status if r else None, correctPath=page.url.startswith(base+path), title=metrics['title'],visibleChars=metrics['visible'], overflow=metrics['width']>metrics['viewport']+1, hub=metrics['hub'], errors=len(errors), protected=name in private)
+                    result['gateVisible']=page.locator('#sotkaGate').is_visible()
                     result['entryPass']=result['status']==200 and result['correctPath'] and bool(metrics['title'] and metrics['visible'])
-                    if name not in private and metrics['hub']:
+                    if name not in private and metrics['hub'] and not result['gateVisible']:
                       page.locator('#hubBtn').click(timeout=3000)
                       menu=page.locator('#hubPan')
                       menu.wait_for(state='visible',timeout=3000)
