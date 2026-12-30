@@ -1,0 +1,27 @@
+name: Reports result freshness QA
+on:
+  push:
+    branches: [qa/reports-result-freshness-20261230]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /otchety/*.js
+            /otchety/index.html
+            /otchety/merge-freshness.test.cjs
+            /otchety/merge-output.test.cjs
+            /otchety/merge-freshness-browser.test.py
+            /hub.js
+      - run: |
+          node otchety/merge-freshness.test.cjs
+          node otchety/merge-output.test.cjs
+      - run: python -m pip install --disable-pip-version-check playwright==1.51.0
+      - run: google-chrome --version && python otchety/merge-freshness-browser.test.py
