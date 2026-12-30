@@ -1,7 +1,7 @@
 name: Scanner to Zamer integration
 on:
   push:
-    branches: ['review/scan-geometry-20261229']
+    branches: ['review/scan-geometry-20261230-cross']
     paths: ['.github/workflows/scan-zamer-integration.yml','scan/tests/scan-zamer-ui.py','scan/index.html']
 permissions:
   contents: read
@@ -15,7 +15,7 @@ jobs:
           persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: 83e25406e087f379f9077ee283e62d4d081625aa
+          ref: cdba9c5f7467c7ca6f6a4b21822b3013ae234647
           path: zamer-ref
           persist-credentials: false
       - run: python -m pip install playwright==1.51.0
