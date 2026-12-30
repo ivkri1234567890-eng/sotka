@@ -453,15 +453,21 @@ function checkSheet(check,an,issues,S){
 }
 
 /* ---------- интерфейс ---------- */
+// Каждый результат относится только к текущей конфигурации, включая изменения при расчёте.
+function resultGuard(){let revision=0;return {invalidate:()=>++revision,current:()=>revision,accept:token=>token===revision};}
 function ui(){
  const $=id=>document.getElementById(id);
  if(!$('mgView'))return;
- let items=[],an=null,res=null,refIdx=0,collectContactsMode=true;
+ let items=[],an=null,res=null,refIdx=0,collectContactsMode=true,running=false,reading=0;
+ const guard=resultGuard();
+ const updateRun=()=>{$('mgRun').disabled=!an||running||reading>0;};
+ const invalidate=(notice=true)=>{const had=!!res||running;guard.invalidate();res=null;$('mgResult').hidden=true;if(notice&&had)$('mgStatus').textContent='Настройки изменились. Нажмите «Объединить» ещё раз.';};
  const readWarnings=new Map();
  const view=$('obrazecView');
  const setMode=m=>{view.classList.toggle('mg-mode',m==='merge');$('segObrazec').setAttribute('aria-pressed',m!=='merge');$('segMerge').setAttribute('aria-pressed',m==='merge');};
  $('segObrazec').onclick=()=>setMode('obrazec');$('segMerge').onclick=()=>setMode('merge');
  async function add(list){
+  reading++;invalidate(false);updateRun();
   $('mgStatus').textContent='Читаю файлы…';
   for(const f of list){
    try{
@@ -472,10 +478,10 @@ function ui(){
    await new Promise(r=>setTimeout(r));
   }
   refIdx=Math.min(refIdx,Math.max(0,items.length-1));
-  reanalyze();
+  reading--;reanalyze();
  }
  function reanalyze(){
-  res=null;$('mgResult').hidden=true;
+  invalidate(false);
   if(items.length<2){an=null;render();$('mgStatus').textContent=[items.length?'Добавьте ещё файлы той же формы.':'',...[...readWarnings.values()].map(i=>i.text)].filter(Boolean).join('\n');return;}
   try{an=analyze(items,refIdx);$('mgStatus').textContent='';}catch(e){an=null;$('mgStatus').textContent=e.message||String(e);}
   render();
@@ -494,7 +500,7 @@ function ui(){
    li.append(d,r);ul.append(li);
   });
   const box=$('mgGroups');box.replaceChildren();
-  $('mgOptions').hidden=!an;$('mgRun').disabled=!an;
+  $('mgOptions').hidden=!an;updateRun();
   if(!an)return;
   if(an.canCollect){
    const mode=document.createElement('select');
@@ -502,7 +508,7 @@ function ui(){
    mode.add(new Option('Собрать заполненные контакты в список','collect'));
    mode.add(new Option('Использовать форму книги-основы','base'));
    mode.value=collectContactsMode?'collect':'base';
-   mode.onchange=()=>{collectContactsMode=mode.value==='collect';res=null;$('mgResult').hidden=true;render();};
+   mode.onchange=()=>{collectContactsMode=mode.value==='collect';invalidate();render();};
    box.append(mode);
   }
   const collecting=an.canCollect&&collectContactsMode;
@@ -512,7 +518,7 @@ function ui(){
    const sel=document.createElement('select');sel.setAttribute('aria-label','Способ объединения для '+g.title);
    sel.add(new Option('Сложить: одинаковые строки суммируются'+(g.auto==='sum'?' (подходит)':''),'sum'));
    sel.add(new Option('Друг под другом: строки всех файлов подряд'+(g.auto==='stack'?' (подходит)':''),'stack'));
-   sel.value=g.mode;sel.onchange=()=>{g.mode=sel.value;render();};p.append(sel);
+   sel.value=g.mode;sel.onchange=()=>{g.mode=sel.value;invalidate();render();};p.append(sel);
    const t=document.createElement('p');t.className='tip';
    t.textContent=g.mode==='sum'?'Строки совпадают с первым файлом на '+Math.round(g.overlap*100)+'%. Числа складываются в ячейки формы, формулы пересчитаются при открытии.':'Строки из всех файлов идут подряд, итог пересчитывается.';
    p.append(t);
@@ -521,7 +527,7 @@ function ui(){
     const row=document.createElement('div');row.className='rcol';const nb=document.createElement('span');nb.textContent=m.name;
     const s2=document.createElement('select');s2.setAttribute('aria-label','Как объединять «'+m.name+'»');
     [['sum','сложить'],['avg','среднее по файлам'],['keep','как в первом файле'],['clear','оставить пустым']].forEach(([v,l])=>s2.add(new Option(l,v)));
-    s2.value=m.how;s2.onchange=()=>{m.how=s2.value;};row.append(nb,s2);p.append(row);
+    s2.value=m.how;s2.onchange=()=>{m.how=s2.value;invalidate();};row.append(nb,s2);p.append(row);
    }
    box.append(p);
   }
@@ -530,22 +536,25 @@ function ui(){
   const notes=(collecting?[]:an.notes).concat([...readWarnings.values()]);
   $('mgNotes').textContent=notes.map(x=>(x.level==='warn'?'⚠️ ':'')+x.text).join('\n');
  }
+ ['mgSrc','mgPer','mgCheck'].forEach(id=>$(id).addEventListener('change',()=>invalidate()));
  $('mgFiles').onchange=()=>{const fs=[...$('mgFiles').files];$('mgFiles').value='';add(fs);};
  const drop=$('mgDrop');
  ['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over');}));
  ['dragleave','drop'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.remove('over');}));
  drop.addEventListener('drop',ev=>add([...ev.dataTransfer.files]));
  $('mgRun').onclick=async()=>{
-  if(!an)return;res=null;$('mgResult').hidden=true;$('mgRun').disabled=true;$('mgStatus').textContent='Объединяю…';
+  if(!an||running||reading)return;invalidate(false);running=true;updateRun();const token=guard.current();$('mgStatus').textContent='Объединяю…';
   await new Promise(r=>setTimeout(r,20));
   try{
-   res=await build({...an,notes:an.notes.concat([...readWarnings.values()])},{collectContacts:an.canCollect&&collectContactsMode,readWarnings:[...readWarnings.values()],sourceCol:$('mgSrc').checked,perFile:$('mgPer').checked,check:$('mgCheck').checked});
-   $('mgResult').hidden=false;$('mgStatus').textContent='';
+   if(!guard.accept(token))return;
+   const built=await build({...an,notes:an.notes.concat([...readWarnings.values()])},{collectContacts:an.canCollect&&collectContactsMode,readWarnings:[...readWarnings.values()],sourceCol:$('mgSrc').checked,perFile:$('mgPer').checked,check:$('mgCheck').checked});
+   if(!guard.accept(token))return;
+   res=built;$('mgResult').hidden=false;$('mgStatus').textContent='';
    $('mgSum').textContent=(res.partial?'Частичный свод: «':'Свод проверен: «')+res.name+'». Файлов: '+an.files.length+', строк: '+res.rows+'.'+(res.issues.length?'\n'+res.issues.map(i=>'• '+i.text).join('\n'):'');
    $('mgSave').textContent=(res.partial?'Скачать частичный свод «':'Скачать «')+res.name+'»';
    $('mgResult').scrollIntoView({behavior:'smooth',block:'nearest'});
-  }catch(e){$('mgStatus').textContent=e.message||String(e);console.error(e);}
-  finally{$('mgRun').disabled=false;}
+  }catch(e){if(guard.accept(token)){$('mgStatus').textContent=e.message||String(e);console.error(e);}}
+  finally{running=false;updateRun();}
  };
  $('mgSave').onclick=()=>{if(res)saveFile(res.name,res.bytes,'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');};
 }
