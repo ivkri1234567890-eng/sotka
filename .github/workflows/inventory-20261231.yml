@@ -1,0 +1,59 @@
+name: Public app entry inventory
+on:
+  push:
+    branches: ['review/inventory-20261231']
+permissions:
+  contents: read
+jobs:
+  public-entry:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install pinned Playwright
+        run: |
+          python3 -m pip install playwright==1.56.1
+          python3 -m playwright install --with-deps chromium
+      - name: Check public entries in fresh desktop/mobile browser
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          from playwright.sync_api import sync_playwright
+          base='https://ivkri1234567890-eng.github.io'
+          apps={'hub':'/sotka/hub/','gandiva':'/sotka/gandiva/','ege':'/sotka/','otchety':'/sotka/otchety/','kit':'/sotka/harness-kit/','zamer':'/sotka/zamer/','priemka':'/sotka/priemka/','sarkoidoz':'/sotka/sarkoidoz/','scan':'/sotka/scan/','pomoshnik':'/sotka/pomoshnik/','forma':'/sotka/forma/','smu':'/smu-erp/'}
+          private={'gandiva','kit','sarkoidoz','priemka'}
+          results=[]
+          with sync_playwright() as p:
+              b=p.chromium.launch(headless=True)
+              for mode,viewport in [('desktop',{'width':1440,'height':900}),('mobile',{'width':390,'height':844})]:
+                for name,path in apps.items():
+                  ctx=b.new_context(viewport=viewport,is_mobile=mode=='mobile',has_touch=mode=='mobile',locale='ru-RU')
+                  # No form submissions or non-GET requests to external services.
+                  # No credentials, no data for protected apps, no persistent browser state.
+                  ctx.route('**/*',lambda route: route.continue_() if route.request.method in ('GET','HEAD','OPTIONS') else route.abort())
+                  page=ctx.new_page(); errors=[]
+                  page.on('pageerror',lambda e:errors.append(str(e)[:120]))
+                  result={'app':name,'mode':mode}
+                  try:
+                    r=page.goto(base+path,wait_until='domcontentloaded',timeout=25000)
+                    page.wait_for_timeout(1800)
+                    metrics=page.evaluate("""() => ({title:document.title,visible:document.body.innerText.trim().length,viewport:innerWidth,width:document.documentElement.scrollWidth,hub:!!document.getElementById('hubBtn')})""")
+                    result.update(status=r.status if r else None, correctPath=page.url.startswith(base+path), title=metrics['title'],visibleChars=metrics['visible'], overflow=metrics['width']>metrics['viewport']+1, hub=metrics['hub'], errors=len(errors), protected=name in private)
+                    result['entryPass']=result['status']==200 and result['correctPath'] and bool(metrics['title'] and metrics['visible'])
+                    if name not in private and metrics['hub']:
+                      page.locator('#hubBtn').click(timeout=3000)
+                      menu=page.locator('#hubPan')
+                      menu.wait_for(state='visible',timeout=3000)
+                      result['menuLinks']=menu.locator('a.p').count()
+                      menu.locator('[data-x="close"]').click(timeout=3000)
+                      result['menuPass']=result['menuLinks']==11 and menu.count()==0
+                  except Exception as e:
+                    result['error']=str(e).splitlines()[0][:180]
+                  finally:ctx.close()
+                  results.append(result); print('INVENTORY '+json.dumps(result,ensure_ascii=False),flush=True)
+              b.close()
+          ok=sum(bool(x.get('entryPass')) for x in results)
+          menus=sum(bool(x.get('menuPass')) for x in results)
+          bad=[(x['app'],x['mode']) for x in results if not x.get('entryPass') or x.get('error') or x.get('errors') or ('menuLinks' in x and not x.get('menuPass'))]
+          print('SUMMARY '+json.dumps({'entries':ok,'total':len(results),'menus':menus,'issues':bad}))
+          if bad or ok!=24:sys.exit(1)
+          PY
