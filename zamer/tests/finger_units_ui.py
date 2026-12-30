@@ -98,7 +98,9 @@ with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as 
   assert page.evaluate('P().rooms[1].walls.map(w=>w.len).join(",")==="4.125,3.5,4.125,3.5" && Math.abs(geo(P().rooms[1]).floor-14.4375)<1e-7')
   assert page.evaluate('JSON.stringify(P().rooms[0])')==first
   original=page.evaluate('localStorage.getItem("zs:db")')
-  page.reload();page.locator('[data-a=newproj]').wait_for()
+  page.reload();page.wait_for_function('typeof DB!=="undefined" && DB.projects.length===1 && DB.projects[0].rooms.length===2')
+  gate=page.locator('#sotkaGate')
+  if gate.is_visible():gate.get_by_label('Пароль').fill('123456');gate.get_by_role('button',name='Войти').click();gate.wait_for(state='detached')
   assert page.evaluate('localStorage.getItem("zs:db")')==original and not errors,errors
   print('PASS',name,'fractional metres roundtrip, prior room immutable, reload exact DB',flush=True)
   context.close()
