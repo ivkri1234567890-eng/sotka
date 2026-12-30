@@ -10,9 +10,10 @@ function fit(w,h,upscale){
   return {width:Math.max(1,Math.floor(w*factor)),height:Math.max(1,Math.floor(h*factor)),scale:factor};
 }
 function fromTSV(tsv,width,height){
-  if(typeof tsv!=='string'||!tsv.startsWith('level\t'))throw Error('Не получены координаты распознанного текста');
+  if(typeof tsv!=='string')throw Error('Не получены координаты распознанного текста');
+  const rows=tsv.replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);if(rows[0]?.startsWith('level\t'))rows.shift();else if(rows[0]&&!/^[1-5]\t/.test(rows[0]))throw Error('Неизвестный формат координат OCR');
   const scale=600/width, items=[];let low=0,total=0,confidence=0;
-  for(const line of tsv.split(/\r?\n/).slice(1)){
+  for(const line of rows){
     const f=line.split('\t');if(f.length<12||f[0]!=='5')continue;
     const x=Number(f[6]),y=Number(f[7]),w=Number(f[8]),h=Number(f[9]),c=Number(f[10]),s=f.slice(11).join('\t').trim();
     if(!s)continue;if(![x,y,w,h,c].every(Number.isFinite)||w<=0||h<=0||x<0||y<0||x+w>width+2||y+h>height+2)throw Error('Повреждены координаты OCR');
