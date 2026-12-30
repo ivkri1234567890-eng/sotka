@@ -1,29 +1,24 @@
 import React, { useEffect, useState } from 'react';
+import { formatNumericValue, parseNumericField } from './numericField';
 
 /**
  * Числовое поле. Пока пользователь набирает, значение не подставляется и не обрезается до минимума:
  * применяется при Enter или уходе из поля, если оно корректно. Ошибка и допустимый диапазон — рядом с полем.
  * Целые размеры — цифровая клавиатура; дробные (step < 1) принимают запятую и точку.
+ * Дробное значение в целом поле не округляется; старое значение отображается точно.
  */
 export function Num(p: { value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; unit?: string; label: string; hint?: string; id?: string; testid?: string }) {
   const st = p.step || 10, int = Number.isInteger(st) && st >= 1;
-  const show = (v: number) => int ? String(Math.round(v)) : String(v).replace('.', ',');
+  const show = formatNumericValue;
   const [s, setS] = useState(show(p.value));
   const [touched, setTouched] = useState(false);
   useEffect(() => { setS(show(p.value)); setTouched(false); }, [p.value]);
   const unit = p.unit ?? 'мм', lo = p.min ?? -Infinity, hi = p.max ?? Infinity;
   const range = `${isFinite(lo) ? show(lo) : '…'}–${isFinite(hi) ? show(hi) : '…'} ${unit}`;
-  const parse = (v: string): { n?: number; err?: string } => {
-    const t = v.replace(/\s|мм|шт|кг/g, '').replace(',', '.');
-    if (t === '') return { err: 'Введите число' };
-    if (!/^\d*\.?\d*$/.test(t) || t === '.') return { err: int ? 'Только цифры' : 'Только число, например 0,4' };
-    let n = Number(t); if (int) n = Math.round(n); else n = Math.round(n * 100) / 100;
-    if (n < lo || n > hi) return { n, err: `Допустимо ${range}` };
-    return { n };
-  };
+  const parse = (v: string) => parseNumericField(v, int, lo, hi, range);
   const r = parse(s), err = touched ? r.err : undefined, eid = (p.id || p.label) + '-err';
   const commit = () => { setTouched(true); if (r.n != null && !r.err) { if (r.n !== p.value) p.onChange(r.n); else setS(show(p.value)); } };
-  const bump = (d: number) => { const base = r.n != null && !r.err ? r.n : p.value; const n = Math.min(hi, Math.max(lo, Math.round((base + d) * 100) / 100)); setTouched(false); setS(show(n)); if (n !== p.value) p.onChange(n); };
+  const bump = (d: number) => { const base = r.n != null && !r.err ? r.n : p.value; if (int && !Number.isSafeInteger(base)) { setTouched(true); return; } const n = Math.min(hi, Math.max(lo, Math.round((base + d) * 100) / 100)); setTouched(false); setS(show(n)); if (n !== p.value) p.onChange(n); };
   return <div className={'fld nf' + (err ? ' bad' : '')}>
     <label htmlFor={p.id}>{p.label}{unit ? <span className="u">, {unit}</span> : null}</label>
     <div className="numrow">

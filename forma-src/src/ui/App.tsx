@@ -14,7 +14,7 @@ import { Toaster, toast, Modal, Boundary } from './common';
 import { projectJson, safeName } from '../docs/bundle';
 import { thumb } from './offscreen';
 
-export const APP_VERSION = '1.2.1';
+export const APP_VERSION = '1.2.2';
 export type DiskState = 'idle' | 'saving' | 'error';
 const PIN_HASH = '3f83c39e586b757844029ad05bdde398b8df962206745d31450bb4cacee3fe1d';
 async function sha(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
