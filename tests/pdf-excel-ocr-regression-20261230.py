@@ -63,7 +63,7 @@ def run(page,path,mixed,empty_pdf,tag,d):
     with page.expect_download() as dl:page.locator('#pxSave').click()
     target=d/(tag+'-num.xlsx');dl.value.save_as(target);w=load_workbook(target);s=w['Стр 1']
     assert s['A2'].value=='00123' and s['C3'].value==20.5 and s['B2'].value==2 and s['A4'].data_type=='s'
-    page.locator('#pxView summary').click();page.locator('#pxCuts').fill('40; 20');page.locator('#pxApply').click()
+    page.get_by_text('Настроить столбцы',exact=True).click();page.locator('#pxCuts').fill('40; 20');page.locator('#pxApply').click()
     assert 'возрастать' in page.locator('#pxStatus').inner_text()
     assert page.get_by_label('Строка 3, столбец C',exact=True).input_value()=='20,50'
     page.locator('#pxCuts').fill('28; 65');page.locator('#pxApply').click()
