@@ -21,7 +21,7 @@ function render(){
   const table=$('pxTable');table.replaceChildren();const head=table.createTHead().insertRow();for(let i=0;i<cols;i++){const th=document.createElement('th');th.textContent=core.col(i);head.append(th);}
   const body=table.createTBody(), size=100;let start=Number($('pxChunk').value)||0;start=Math.max(0,Math.min(start,Math.max(0,Math.floor((rowCount-1)/size)*size)));$('pxChunk').value=String(start);
   for(let i=start;i<Math.min(rowCount,start+size);i++){
-    const tr=body.insertRow();p.data[i].forEach((v,j)=>{const td=tr.insertCell();let input=document.createElement('textarea');input.rows=1;input.className='pxcell';input.value=v;input.setAttribute('aria-label','Строка '+(i+1)+', столбец '+core.col(j));input.addEventListener('input',()=>{p.data[i][j]=input.value;if(p.ocr){$('pxReviewed').checked=false;syncSave();}});td.append(input);});
+    const tr=body.insertRow();p.data[i].forEach((v,j)=>{const td=tr.insertCell();let input=document.createElement('textarea');input.rows=1;input.className='pxcell';if(p.ocr&&p.lowCells?.[i]?.[j]){input.classList.add('pxlow');input.title='Низкая уверенность OCR, проверьте ячейку';}input.value=v;input.setAttribute('aria-label','Строка '+(i+1)+', столбец '+core.col(j));input.addEventListener('input',()=>{p.data[i][j]=input.value;if(p.ocr){if(p.lowCells?.[i])p.lowCells[i][j]=false;input.classList.remove('pxlow');input.removeAttribute('title');$('pxReviewed').checked=false;syncSave();}});td.append(input);});
   }
   $('pxRowsInfo').textContent=rowCount?(start+1)+'–'+Math.min(rowCount,start+size)+' из '+rowCount:'Нет строк';
   $('pxPrev').disabled=start===0;$('pxNext').disabled=start+size>=rowCount;

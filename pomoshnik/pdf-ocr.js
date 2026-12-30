@@ -18,7 +18,7 @@ function fromTSV(tsv,width,height){
     const x=Number(f[6]),y=Number(f[7]),w=Number(f[8]),h=Number(f[9]),c=Number(f[10]),s=f.slice(11).join('\t').trim();
     if(!s)continue;if(![x,y,w,h,c].every(Number.isFinite)||w<=0||h<=0||x<0||y<0||x+w>width+2||y+h>height+2)throw Error('Повреждены координаты OCR');
     total++;confidence+=Math.max(0,Math.min(100,c));if(c<75)low++;
-    items.push({str:s,width:w*scale,transform:[h*scale,0,0,-h*scale,x*scale,(y+h/2)*scale]});
+    items.push({str:s,conf:c,width:w*scale,transform:[h*scale,0,0,-h*scale,x*scale,(y+h/2)*scale]});
   }
   return {items,viewport:{width:width*scale,height:height*scale,scale:1,transform:[1,0,0,1,0,0]},transform:(_,m)=>m,low,total,confidence:total?Math.round(confidence/total):null};
 }

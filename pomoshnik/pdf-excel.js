@@ -12,7 +12,7 @@ function layout(items, viewport, transform){
     const size=Math.max(1,Math.hypot(m[2],m[3])||Math.hypot(m[0],m[1])||10);
     if(!finite(m[4])||!finite(m[5])||!finite(it.width))throw Error('Некорректные координаты текста');
     if(Math.abs(m[1])>Math.abs(m[0])*0.25||m[0]<0)rotated++;
-    tokens.push({s:it.str,x:m[4],y:m[5],w:Math.max(0,it.width*viewport.scale),h:size});
+    tokens.push({s:it.str,x:m[4],y:m[5],w:Math.max(0,it.width*viewport.scale),h:size,low:Number.isFinite(it.conf)&&it.conf<75});
   }
   if(tokens.length>40000)throw Error('На странице слишком много фрагментов текста');
   tokens.sort((a,b)=>a.y-b.y||a.x-b.x);
@@ -30,8 +30,8 @@ function layout(items, viewport, transform){
       // Join normal word spacing; preserve genuine larger gaps as possible column separation.
       if(p&&gap<=Math.max(2,Math.min(p.h,t.h)*.65)){
         p.s+=(gap>Math.min(p.h,t.h)*.12&&!/\s$/.test(p.s)&&!/^\s/.test(t.s)?' ':'')+t.s;
-        p.end=Math.max(p.end,t.x+t.w);
-      } else r.parts.push({s:t.s,x:t.x,end:t.x+t.w,h:t.h});
+        p.end=Math.max(p.end,t.x+t.w);p.low=p.low||t.low;
+      } else r.parts.push({s:t.s,x:t.x,end:t.x+t.w,h:t.h,low:t.low});
     }
   }
   const counts=new Map();for(const r of rows){let n=r.parts.length;if(n>=2&&n<=40)counts.set(n,(counts.get(n)||0)+1);}
@@ -53,17 +53,17 @@ function parseCuts(value){
   return result;
 }
 function grid(page,cuts=page.cuts){
-  let collisions=0, crossing=0;
+  let collisions=0, crossing=0;const lowCells=[];
   const data=page.rows.map(r=>{
-    const cells=Array(cuts.length+1).fill('');
+    const cells=Array(cuts.length+1).fill(''),low=Array(cuts.length+1).fill(false);
     for(const p of r.parts){
       let i=0;while(i<cuts.length&&p.x>=cuts[i]*page.width/100)i++;
       if(i<cuts.length&&p.end>cuts[i]*page.width/100+1)crossing++;
-      if(cells[i]){collisions++;cells[i]+=' ';}cells[i]+=p.s;
+      if(cells[i]){collisions++;cells[i]+=' ';}cells[i]+=p.s;low[i]=low[i]||!!p.low;
     }
-    return cells;
+    lowCells.push(low);return cells;
   });
-  return {data,collisions,crossing};
+  return {data,collisions,crossing,lowCells};
 }
 function clean(s){s=String(s??'');if(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/.test(s)||/[\uD800-\uDFFF]/u.test(s))throw Error('Ячейка содержит недопустимый символ; исправьте её в предпросмотре');if(s.length>32767)throw Error('Ячейка длиннее 32767 символов');return s;}
 function xml(s){return clean(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/\r/g,'&#13;');}
