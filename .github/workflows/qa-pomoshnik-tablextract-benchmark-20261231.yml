@@ -27,4 +27,5 @@ jobs:
           test "$(npm view @context-dot-dev/tablextract@0.1.1 dist.integrity)" = "sha512-pUKztLpMeIoiI8wQAn+maJz1w9cWhMBNxk6ZtJLYcLlF8GtcUm8S40WiYu+ocujAeYTEhzu278K2pUkj1ddyzA=="
           npm install --ignore-scripts --no-audit --no-fund --save-exact @context-dot-dev/tablextract@0.1.1 pdfjs-dist@5.4.296
           python generate.py
-          node benchmark.mjs
+          node benchmark.mjs existing
+          node benchmark.mjs tablextract
