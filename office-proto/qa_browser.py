@@ -69,6 +69,31 @@ def fixtures(p):
         d.save(path)
     journal(p/'journal.docx');journal(p/'journal-missing.docx',missing=True,wrong=True)
 
+    # Scoped actual journal-body formatting: unrelated metadata, media and special cases preserved.
+    for variant in (1,2):
+        d=Document(p/'journal.docx');s=d.sections[0];s.left_margin=Mm(30);s.top_margin=Mm(25)
+        s.header_distance=Mm(15);s.gutter=Mm(3)
+        d.paragraphs[1].runs[0].font.size=Pt(18)
+        for para in d.paragraphs:
+            if para.text.startswith('условный тестовый материал'):
+                pp=para._p.pPr
+                if variant==2 and pp is not None:para._p.remove(pp)
+                else:
+                    para.paragraph_format.alignment=WD_ALIGN_PARAGRAPH.LEFT
+                    para.paragraph_format.first_line_indent=Mm(5);para.paragraph_format.line_spacing=1
+                    para.paragraph_format.space_before=Pt(6);para.paragraph_format.space_after=Pt(9)
+                r=para.runs[0]
+                if variant==2:
+                    if r._r.rPr is not None:r._r.remove(r._r.rPr)
+                r.bold=True;r.italic=True;r.font.color.rgb=RGBColor(20,40,80)
+                if variant==1:r.font.name='Arial';r.font.size=Pt(11)
+        # a short caption immediately before bibliography must not be treated as prose
+        ref=next(x for x in d.paragraphs if x.text=='Список литературы / References')
+        cap=ref.insert_paragraph_before('Рисунок 1 — Демо подпись');cap.runs[0].font.size=Pt(10)
+        d.save(p/f'journal-body{variant}.docx')
+    d=Document(p/'journal-body1.docx');d.paragraphs[1].insert_paragraph_before('1. Введение');d.save(p/'journal-duplicate.docx')
+
+
 
     # Word active content fixtures, never rendered by Word: inert test-only URLs and field codes.
     WREL='http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
@@ -529,6 +554,45 @@ def main():
                 assert not api,api
                 context.remove_listener('request',track_api)
                 print('PASS journal-specific free diagnostics, actual DOCX counts/margins/media/metadata, missing abstract/format warnings, no checkout/API, input hash unchanged',mobile)
+
+
+                # Actual NGLU scoped formatting: independent python-docx checks, exact untouched parts.
+                for fname in ['journal-body1.docx','journal-body2.docx']:
+                    src=p/fname;before=src.read_bytes();original=Document(src)
+                    page.locator('[data-kind=word]').click();page.locator('#profile').select_option('lunn-body')
+                    page.locator('#files').set_input_files(str(src));page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                    assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
+                    assert 'Обработано 4 обычных абзацев' in page.locator('#report').inner_text()
+                    assert 'Пропущено 1' in page.locator('#report').inner_text()
+                    confirm(page);out=save(page,folder);doc=Document(out)
+                    assert doc_content(src)==doc_content(out) and src.read_bytes()==before
+                    for prop in ['left_margin','right_margin','top_margin','bottom_margin']:
+                        assert abs(getattr(doc.sections[0],prop).mm-20)<.1,prop
+                    for prop in ['page_width','page_height','gutter','header_distance','footer_distance']:
+                        assert getattr(original.sections[0],prop)==getattr(doc.sections[0],prop),prop
+                    count=0
+                    for a,b in zip(original.paragraphs,doc.paragraphs):
+                        if a.text.startswith('условный тестовый материал'):
+                            count+=1;f=b.paragraph_format
+                            assert f.alignment==WD_ALIGN_PARAGRAPH.JUSTIFY and f.line_spacing==1.5
+                            assert abs(f.first_line_indent.mm-12.5)<.1 and f.space_before.pt==0 and f.space_after.pt==0
+                            r=b.runs[0];assert r.font.name=='Times New Roman' and r.font.size.pt==14
+                            assert r.bold and r.italic and r.font.color.rgb==RGBColor(20,40,80)
+                        else:assert a._p.xml==b._p.xml,('protected paragraph',a.text[:40])
+                    assert count==4
+                    with zipfile.ZipFile(src) as a,zipfile.ZipFile(out) as b:
+                        assert set(n for n in a.namelist() if not n.endswith('/'))==set(n for n in b.namelist() if not n.endswith('/'))
+                        for n in a.namelist():
+                            if not n.endswith('/') and n!='word/document.xml':assert a.read(n)==b.read(n),n
+                for fname,why in [('journal-missing.docx','Abstract'),('journal-duplicate.docx','1. Введение'),('article.docx','УДК')]:
+                    page.locator('[data-kind=word]').click();page.locator('#profile').select_option('lunn-body')
+                    page.locator('#files').set_input_files(str(p/fname));page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Остановлено:|Результат подготовлен)'),timeout=45000)
+                    assert page.locator('#status').inner_text().startswith('Остановлено:') and why in page.locator('#status').inner_text(),page.locator('#status').inner_text()
+                    assert page.locator('#reviewPanel').is_hidden() and page.locator('#pay').is_disabled()
+                page.locator('#profile').select_option('vak')
+                print('PASS NGLU actual scoped body formatting, 8 paragraphs, direct/inherited, source SHA, exact protected paragraphs and ZIP parts, three invalid structures refused',mobile)
 
                 # Validate actual streaming expansion and local metadata before every Office ZIP input parser.
                 out=run(page,'word',[p/'descriptor.docx'],folder)

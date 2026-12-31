@@ -221,6 +221,57 @@ async function journalDiagnostic(files,signal){
  return {bytes:out,name:'Вестник НГЛУ — диагностика.txt',mime:'text/plain;charset=utf-8',report,preview:[],diagnostic:true};
 }
 
+
+// Narrow journal profile: only unambiguous plain body paragraphs, never metadata or bibliography.
+async function lunnBody(files,signal){
+ assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите ровно один DOCX.');
+ const {bytes}=files[0];await verifyActualZip(bytes,signal);const z=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(z);await verifyWordSafety(z,signal);
+ assert(z.file('word/document.xml')&&z.file('word/_rels/document.xml.rels')&&z.file('[Content_Types].xml'),'Нет обязательных частей DOCX.');
+ assert(!Object.keys(z.files).some(x=>/vbaProject|word\/embeddings\/|_xmlsignatures\//i.test(x)),'Документ с макросами, встроенными объектами или подписью не поддерживается.');
+ const d=xml(await z.file('word/document.xml').async('string'),'document.xml');
+ assert(d.documentElement.namespaceURI===W&&d.documentElement.prefix==='w','Неподдерживаемая разметка Word.');
+ const list=(n,k)=>Array.from(n.getElementsByTagNameNS(W,k)),direct=(n,k)=>Array.from(n?.children||[]).find(x=>x.namespaceURI===W&&x.localName===k);
+ const attr=(n,k)=>n?.getAttributeNS(W,k)||'',set=(n,k,v)=>n.setAttributeNS(W,'w:'+k,String(v)),el=k=>d.createElementNS(W,'w:'+k);
+ const bodies=list(d,'body'),sections=list(d,'sectPr');
+ assert(bodies.length===1&&sections.length===1&&direct(bodies[0],'sectPr')===sections[0],'Нужен один обычный раздел Word.');
+ assert(!['ins','del','moveFrom','moveTo','altChunk','sdt','sectPrChange','pPrChange','rPrChange','titlePg'].some(k=>list(d,k).length),'Есть исправления или особая разметка; оформление остановлено.');
+ const body=bodies[0],pAll=list(d,'p'),rAll=list(d,'r');
+ const textOf=p=>list(p,'t').map(x=>x.textContent).join('').trim(),lines=Array.from(body.children).filter(n=>n.namespaceURI===W&&n.localName==='p').map(p=>({p,t:textOf(p)}));
+ const unique=(re,label)=>{const ids=lines.map((l,i)=>re.test(l.t)?i:-1).filter(i=>i>=0);assert(ids.length===1,'Нужна ровно одна явная метка: '+label+'.');return ids[0]};
+ const labels=[[/^УДК\s*[: ]?\s*\d/iu,'УДК'],[/^аннотация(?=\s|[:.—-]|$)/iu,'Аннотация'],[/^ключевые\s+слова(?=\s|[:.—-]|$)/iu,'Ключевые слова'],[/^abstract(?=\s|[:.—-]|$)/iu,'Abstract'],[/^key\s*words(?=\s|[:.—-]|$)/iu,'Key words']];
+ const heads=[[/^1[.)]\s*введение\s*$/iu,'1. Введение'],[/^2[.)]\s*материалы\s+и\s+методы\s*$/iu,'2. Материалы и методы'],[/^3[.)]\s*результаты(?:\s+и\s+обсуждение)?\s*$/iu,'3. Результаты'],[/^4[.)]\s*(?:заключение|выводы)\s*$/iu,'4. Заключение']];
+ const mi=labels.map(([re,k])=>unique(re,k)),hi=heads.map(([re,k])=>unique(re,k)),ri=unique(/^(?:список\s+литературы\s*\/\s*references|references\s*\/\s*список\s+литературы)\s*$/iu,'Список литературы / References');
+ const order=[...mi,...hi,ri];assert(order.every((v,i)=>i===0||v>order[i-1]),'Порядок явных меток НГЛУ не распознан.');
+ // Do not infer short paragraphs, captions, lists, hyperlinks, objects, character styles or custom paragraph styles.
+ const plain=p=>Array.from(p.children).every(n=>n.namespaceURI===W&&['pPr','r'].includes(n.localName))&&Array.from(p.children).filter(n=>n.namespaceURI===W&&n.localName==='r').every(r=>Array.from(r.children).every(n=>n.namespaceURI===W&&['rPr','t'].includes(n.localName))&&!direct(direct(r,'rPr'),'rStyle'));
+ const eligible=({p,t})=>{const pr=direct(p,'pPr'),style=attr(direct(pr,'pStyle'),'val');return t.length>=60&&!/^(?:таблица|рисунок|рис\.|table|figure|fig\.|\d+[.)]|\s*[-•])/iu.test(t)&&(!style||style==='Normal')&&!direct(pr,'numPr')&&!direct(pr,'outlineLvl')&&!direct(pr,'framePr')&&plain(p)&&list(p,'t').length>0};
+ const before=canonical(d.documentElement,false),undo=[],changed=[],skipped=[];
+ // Ordered OOXML property insertion. Existing non-target properties stay byte-semantically unchanged.
+ const pOrder='pStyle keepNext keepLines pageBreakBefore framePr widowControl numPr suppressLineNumbers pBdr shd tabs suppressAutoHyphens kinsoku wordWrap overflowPunct topLinePunct autoSpaceDE autoSpaceDN bidi adjustRightInd snapToGrid spacing ind contextualSpacing mirrorIndents suppressOverlap jc textDirection textAlignment textboxTightWrap outlineLvl divId cnfStyle rPr sectPr pPrChange'.split(' ');
+ const rOrder='rStyle rFonts b bCs i iCs caps smallCaps strike dstrike outline shadow emboss imprint noProof snapToGrid vanish webHidden color spacing w kern position sz szCs highlight u effect bdr shd fitText vertAlign rtl cs em lang eastAsianLayout specVanish oMath rPrChange'.split(' ');
+ function prop(n,k,rank){let x=direct(n,k);if(x)return x;x=el(k);const at=rank.indexOf(k);const next=Array.from(n.children).find(c=>c.namespaceURI===W&&rank.indexOf(c.localName)>at);n.insertBefore(x,next||null);return x}
+ function capture(n,kind,index,k){const orig=direct(n,k);undo.push({kind,index,k,orig:orig?.cloneNode(true)||null});if(orig)return orig;const x=el(k);n.insertBefore(x,n.firstChild);return x}
+ function fmt(p){const pp=capture(p,'p',pAll.indexOf(p),'pPr');const sp=prop(pp,'spacing',pOrder);for(const k of ['beforeLines','afterLines','beforeAutospacing','afterAutospacing'])sp.removeAttributeNS(W,k);for(const [k,v] of Object.entries({before:0,after:0,line:360,lineRule:'auto'}))set(sp,k,v);
+  const ind=prop(pp,'ind',pOrder);for(const k of ['hanging','hangingChars','firstLineChars','leftChars','rightChars','startChars','endChars','start','end'])ind.removeAttributeNS(W,k);for(const [k,v] of Object.entries({left:0,right:0,firstLine:709}))set(ind,k,v);
+  set(prop(pp,'jc',pOrder),'val','both');set(prop(pp,'contextualSpacing',pOrder),'val',0);set(prop(pp,'snapToGrid',pOrder),'val',0);
+  for(const r of list(p,'r').filter(r=>list(r,'t').length)){const rp=capture(r,'r',rAll.indexOf(r),'rPr'),f=prop(rp,'rFonts',rOrder);for(const k of ['asciiTheme','hAnsiTheme','eastAsiaTheme','cstheme','csTheme'])f.removeAttributeNS(W,k);for(const k of ['ascii','hAnsi','eastAsia','cs'])set(f,k,'Times New Roman');set(prop(rp,'sz',rOrder),'val',28);set(prop(rp,'szCs',rOrder),'val',28);}
+ }
+ for(let i=0;i<4;i++){const end=i===3?ri:hi[i+1];let count=0;for(const l of lines.slice(hi[i]+1,end)){if(!l.t)continue;if(eligible(l)){fmt(l.p);count++;changed.push(pAll.indexOf(l.p))}else skipped.push(pAll.indexOf(l.p))}assert(count>0,'В разделе '+heads[i][1]+' нет однозначного обычного абзаца (от 60 знаков).');}
+ const mar=direct(sections[0],'pgMar');assert(mar,'Нет явных параметров полей страницы.');undo.push({kind:'sectPr',index:0,k:'pgMar',orig:mar.cloneNode(true)});for(const k of ['left','right','top','bottom'])set(mar,k,1134);
+ checkAbort(signal);
+ const docName='word/document.xml',parts=Object.values(z.files).filter(f=>!f.dir).map(f=>f.name).sort(),digests={};
+ for(const n of parts)if(n!==docName){checkAbort(signal);digests[n]=await hash(await z.file(n).async('uint8array'))}
+ const expected=canonical(d.documentElement,false);z.file(docName,new XMLSerializer().serializeToString(d),{createFolders:false});
+ const out=await z.generateAsync({type:'uint8array',compression:'DEFLATE'});await verifyActualZip(out,signal);const test=await JSZip.loadAsync(out,{checkCRC32:true});await verifyZipXml(test);await verifyWordSafety(test,signal);
+ assert(same(parts,Object.values(test.files).filter(f=>!f.dir).map(f=>f.name).sort()),'Изменён набор частей DOCX.');
+ for(const [n,h] of Object.entries(digests)){checkAbort(signal);assert(await hash(await test.file(n).async('uint8array'))===h,'Изменилась защищённая часть '+n);}
+ const rd=xml(await test.file(docName).async('string'),'result.xml');assert(same(expected,canonical(rd.documentElement,false)),'Повторное чтение DOCX не совпало.');
+ const rdP=list(rd,'p'),rdR=list(rd,'r'),rdSect=list(rd,'sectPr');
+ for(const u of undo){const n=(u.kind==='p'?rdP:u.kind==='r'?rdR:rdSect)[u.index],current=direct(n,u.k);assert(current,'Не найдена изменённая часть при обратной проверке.');if(u.orig)n.replaceChild(rd.importNode(u.orig,true),current);else n.removeChild(current)}
+ assert(same(before,canonical(rd.documentElement,false)),'При обратной проверке найдены изменения вне разрешённых свойств.');
+ return {bytes:out,name:safeName(files[0].name.replace(/\.docx$/i,''))+' — НГЛУ основной текст.docx',mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',report:['Вестник НГЛУ: ограниченное оформление основного текста и полей (источник https://vestnik.lunn.ru/dlya-avtorov/).','Обработано '+changed.length+' обычных абзацев: Times New Roman 14, 1,5, отступ 12,5 мм, выравнивание по ширине, интервалы 0. Поля 20 мм.','Пропущено '+skipped.length+' непустых специальных или коротких абзацев внутри разделов. Таблицы, изображения, формулы, заголовки, аннотации, авторы и библиография не изменены.','Обратная XML-проверка и хэши всех остальных частей совпали; исходный размер страницы и оформление специальных элементов сохранены.','Это не полное оформление для подачи: проверить разметку, язык, объём, ссылки, подписи, метаданные, две версии и фактическую вёрстку в Word вручную.'],preview:[{name:'Обработанные абзацы (начало)',rows:changed.slice(0,10).map(i=>[String(i+1),textOf(pAll[i]).slice(0,140)])}],review:true};
+}
+
 async function word(files,settings,signal){
  assert(['vak','gost732'].includes(settings?.profile),'Неподдерживаемый профиль Word. Выберите явно доступный типовой профиль; требования другого журнала не подставляются автоматически.');
  assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите ровно один DOCX с готовым текстом.');
@@ -707,7 +758,7 @@ async function process(kind,input,settings,signal){
  if(kind==='merge'||kind==='reconcile'){
   for(const f of files)if(/\.xlsx$/i.test(f.name))await verifyXlsxInput(f,signal);
   result=await workerJob(kind,files,settings,signal);
- }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):await word(files,settings,signal);
+ }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):settings?.profile==='lunn-body'?await lunnBody(files,signal):await word(files,settings,signal);
  else if(kind==='pdf')result=await pdf(files,signal);
  else if(kind==='ocr')result=await ocr(files,settings,signal);
  else if(kind==='pdfmerge'||kind==='pdfsplit')result=await pdfPages(kind,files,settings,signal);
