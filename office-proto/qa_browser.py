@@ -1,5 +1,5 @@
 """Synthetic QA only. Downloads reopened independently using python-docx/openpyxl."""
-import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib
+import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re
 from collections import Counter
 from datetime import datetime
 from docx import Document
@@ -8,7 +8,7 @@ from docx.oxml import OxmlElement
 from openpyxl import Workbook,load_workbook
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright,expect
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BASE='http://127.0.0.1:8791'
 def chunk(t,d):return struct.pack('>I',len(d))+t+d+struct.pack('>I',zlib.crc32(t+d)&0xffffffff)
@@ -75,7 +75,7 @@ def check_prepared(page,kind,paths):
     page.locator(f'[data-kind="{kind}"]').click()
     page.locator('#files').set_input_files([str(x) for x in paths])
     page.locator('#run').click()
-    page.wait_for_function("document.querySelector('#status').textContent.startsWith('Результат подготовлен') || document.querySelector('#status').textContent.startsWith('Остановлено:')",timeout=45000)
+    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
     val=page.locator('#status').inner_text()
     assert val.startswith('Результат подготовлен'),val
     assert page.locator('#reviewPanel').is_visible() and page.locator('#download').is_disabled() and page.locator('#pay').is_disabled()
@@ -86,7 +86,7 @@ def run(page,kind,paths,folder):
     check_prepared(page,kind,paths);confirm(page);return save(page,folder)
 def refuse(page,kind,paths,expected=None):
     page.locator(f'[data-kind="{kind}"]').click();page.locator('#files').set_input_files([str(x) for x in paths]);page.locator('#run').click()
-    page.wait_for_function("document.querySelector('#status').textContent.startsWith('Остановлено:') || document.querySelector('#status').textContent.startsWith('Результат подготовлен')",timeout=45000)
+    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
     msg=page.locator('#status').inner_text()
     assert msg.startswith('Остановлено:'),msg
     if expected:assert expected in msg,msg
@@ -137,7 +137,7 @@ def main():
                     assert abs(Document(out).sections[0].left_margin.mm-20)<.1
                 # repeat the same original after another case, and change profile
                 page.locator('[data-kind=word]').click();page.locator('#profile').select_option('gost732');page.locator('#files').set_input_files(str(p/'article.docx'));page.locator('#run').click()
-                page.wait_for_function("document.querySelector('#status').textContent.startsWith('Результат подготовлен') || document.querySelector('#status').textContent.startsWith('Остановлено:')",timeout=45000)
+                expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
                 assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
                 confirm(page);out=save(page,folder);assert doc_content(out)==doc_content(p/'article.docx');assert abs(Document(out).sections[0].left_margin.mm-30)<.1
                 refuse(page,'word',[p/'bad.docx'])
@@ -166,7 +166,7 @@ def main():
                 print('PASS PDF real multipage extraction exact, scanned/rotated refusal',mobile)
                 check_prepared(page,'word',[p/'article.docx']);confirm(page);page.locator('#files').set_input_files(str(p/'media.docx'))
                 assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled()
-                page.locator('#run').click();page.wait_for_function("document.querySelector('#status').textContent.startsWith('Результат подготовлен')",timeout=45000)
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
                 assert page.locator('#download').is_disabled();confirm(page);out=save(page,folder);assert doc_content(out)==doc_content(p/'media.docx')
                 assert not external,external;assert not errors,errors;assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
                 print('PASS stale-result protection, no external requests, no pageerrors, layout',mobile)
