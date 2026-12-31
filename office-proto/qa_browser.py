@@ -173,6 +173,7 @@ def fixtures(p):
         [1,-1,False,'число'],['1',0,False,'текст'],
         ['0002',None,'  ','пусто'],['0003',1,True,'нормально']])
     xlsx(p/'audit-clean.xlsx',[['Код','Количество','Согласовано'],['0001',0,False],['0002',2,True]])
+    w=Workbook();s=w.active;s.title='Данные';s.append(['Код','Количество','Согласовано']);s.append(['=1+1',None,False]);s['A2'].data_type='s';s.append(['=1+1',0,False]);s['A3'].data_type='s';s.append(['+SUM(A1)',None,True]);s['A4'].data_type='s';s.append(['@test',0,None]);s['A5'].data_type='s';w.save(p/'audit-literal.xlsx')
     xlsx(p/'audit-many.xlsx',[['Код','Количество','Согласовано']]+[[f'{i:04}',None,False] for i in range(1,61)])
     xlsx(p/'audit-oversize.xlsx',[['Код','Количество','Согласовано']]+[[f'{i:04}',1,False] for i in range(1,502)])
     w=load_workbook(p/'audit-clean.xlsx');w.active['A2'].number_format='0000';w.active['A2']=123;w.save(p/'audit-formatted-key.xlsx')
@@ -832,7 +833,7 @@ def main():
                         if len(cells)>1:
                             for c in cells:items.append((c.row,0,(c.coordinate,'Повтор ключа','Код',f'Первая ячейка группы: {cells[0].coordinate}; записей {len(cells)}')))
                     return [x[2] for x in sorted(items,key=lambda x:(x[0],x[1]))]
-                for f in ['audit-mixed.xlsx','audit-clean.xlsx','audit-many.xlsx']:
+                for f in ['audit-mixed.xlsx','audit-clean.xlsx','audit-many.xlsx','audit-literal.xlsx']:
                     src=p/f;hsrc=hashlib.sha256(src.read_bytes()).hexdigest();gold=expected_audit(src)
                     audit_setup(src);page.locator('#run').click()
                     expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
@@ -847,9 +848,37 @@ def main():
                     start=lines.index('Ячейка / строка\tПроблема\tСтолбец\tПодробность')+1
                     actual=[tuple(x.split('\t')) for x in lines[start:] if x]
                     assert actual==gold,(f,actual,gold)
+                    assert page.locator('#auditXlsxDownload').is_visible()
+                    with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                    xout=folder/ev.value.suggested_filename;ev.value.save_as(xout)
+                    assert xout.suffix=='.xlsx'
+                    reportbook=load_workbook(xout)
+                    original=load_workbook(src).active
+                    assert reportbook.sheetnames==['Замечания','Контроль']
+                    detail=reportbook['Замечания']
+                    assert list(next(detail.values))==['Исходная строка','Ячейка / строка','Проблема','Столбец','Тип ключа','Ключ','Тип значения','Значение','Подробность']
+                    def label(v):
+                        return 'Пусто' if v is None or v=='' else 'Логическое' if type(v) is bool else 'Число' if type(v) in (float,int) else 'Текст'
+                    expected=[]
+                    for coord,typ,field,desc in gold:
+                        row=int(re.search(r'\d+',coord).group())
+                        k=original.cell(row,1).value
+                        v=None if coord.isdigit() else original[coord].value
+                        expected.append((row,coord,typ,field,label(k),k,label(v),v,desc or None))
+                    assert list(detail.values)[1:]==expected,(f,list(detail.values)[1:],expected)
+                    control=dict(list(reportbook['Контроль'].values)[1:])
+                    assert control['Всего замечаний']==len(gold)
+                    assert control['Пустые строки']==sum(g[1]=='Пустая строка' for g in gold)
+                    assert control['Пустые ключи']==sum(g[1]=='Пустой ключ' for g in gold)
+                    assert control['Повтор ключа']==sum(g[1]=='Повтор ключа' for g in gold)
+                    assert control['Пропуски']==sum(g[1]=='Пропуск обязательного поля' for g in gold)
+                    assert all(c.data_type!='f' and c.hyperlink is None for sh in reportbook for row in sh.iter_rows() for c in row)
+                    if f=='audit-literal.xlsx':
+                        assert any(c.value=='=1+1' and c.data_type=='s' for row in detail.iter_rows() for c in row)
+                    assert not audit_api
                     assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc
                     page.locator('#auditRequired').fill('Количество')
-                    assert page.locator('#auditDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
+                    assert page.locator('#auditXlsxDownload').is_hidden() and page.locator('#auditDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
                 for bad,key,required in [
                     ('audit-clean.xlsx','Нет такого','Количество'),('audit-clean.xlsx','Код','Количество\nКоличество'),
                     ('audit-clean.xlsx','Код','Код'),('audit-oversize.xlsx','Код','Количество'),
@@ -858,7 +887,7 @@ def main():
                     ('multi.xlsx','Артикул','Количество'),('hidden.xlsx','Артикул','Количество')]:
                     audit_setup(p/bad,key,required);page.locator('#run').click()
                     expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
-                    assert page.locator('#auditDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
+                    assert page.locator('#auditXlsxDownload').is_hidden() and page.locator('#auditDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
                 def audit_slow(route):
                     response=route.fetch()
                     route.fulfill(response=response,body=response.text()+"\nconst realAuditHandler=self.onmessage;self.onmessage=e=>setTimeout(()=>realAuditHandler(e),2000);")
@@ -867,12 +896,13 @@ def main():
                 with page.expect_event('worker',timeout=15000) as ev:page.locator('#run').click()
                 assert ev.value.url.endswith('/spreadsheet-worker.js')
                 page.locator('#cancelRun').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'))
-                page.wait_for_timeout(2200);assert page.locator('#auditDownload').is_hidden() and page.locator('#run').is_enabled()
+                page.wait_for_timeout(2200);assert page.locator('#auditXlsxDownload').is_hidden() and page.locator('#auditDownload').is_hidden() and page.locator('#run').is_enabled()
                 context.unroute('**/spreadsheet-worker.js',audit_slow)
                 page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
                 assert page.locator('#auditDownload').is_visible() and not audit_api,audit_api
                 context.remove_listener('request',audit_track)
                 print('PASS Excel read-only pre-submission report audit, exact openpyxl-derived coordinates including skipped rows, clean/60-issue input, ten refusals, cancel/redo/stale, no API',mobile)
+                print('PASS XLSX audit export source row/key/value types, literal formula-like text, full detail and counts, no stale downloads',mobile)
 
                 # OCR is actual local Tesseract, not mocked. Recognized numeric identifiers and corrected output are independently reopened.
                 gold_ocr=json.loads((p/'ocr-truth.json').read_text(encoding='utf-8'))

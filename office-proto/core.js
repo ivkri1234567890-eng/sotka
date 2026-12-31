@@ -807,8 +807,24 @@ function auditReport(files,settings){
  const headings=['Ячейка / строка','Проблема','Столбец','Подробность'];
  const details=issues.map(i=>[i.coordinate,i.type,i.field,i.detail]);
  const body=report.join('\n')+'\n\n'+headings.join('\t')+'\n'+details.map(x=>x.join('\t')).join('\n')+'\n';
- report.push('Всего замечаний: '+issues.length+'. В предпросмотре до 50; полный перечень в TXT.');
- return {bytes:new TextEncoder().encode(body),name:'Проверка отчёта — '+safeName(files[0].name.replace(/\.xlsx$/i,''))+'.txt',mime:'text/plain;charset=utf-8',freeAudit:true,preview:[{name:'Замечания (до 50; полное содержание в TXT)',rows:[headings,...details.slice(0,50)]}],report};
+ // Export the same issue list with real source coordinates and explicit typed values;
+ // never convert user text (including formula-like strings) into executable formulas.
+ const byRow=new Map(t.rows.map(r=>[r.row,r.values]));
+ const typeOf=x=>x?({'s':'Текст','n':'Число','b':'Логическое'}[x.t]||'Неизвестно'):'Пусто';
+ const valueOf=x=>!x?null:x.t==='s'?str(x.v):x.t==='n'?num(x.v):{t:'b',v:x.v};
+ const excelHead=['Исходная строка','Ячейка / строка','Проблема','Столбец','Тип ключа','Ключ','Тип значения','Значение','Подробность'];
+ const excelRows=[excelHead.map(str),...issues.map(i=>{
+  const row=byRow.get(i.row),k=row?.[ki]??null,v=i.col<0?null:row?.[i.col]??null;
+  return [num(i.row),str(i.coordinate),str(i.type),str(i.field),str(typeOf(k)),valueOf(k),str(typeOf(v)),valueOf(v),str(i.detail)];
+ })];
+ const control=[[str('Показатель'),str('Значение')],[str('Источник'),str(t.source)],[str('Ключ'),str(key)],[str('Обязательные поля'),str(required.join(', '))],
+  [str('Непустые строки'),num(t.rows.length)],[str('Пустые строки'),num(counts.blank)],[str('Пустые ключи'),num(counts.empty)],
+  [str('Повтор ключа'),num(counts.duplicate)],[str('Пропуски'),num(counts.required)],[str('Всего замечаний'),num(issues.length)],
+  [str('Ограничение'),str('Только заполнение и точное совпадение ключей. Не проверка деловой правильности.')]];
+ const auditXlsxBytes=makeBook([{name:'Замечания',rows:excelRows},{name:'Контроль',rows:control}]);
+ const base='Проверка отчёта — '+safeName(files[0].name.replace(/\.xlsx$/i,''));
+ report.push('Всего замечаний: '+issues.length+'. В предпросмотре до 50; полный перечень в TXT и Excel.');
+ return {bytes:new TextEncoder().encode(body),name:base+'.txt',mime:'text/plain;charset=utf-8',auditXlsxBytes,auditXlsxName:base+'.xlsx',freeAudit:true,preview:[{name:'Замечания (до 50; полное содержание в TXT и Excel)',rows:[headings,...details.slice(0,50)]}],report};
 }
 async function excelAudit(files,settings,signal){
  assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
@@ -865,7 +881,7 @@ async function process(kind,input,settings,signal){
  else if(kind==='pptx')result=await pptxFromTable(files,settings,signal);
  else if(kind==='audit')result=await excelAudit(files,settings,signal);
  else fail('Услуга ещё не включена.');
- checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);checkAbort(signal);return result;
+ checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);if(result.freeAudit){assert(result.auditXlsxBytes instanceof Uint8Array,'Excel-отчёт не сформирован.');result.auditXlsxHash=await hash(result.auditXlsxBytes);}checkAbort(signal);return result;
 }
 async function suggestKeys(input,signal){
  const files=await loadInput(input,signal);assert(files.length===2,'Загрузите старый и новый отчёты.');
