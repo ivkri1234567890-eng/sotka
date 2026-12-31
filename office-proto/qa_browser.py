@@ -765,6 +765,52 @@ def main():
                 print('PASS PDF merge in both orders, extract explicit page sequence, exact independent page geometry/text/render, encrypted/interactive/invalid range rejection, cancel/stale protection',mobile)
 
 
+                # Rotate selected pages: explicit angle, all pages retained, rendering checked by PDF.js.
+                rotate_api=[]
+                def rotate_track(r):
+                    if '/api/' in r.url:rotate_api.append(r.url)
+                context.on('request',rotate_track)
+                page.locator('[data-kind=pdfrotate]').click();page.locator('#files').set_input_files(str(src_a))
+                page.locator('#pdfRange').fill('3,2')
+                assert page.locator('#run').is_disabled()
+                page.locator('#pdfAngle').select_option('90')
+                with page.expect_event('worker',timeout=20000) as ev:page.locator('#run').click()
+                assert ev.value.url.endswith('/pdf-page-worker.js')
+                page.locator('#cancelRun').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'))
+                assert page.locator('#pdfDownload').is_hidden()
+                for angle,selection,indices in [('90','3,2',{1,2}),('180','1-3',{0,1,2}),('270','1',{0})]:
+                    page.locator('#pdfRange').fill(selection);page.locator('#pdfAngle').select_option(angle)
+                    assert page.locator('#pdfDownload').is_hidden()
+                    page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                    assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
+                    assert page.locator('#checkoutControls').is_hidden()
+                    assert page.locator('#preview table tr').count()==4
+                    with page.expect_download() as ev:page.locator('#pdfDownload').click()
+                    out=folder/ev.value.suggested_filename;ev.value.save_as(out)
+                    expected=[(t,b,(r+int(angle))%360 if n in indices else r) for n,(t,b,r) in enumerate(gold_a)]
+                    assert page_info(out)==expected,(page_info(out),expected)
+                    original=PdfReader(src_a);result=PdfReader(out)
+                    assert [tuple(x.cropbox) for x in original.pages]==[tuple(x.cropbox) for x in result.pages]
+                    assert [x.get_contents().get_data() for x in original.pages]==[x.get_contents().get_data() for x in result.pages]
+                    page.locator('#pdfAngle').select_option('')
+                    assert page.locator('#pdfDownload').is_hidden() and page.locator('#run').is_disabled()
+                page.locator('#pdfAngle').select_option('90')
+                for value in ['1,1','4','2-1','1,0']:
+                    page.locator('#pdfRange').fill(value);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#pdfDownload').is_hidden()
+                page.locator('#pdfRange').fill('1')
+                for bad,why in [('pdf-link.pdf','интерактивн'),('pdf-encrypted.pdf','зашифрованный')]:
+                    page.locator('#files').set_input_files(str(p/bad));page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*'+why),timeout=45000)
+                    assert page.locator('#pdfDownload').is_hidden()
+                context.remove_listener('request',rotate_track)
+                assert not rotate_api,rotate_api
+                assert hashlib.sha256(src_a.read_bytes()).hexdigest()==h_a
+                print('PASS PDF rotate 90/180/270, selected and previously rotated pages, exact text/content/boxes and render, invalid/encrypted/interactive rejection, cancellation and stale angle, no checkout',mobile)
+
                 # PowerPoint: editable native tables, no external/API calls and explicit review before download.
                 ppt_api=[]
                 def ppt_track(r):

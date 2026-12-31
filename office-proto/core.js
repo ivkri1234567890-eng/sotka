@@ -694,7 +694,7 @@ async function patchBatch(files,settings,signal){
 }
 
 
-async function pageFingerprints(bytes,pages,signal){
+async function pageFingerprints(bytes,pages,signal,rotateBy=new Map()){
  checkAbort(signal);pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdf.worker.min.js';
  const task=pdfjsLib.getDocument({data:bytes.slice(),isEvalSupported:false,disableFontFace:true,useSystemFonts:true,disableAutoFetch:true,maxImageSize:20000000});let render=null;task.onPassword=()=>task.destroy().catch(()=>{});
  const cancel=()=>{try{render?.cancel()}catch{};task.destroy().catch(()=>{})};signal?.addEventListener('abort',cancel,{once:true});
@@ -704,14 +704,15 @@ async function pageFingerprints(bytes,pages,signal){
   for(const n of pages){checkAbort(signal);assert(n>=0&&n<doc.numPages,'Страница PDF не найдена.');
    const p=await doc.getPage(n+1);let canvas;
    try{
-    const v=p.getViewport({scale:1});assert(v.width>0&&v.height>0&&v.width<=5000&&v.height<=5000,'Неподдерживаемый размер страницы.');
+    const rotation=((p.rotate+(rotateBy.get(n)||0))%360+360)%360;
+    const v=p.getViewport({scale:1,rotation});assert(v.width>0&&v.height>0&&v.width<=5000&&v.height<=5000,'Неподдерживаемый размер страницы.');
     const ann=await p.getAnnotations();assert(!ann.length,'Интерактивная разметка PDF не поддерживается.');
     const content=await p.getTextContent({disableCombineTextItems:true});const text=content.items.map(i=>[i.str,i.transform,i.width,i.height]);
-    const vp=p.getViewport({scale:Math.min(1,720/v.width,1024/v.height,Math.sqrt(1000000/(v.width*v.height)))});
+    const vp=p.getViewport({scale:Math.min(1,720/v.width,1024/v.height,Math.sqrt(1000000/(v.width*v.height))),rotation});
     canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.floor(vp.width));canvas.height=Math.max(1,Math.floor(vp.height));
     const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});render=p.render({canvasContext:ctx,viewport:vp,background:'rgb(255,255,255)'});await render.promise;render=null;checkAbort(signal);
     const pixels=new Uint8Array(ctx.getImageData(0,0,canvas.width,canvas.height).data.buffer);
-    result.push({geometry:[v.width,v.height,p.rotate],pixels:await hash(pixels),text:await hash(new TextEncoder().encode(JSON.stringify(text)))});
+    result.push({geometry:[v.width,v.height,rotation],pixels:await hash(pixels),text:await hash(new TextEncoder().encode(JSON.stringify(text)))});
    }finally{render=null;if(canvas)canvas.width=canvas.height=1;p.cleanup();}
   }
   return {count:doc.numPages,result};
@@ -721,10 +722,16 @@ async function pdfPages(kind,files,settings,signal){
  checkAbort(signal);
  const r=await workerJob(kind,files.map(f=>({...f,bytes:f.bytes.slice()})),settings,signal);
  checkAbort(signal);assert(r.plan.length>0&&r.plan.length<=20,'План страниц не найден.');
- const source=new Map();
- for(let i=0;i<files.length;i++){const indexes=r.plan.filter(x=>x[0]===i).map(x=>x[1]);const f=await pageFingerprints(files[i].bytes,indexes,signal);indexes.forEach((p,j)=>source.set(i+':'+p,f.result[j]));}
+ const source=new Map(),rotating=kind==='pdfrotate',rotateBy=new Map();
+ if(rotating){
+  assert(files.length===1&&[90,180,270].includes(settings.angle)&&r.plan.every(([i,p],n)=>i===0&&p===n),'Неверный план поворота.');
+  const range=String(settings.range||'').trim();assert(range.length<=100&&/^[1-9]\d*(?:-[1-9]\d*)?(?:\s*,\s*[1-9]\d*(?:-[1-9]\d*)?)*$/.test(range),'Неверный список страниц.');
+  for(const part of range.split(',')){const [a,b]=part.trim().split('-').map(Number),last=b??a;assert(Number.isSafeInteger(a)&&Number.isSafeInteger(last)&&a<=last&&last<=r.plan.length,'Неверный диапазон поворота.');for(let p=a-1;p<last;p++){assert(!rotateBy.has(p),'Страницы не должны повторяться.');rotateBy.set(p,settings.angle);}}
+ }
+ for(let i=0;i<files.length;i++){const indexes=r.plan.filter(x=>x[0]===i).map(x=>x[1]);const f=await pageFingerprints(files[i].bytes,indexes,signal,rotateBy);if(rotating)assert(f.count===r.plan.length,'Не все исходные страницы присутствуют.');indexes.forEach((p,j)=>source.set(i+':'+p,f.result[j]));}
  const output=await pageFingerprints(r.bytes,r.plan.map((_,i)=>i),signal);assert(output.count===r.plan.length,'Итоговое число страниц не совпало.');
  r.plan.forEach(([i,p],n)=>assert(same(source.get(i+':'+p),output.result[n]),'Страница '+(n+1)+': текст, геометрия или контрольный рендер не совпали с источником.'));
+ if(rotating)return {bytes:r.bytes,name:'Повернутые страницы.pdf',mime:'application/pdf',freePdf:true,report:['Страниц: '+r.plan.length+'. Повернуто: '+rotateBy.size+'. Остальные страницы и порядок сохранены.','Текст и контрольный рендер совпали с ожидаемым поворотом каждой страницы. Это не сравнение печати в полном разрешении.','Исходник не изменён; только обычный статический PDF.'],preview:[{name:'Контроль поворота PDF',rows:[['Страница','Поворот','Итоговый угол'],...r.plan.map(([i,p],n)=>[n+1,rotateBy.has(p)?`+${settings.angle}°`:'Без изменений',`${output.result[n].geometry[2]}°`])]}]};
  return {bytes:r.bytes,name:kind==='pdfmerge'?'Объединённый PDF.pdf':'Извлечённые страницы.pdf',mime:'application/pdf',freePdf:true,report:['Страниц: '+r.plan.length+'. Порядок проверен.','Текст, геометрия и пиксели контрольного рендера совпали на всех выбранных страницах. Это не сравнение печати в полном разрешении.','Исходники не изменены. Только обычные статические PDF; интерактивные формы, подписи, оглавление, вложения, защищённые PDF не поддерживаются. Метаданные объединённого документа создаются заново.'],preview:[{name:'Порядок страниц результата',rows:[['Результат','Исходный файл','Страница'],...r.plan.map(([i,p],n)=>[n+1,files[i].name,p+1])]}]};
 }
 
@@ -876,7 +883,7 @@ function workerJob(kind,files,settings,signal){
   const finish=(fn,x)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(w)w.terminate();fn(x)};
   const cancel=()=>finish(reject,signal?.reason instanceof Error?signal.reason:Error('Обработка отменена.'));
   try{
-   w=new Worker(kind==='pptx'?'/pptx-worker.js':kind==='pdfmerge'||kind==='pdfsplit'?'/pdf-page-worker.js':'/spreadsheet-worker.js');signal?.addEventListener('abort',cancel,{once:true});
+   w=new Worker(kind==='pptx'?'/pptx-worker.js':kind==='pdfmerge'||kind==='pdfsplit'||kind==='pdfrotate'?'/pdf-page-worker.js':'/spreadsheet-worker.js');signal?.addEventListener('abort',cancel,{once:true});
    timer=setTimeout(()=>finish(reject,Error('Табличная обработка превысила лимит времени.')),42000);
    w.onmessage=e=>{const d=e.data;if(!d||typeof d.ok!=='boolean')return finish(reject,Error('Некорректный ответ рабочего потока.'));if(d.ok)finish(resolve,d.result);else finish(reject,Error(d.error||'Ошибка обработки таблицы.'))};
    w.onerror=e=>{e.preventDefault();finish(reject,Error('Не удалось выполнить изолированную обработку таблиц.'))};
@@ -896,7 +903,7 @@ async function process(kind,input,settings,signal){
  }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):settings?.profile==='lunn-body'?await lunnBody(files,signal):await word(files,settings,signal);
  else if(kind==='pdf')result=await pdf(files,signal);
  else if(kind==='ocr')result=await ocr(files,settings,signal);
- else if(kind==='pdfmerge'||kind==='pdfsplit')result=await pdfPages(kind,files,settings,signal);
+ else if(kind==='pdfmerge'||kind==='pdfsplit'||kind==='pdfrotate')result=await pdfPages(kind,files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else if(kind==='pptx')result=await pptxFromTable(files,settings,signal);
  else if(kind==='audit'||kind==='dedup')result=await excelAudit(files,settings,signal,kind);
