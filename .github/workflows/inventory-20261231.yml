@@ -56,5 +56,8 @@ jobs:
           menus=sum(bool(x.get('menuPass')) for x in results)
           bad=[(x['app'],x['mode']) for x in results if not x.get('entryPass') or x.get('error') or x.get('errors') or ('menuLinks' in x and not x.get('menuPass'))]
           print('SUMMARY '+json.dumps({'entries':ok,'total':len(results),'menus':menus,'issues':bad}))
-          if bad or ok!=24:sys.exit(1)
+          overflow=[(x['app'],x['mode']) for x in results if x.get('overflow')]
+          missing_public_menus=[(x['app'],x['mode']) for x in results if x['app'] in {'otchety','pomoshnik'} and not x.get('menuPass')]
+          print('DISPLAY '+json.dumps({'overflow':overflow,'missing_public_menus':missing_public_menus}))
+          if bad or ok!=24 or overflow or missing_public_menus:sys.exit(1)
           PY
