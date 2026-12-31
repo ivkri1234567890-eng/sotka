@@ -1,9 +1,10 @@
 """Synthetic QA only. Downloads reopened independently using python-docx/openpyxl."""
-import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random, secrets
+import hashlib, base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random, secrets
 from collections import Counter
 from datetime import datetime
 from docx import Document
-from docx.shared import Inches,RGBColor
+from docx.shared import Inches,RGBColor,Mm,Pt
+from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.enum.text import WD_COLOR_INDEX
 from docx.oxml import OxmlElement
 from openpyxl import Workbook,load_workbook
@@ -41,6 +42,31 @@ def fixtures(p):
     r=para.runs[0];r.font.color.rgb=RGBColor(255,0,0);r.font.highlight_color=WD_COLOR_INDEX.YELLOW;r.underline=True
     semantic.sections[0].header.paragraphs[0].text='Не менять колонтитул'
     semantic.add_paragraph('Число 000123.');semantic.save(p/'semantic.docx')
+
+    # Journal-specific read-only diagnostic; synthetic structure and hidden metadata.
+    def journal(path,missing=False,wrong=False):
+        d=Document();section=d.sections[0]
+        for prop in ['top_margin','bottom_margin','left_margin','right_margin']:setattr(section,prop,Mm(20))
+        if wrong:section.left_margin=Mm(30)
+        d.core_properties.author='Synthetic QA Identity'
+        d.add_paragraph('УДК 81.1');d.add_paragraph('ДЕМО МАТЕРИАЛ')
+        d.add_paragraph('Аннотация: '+'пример '*260)
+        d.add_paragraph('Ключевые слова: один; два; три; четыре; пять')
+        if not missing:d.add_paragraph('Abstract: '+'example '*260)
+        d.add_paragraph('Key words: one; two; three; four; five')
+        for label in ['1. Введение','2. Материалы и методы','3. Результаты','4. Заключение']:
+            d.add_paragraph(label)
+            para=d.add_paragraph();f=para.paragraph_format;f.alignment=WD_ALIGN_PARAGRAPH.JUSTIFY;f.first_line_indent=Mm(12.5);f.line_spacing=1.5;f.space_before=Pt(0);f.space_after=Pt(0)
+            r=para.add_run('условный тестовый материал. '*250 if not missing else 'коротко');r.font.name='Times New Roman';r.font.size=Pt(14)
+            if wrong:r.font.size=Pt(12)
+        tb=d.add_table(rows=1,cols=1);tb.cell(0,0).text='Контроль таблицы'
+        d.add_picture(io.BytesIO(PNG),width=Inches(.3))
+        para=d.add_paragraph();m=OxmlElement('m:oMath');r=OxmlElement('m:r');t=OxmlElement('m:t');t.text='x+2';r.append(t);m.append(r);para._p.append(m)
+        d.add_paragraph('Список литературы / References')
+        d.add_paragraph('Условная библиография')
+        d.save(path)
+    journal(p/'journal.docx');journal(p/'journal-missing.docx',missing=True,wrong=True)
+
     (p/'bad.docx').write_bytes(b'not docx')
     def xlsx(path,rows,hidden=False,extra=False):
         w=Workbook();s=w.active;s.title='Данные';[s.append(r) for r in rows]
@@ -307,6 +333,43 @@ def main():
                     assert 'профиль' in page.locator('#status').inner_text().lower()
                     assert page.locator('#reviewPanel').is_hidden() and page.locator('#download').is_disabled()
                 page.locator('#profile').select_option('vak')
+
+                # No checkout even by forced DOM events; report independently read, input SHA preserved.
+                api=[]
+                def track_api(r):
+                    if '/api/' in r.url:api.append(r.url)
+                context.on('request',track_api)
+                for fname in ['journal.docx','journal-missing.docx']:
+                    src=p/fname;original=hashlib.sha256(src.read_bytes()).hexdigest()
+                    page.locator('[data-kind=word]').click()
+                    page.locator('#profile').select_option('lunn-diagnostic')
+                    page.locator('#files').set_input_files(str(src));page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Диагностика подготовлена'),timeout=45000)
+                    assert page.locator('#checkoutControls').is_hidden() and page.locator('#pay').is_disabled()
+                    assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled()
+                    page.locator('#reviewed').evaluate("(e)=>{e.checked=true;e.dispatchEvent(new Event('change'));}")
+                    page.locator('#pay').evaluate("(e)=>{e.disabled=false;e.click();}")
+                    assert page.locator('#resultPanel').is_hidden()
+                    with page.expect_download() as ev:page.locator('#freeDiagnostic').click()
+                    target=folder/ev.value.suggested_filename;ev.value.save_as(target);report=target.read_text(encoding='utf-8')
+                    assert original in report and hashlib.sha256(src.read_bytes()).hexdigest()==original
+                    assert 'Synthetic QA Identity' not in report and 'Метаданные автора: есть' in report
+                    assert '1 / 1 / 1 объектов' in report and 'не подтверждает анонимность' in report
+                    assert 'Русская аннотация: 260 слов' in report
+                    assert '4 из 4 ожидаемых' in report and '5 элемента' in report
+                    if fname=='journal.docx':
+                        assert 'Английская аннотация: 260 слов' in report
+                        assert 'в диапазоне по оценке' in report and 'совпадает по XML' in report
+                        assert '4 совпали по явным параметрам' in report,report
+                    else:
+                        assert 'Английская аннотация: Не найдена' in report
+                        assert 'вне диапазона по оценке' in report and 'Не удалось подтвердить 20 мм' in report
+                        assert '4 имеют явные отличия' in report,report
+                page.locator('#profile').select_option('vak')
+                assert page.locator('#freeDiagnostic').is_hidden() and page.locator('#reviewPanel').is_hidden()
+                assert not api,api
+                context.remove_listener('request',track_api)
+                print('PASS journal-specific free diagnostics, actual DOCX counts/margins/media/metadata, missing abstract/format warnings, no checkout/API, input hash unchanged',mobile)
                 print('PASS unknown, missing, unsupported Word profile fail closed before checkout',mobile)
                 print('PASS Word 3 real DOCX runs, text/table/math/media preserved, profiles and corrupt refusal',mobile)
                 out=run(page,'merge',[p/'dir1'/'одинаковый.xlsx',p/'dir2'/'одинаковый.xlsx',p/'multi.xlsx'],folder);rows=vals(out,'Свод')

@@ -46,6 +46,80 @@ function canonical(n,skip){
  const a=Array.from(n.attributes).filter(x=>x.namespaceURI!=='http://www.w3.org/2000/xmlns/').map(x=>[x.namespaceURI||'',x.localName,x.value]).sort((x,y)=>JSON.stringify(x).localeCompare(JSON.stringify(y)));
  return [n.namespaceURI||'',n.localName,a,Array.from(n.childNodes).map(x=>canonical(x,skip)).filter(x=>x!==null)];
 }
+// Read-only, label-based diagnostic for a single verified journal, not a formatter.
+async function journalDiagnostic(files,signal){
+ assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите один DOCX для диагностики.');
+ const {bytes}=files[0];checkAbort(signal);zipGuard(bytes);const z=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(z);checkAbort(signal);
+ assert(z.file('word/document.xml')&&z.file('[Content_Types].xml'),'Нет обязательных частей DOCX.');
+ assert(!Object.keys(z.files).some(x=>/vbaProject|word\/embeddings\/|_xmlsignatures\//i.test(x)),'Документ с макросами, встроенными объектами или подписью не поддерживается.');
+ const doc=xml(await z.file('word/document.xml').async('string'),'document.xml');
+ const list=(n,k)=>Array.from(n.getElementsByTagNameNS(W,k));
+ const attr=(n,k)=>n?.getAttributeNS(W,k)||'';
+ const direct=(n,k)=>Array.from(n?.children||[]).find(x=>x.namespaceURI===W&&x.localName===k);
+ const body=list(doc,'body')[0];assert(body,'Не найдена основная часть DOCX.');
+ const paraText=p=>Array.from(p.getElementsByTagNameNS(W,'t')).map(n=>n.textContent).join('');
+ const all=list(body,'p').map(paraText).filter(t=>t.trim());assert(all.length,'В тексте не найдено ни одного абзаца.');
+ const paragraphs=Array.from(body.children).filter(n=>n.namespaceURI===W&&n.localName==='p');
+ const lines=paragraphs.map(p=>({p,t:paraText(p).trim()}));
+ const report=[],rows=[['Проверка','Наблюдение','Статус']];
+ function add(label,value,state){rows.push([label,value,state]);report.push(label+': '+value+' ['+state+']')}
+ const section=list(doc,'sectPr'),margins=section.map(p=>direct(p,'pgMar'));
+ const marginOK=section.length>0&&margins.every(m=>m&&['left','right','top','bottom'].every(k=>attr(m,k)&&Math.abs(Number(attr(m,k))-1134)<=1));
+ add('Поля 20 мм',marginOK?'Все '+section.length+' раздела: прямые значения 20 мм.':'Не удалось подтвердить 20 мм для всех разделов.',marginOK?'совпадает по XML':'проверить');
+ const chars=Array.from(all.join(' ')).length;
+ add('Объём 25–40 тыс. знаков','Приблизительно '+chars+' знаков с пробелами по текстовым абзацам, включая таблицы. Без текста внутри рисунков, полей и других специальных объектов; счётчик Word может отличаться.',chars<25000||chars>40000?'вне диапазона по оценке':'в диапазоне по оценке');
+ const labels={ru:/^аннотация(?=\s|[:.—-]|$)\s*[:.—-]?\s*(.*)$/iu,en:/^abstract(?=\s|[:.—-]|$)\s*[:.—-]?\s*(.*)$/iu,ruk:/^ключевые\s+слова(?=\s|[:.—-]|$)\s*[:.—-]?\s*(.*)$/iu,enk:/^key\s*words(?=\s|[:.—-]|$)\s*[:.—-]?\s*(.*)$/iu};
+ const indexes=Object.fromEntries(Object.entries(labels).map(([k,re])=>[k,lines.map((l,i)=>[i,l.t.match(re)]).filter(x=>x[1])]));
+ function unique(k){return indexes[k].length===1?indexes[k][0]:null}
+ function abstract(k,end,label,min){
+  const a=unique(k),b=unique(end);
+  if(!a||!b||a[0]>=b[0]){add(label,'Не найдена однозначная пара явных меток аннотации и ключевых слов.','проверить');return}
+  const text=[a[1][1],...lines.slice(a[0]+1,b[0]).map(l=>l.t)].join(' ');
+  const count=(text.match(/[\p{L}\p{N}]+(?:[-’'][\p{L}\p{N}]+)*/gu)||[]).length;
+  add(label,count+' слов по явным меткам; ориентир не менее '+min+'. Язык, смысл и соответствие другой версии не проверены.',count<min?'короче ориентира':'длина совпадает по оценке');
+ }
+ abstract('ru','ruk','Русская аннотация',250);abstract('en','enk','Английская аннотация',250);
+ for(const [k,label] of [['ruk','Русские ключевые слова'],['enk','Английские ключевые слова']]){
+  const a=unique(k),v=a?.[1][1]?.trim();if(!v){add(label,'Не распознаны однозначно ключевые слова в строке с меткой.','проверить');continue}
+  const parts=v.split(';').map(x=>x.trim()).filter(Boolean);add(label,parts.length+' элемента через точку с запятой; ориентир 5–6. Соответствие переводов вручную.',parts.length>=5&&parts.length<=6?'количество совпадает':'проверить');
+ }
+ add('УДК',lines.some(l=>/^УДК\s*[: ]?\s*[\d]/iu.test(l.t))?'Найдена явная метка с цифрой. Правильность кода вручную.':'Не найден явный УДК с цифрой.','проверить');
+ const headTests=[/^\s*1[.)]\s*(?:введение|introduction)/iu,/^\s*2[.)]\s*(?:материал|метод|material|method)/iu,/^\s*3[.)]\s*(?:результат|result)/iu,/^\s*4[.)]\s*(?:заключение|вывод|conclusion)/iu];
+ const marks=headTests.map(re=>lines.findIndex(l=>re.test(l.t))),headOK=marks.every((x,i)=>x>=0&&(i===0||x>marks[i-1]));
+ add('Четыре основных раздела',marks.filter(x=>x>=0).length+' из 4 ожидаемых нумерованных заголовков распознаны; содержание не проверено.',headOK?'метки в порядке':'проверить');
+ const refIndex=lines.findIndex(l=>/^(?:список\s+литературы\s*\/\s*references|references\s*\/\s*список\s+литературы)\s*$/iu.test(l.t));
+ add('Библиография',refIndex>=0?'Найдена двуязычная метка объединённого списка.':'Не найдена явная двуязычная метка.','проверить');
+ let inspected=0,explicit=0,mismatch=0,unknown=0;
+ if(headOK){for(const {p,t} of lines.slice(marks[0]+1,refIndex>marks[0]?refIndex:lines.length)){
+  if(!t||headTests.some(re=>re.test(t)))continue;
+  inspected++;const pp=direct(p,'pPr'),sp=direct(pp,'spacing'),ind=direct(pp,'ind'),jc=direct(pp,'jc');
+  let checks=[attr(sp,'line')?attr(sp,'line')==='360'&&attr(sp,'lineRule')==='auto':null,
+   attr(ind,'firstLine')?Math.abs(Number(attr(ind,'firstLine'))-709)<=1:null,
+   attr(jc,'val')?attr(jc,'val')==='both':null,
+   attr(sp,'before')?attr(sp,'before')==='0':null,attr(sp,'after')?attr(sp,'after')==='0':null];
+  for(const r of list(p,'r').filter(r=>paraText(r).trim())){
+   const rp=direct(r,'rPr'),f=direct(rp,'rFonts'),sz=direct(rp,'sz');
+   checks.push(attr(f,'ascii')&&attr(f,'hAnsi')?attr(f,'ascii')==='Times New Roman'&&attr(f,'hAnsi')==='Times New Roman':null,attr(sz,'val')?attr(sz,'val')==='28':null);
+  }
+  if(checks.includes(false))mismatch++;else if(checks.includes(null))unknown++;else explicit++;
+ }}
+ add('Основной текст: прямые параметры',inspected+' абзацев между распознанными заголовками и списком: '+explicit+' совпали по явным параметрам, '+mismatch+' имеют явные отличия, '+unknown+' требуют проверки наследования стилей. Подзаголовки и подписи также могут требовать иных правил.','проверить');
+ const under=list(body,'u').filter(n=>!['none','0','false'].includes(attr(n,'val'))).length,repeated=all.filter(t=>/ {2,}/.test(t)).length;
+ add('Подчёркивания / пробелы',under+' явных подчёркиваний; '+repeated+' абзацев с повторными обычными пробелами. Не удалены.','проверить');
+ const comments=Object.keys(z.files).some(n=>/^word\/comments[^/]*\.xml$/i.test(n));
+ const props=z.file('docProps/core.xml');let identity=false;
+ if(props){const d=xml(await props.async('string'),'core.xml');identity=Array.from(d.documentElement.children).some(n=>['creator','lastModifiedBy'].includes(n.localName)&&n.textContent.trim())}
+ const revision=['ins','del','moveFrom','moveTo'].some(k=>list(body,k).length);
+ add('Скрытые сведения','Метаданные автора: '+(identity?'есть':'не обнаружены')+'; части комментариев: '+(comments?'есть':'не обнаружены')+'; исправления: '+(revision?'есть':'не обнаружены')+'. Даже отсутствие этих признаков не подтверждает анонимность.','ручная проверка');
+ const tables=list(body,'tbl').length,drawings=list(body,'drawing').length,math=doc.getElementsByTagNameNS('http://schemas.openxmlformats.org/officeDocument/2006/math','oMath').length;
+ add('Таблицы, рисунки, формулы',tables+' / '+drawings+' / '+math+' объектов обнаружено; подписи, ссылки и вёрстка не проверены.','ручная проверка');
+ add('Две версии для редакции','Нужны полная и обезличенная копии. Этот инструмент не создаёт их, не удаляет данные и не подтверждает анонимность.','ручная проверка');
+ add('Что осталось','Названия, авторы, учреждения, смысл аннотаций, библиография и цитаты (включая DOI/переводы), фактическая вёрстка и требования к подаче.','ручная проверка');
+ report.unshift('Вестник НГЛУ — предварительная диагностика, 31.12.2026. Источник: https://vestnik.lunn.ru/dlya-avtorov/','Бесплатно. Это не оформление, не проверка всей статьи и не гарантия принятия. Исходный DOCX не изменён. SHA-256 исходника: '+await hash(bytes));
+ const out=new TextEncoder().encode(report.join('\n'));
+ return {bytes:out,name:'Вестник НГЛУ — диагностика.txt',mime:'text/plain;charset=utf-8',report,preview:[{name:'Чек-лист (не итоговое решение)',rows}],diagnostic:true};
+}
+
 async function word(files,settings){
  assert(['vak','gost732'].includes(settings?.profile),'Неподдерживаемый профиль Word. Выберите явно доступный типовой профиль; требования другого журнала не подставляются автоматически.');
  assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите ровно один DOCX с готовым текстом.');
@@ -438,7 +512,7 @@ async function process(kind,input,settings,signal){
  if(kind==='merge'||kind==='reconcile'){
   for(const f of files)if(/\.xlsx$/i.test(f.name))await verifyXlsxInput(f,signal);
   result=await workerJob(kind,files,settings,signal);
- }else if(kind==='word')result=await word(files,settings);
+ }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):await word(files,settings);
  else if(kind==='pdf')result=await pdf(files,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else fail('Услуга ещё не включена.');
