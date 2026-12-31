@@ -95,8 +95,10 @@ function parseCSV(bytes){
  return rows.map(r=>r.map(c=>c.v===''?null:c))
 }
 function readCell(c){
- if(!c||c.t==='z'||c.v===undefined||c.v===null)return null;
- assert(!c.f&&!c.F&&!c.l&&!c.c&&['s','str','n','b'].includes(c.t),'Формула, ошибка, ссылка, комментарий или особая ячейка в таблице. Строгий режим не делает предположений.');
+ if(!c)return null;
+ assert(!c.f&&!c.F&&!c.l&&!c.c&&c.t!=='e','Формула, ошибка, ссылка, комментарий или особая ячейка в таблице. Строгий режим не делает предположений.');
+ if(c.t==='z'||c.v===undefined||c.v===null)return null;
+ assert(['s','str','n','b'].includes(c.t),'Неподдерживаемый тип ячейки.');
  if(c.t==='n')assert(Number.isFinite(c.v),'Некорректное число.');
  if(c.t==='s'||c.t==='str'){assert(String(c.v).length<=32767&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(String(c.v)),'Недопустимая длина или символ ячейки.');return str(c.v)}
  return {t:c.t,v:c.v,...(c.t==='n'&&c.z&&c.z!=='General'?{z:c.z}:{})};

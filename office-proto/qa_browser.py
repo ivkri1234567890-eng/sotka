@@ -88,7 +88,7 @@ def refuse(page,kind,paths,expected=None):
     page.locator(f'[data-kind="{kind}"]').click();page.locator('#files').set_input_files([str(x) for x in paths]);page.locator('#run').click()
     expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
     msg=page.locator('#status').inner_text()
-    assert msg.startswith('Остановлено:'),msg
+    assert msg.startswith('Остановлено:'),(kind,[x.name for x in paths],msg)
     if expected:assert expected in msg,msg
     assert page.locator('#reviewPanel').is_hidden() and page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled()
 def doc_content(p):
