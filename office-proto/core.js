@@ -117,7 +117,7 @@ async function journalDiagnostic(files,signal){
  add('Что осталось','Названия, авторы, учреждения, смысл аннотаций, библиография и цитаты (включая DOI/переводы), фактическая вёрстка и требования к подаче.','ручная проверка');
  report.unshift('Вестник НГЛУ — предварительная диагностика, 31.12.2026. Источник: https://vestnik.lunn.ru/dlya-avtorov/','Бесплатно. Это не оформление, не проверка всей статьи и не гарантия принятия. Исходный DOCX не изменён. SHA-256 исходника: '+await hash(bytes));
  const out=new TextEncoder().encode(report.join('\n'));
- return {bytes:out,name:'Вестник НГЛУ — диагностика.txt',mime:'text/plain;charset=utf-8',report,preview:[{name:'Чек-лист (не итоговое решение)',rows}],diagnostic:true};
+ return {bytes:out,name:'Вестник НГЛУ — диагностика.txt',mime:'text/plain;charset=utf-8',report,preview:[],diagnostic:true};
 }
 
 async function word(files,settings){
