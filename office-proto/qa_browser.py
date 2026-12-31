@@ -3,7 +3,8 @@ import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request
 from collections import Counter
 from datetime import datetime
 from docx import Document
-from docx.shared import Inches
+from docx.shared import Inches,RGBColor
+from docx.enum.text import WD_COLOR_INDEX
 from docx.oxml import OxmlElement
 from openpyxl import Workbook,load_workbook
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
@@ -31,6 +32,12 @@ def fixtures(p):
     complex.add_picture(io.BytesIO(PNG),width=Inches(.3))
     para=complex.add_paragraph();m=OxmlElement('m:oMath');r=OxmlElement('m:r');t=OxmlElement('m:t');t.text='x+2';r.append(t);m.append(r);para._p.append(m)
     complex.add_paragraph('После формулы 15.5');complex.save(p/'media.docx')
+    semantic=Document();semantic.sections[0].page_width=Inches(8.5);semantic.sections[0].page_height=Inches(11)
+    semantic.sections[0].header_distance=Inches(.75);semantic.sections[0].gutter=Inches(.2)
+    para=semantic.add_heading('Смысловое выделение.',1);para.paragraph_format.page_break_before=True
+    r=para.runs[0];r.font.color.rgb=RGBColor(255,0,0);r.font.highlight_color=WD_COLOR_INDEX.YELLOW;r.underline=True
+    semantic.sections[0].header.paragraphs[0].text='Не менять колонтитул'
+    semantic.add_paragraph('Число 000123.');semantic.save(p/'semantic.docx')
     (p/'bad.docx').write_bytes(b'not docx')
     def xlsx(path,rows,hidden=False,extra=False):
         w=Workbook();s=w.active;s.title='Данные';[s.append(r) for r in rows]
@@ -49,6 +56,9 @@ def fixtures(p):
     xlsx(p/'old.xlsx',[['Артикул','Количество','Комментарий'],['0001',10,'a'],['0002',20,'b'],['0003',0,'c']])
     xlsx(p/'new.xlsx',[['Комментарий','Артикул','Количество'],['b','0002',25],['d','0004',0],['c','0003',0]])
     xlsx(p/'dupe.xlsx',[['Артикул','Количество','Комментарий'],['0001',3,'x'],['0001',4,'y']])
+    xlsx(p/'key-format-old.xlsx',[['Артикул','Количество'],[1,5]])
+    xlsx(p/'key-format-new.xlsx',[['Артикул','Количество'],[1,5]])
+    wb=load_workbook(p/'key-format-old.xlsx');wb.active['A2'].number_format='0000';wb.save(p/'key-format-old.xlsx')
     xlsx(p/'blankkey.xlsx',[['Артикул','Количество','Комментарий'],[None,3,'x']])
     xlsx(p/'date.xlsx',[['Артикул','Дата'],['009',datetime(2026,1,2)],['010',datetime(2026,2,3)]])
     xlsx(p/'date2.xlsx',[['Дата','Артикул'],[datetime(2026,3,4),'011']])
@@ -106,6 +116,10 @@ def fixtures(p):
             c.showPage()
         c.save()
     pdf(p/'table.pdf',2);pdf(p/'scan.pdf',scan=True);pdf(p/'rot.pdf',rot=True)
+    c=canvas.Canvas(str(p/'wrap.pdf'),pagesize=(595,842))
+    for y,vals in [(770,['Article','Qty','Price']),(735,['Model A','1','100']),(718,['blue color','','']),(700,['Model B','2','200'])]:
+        for x,t in zip([50,230,410],vals):c.drawString(x,y,t)
+    c.showPage();c.save()
     return p
 def save(page,folder):
     with page.expect_download(timeout=10000) as event:page.locator('#download').click()
@@ -179,6 +193,13 @@ def main():
                 expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
                 assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
                 confirm(page);out=save(page,folder);assert doc_content(out)==doc_content(p/'article.docx');assert abs(Document(out).sections[0].left_margin.mm-30)<.1
+                out=run(page,'word',[p/'semantic.docx'],folder);a=Document(p/'semantic.docx');b=Document(out)
+                assert doc_content(p/'semantic.docx')==doc_content(out)
+                r=b.paragraphs[0].runs[0];assert r.font.color.rgb==RGBColor(255,0,0) and r.font.highlight_color==WD_COLOR_INDEX.YELLOW and r.underline
+                assert b.paragraphs[0].paragraph_format.page_break_before
+                for prop in ['page_width','page_height','header_distance','gutter']:assert getattr(a.sections[0],prop)==getattr(b.sections[0],prop),prop
+                assert b.sections[0].header.paragraphs[0].text=='Не менять колонтитул'
+                print('PASS Word semantic highlighting, manual page break, page size and header/gutter',mobile)
                 refuse(page,'word',[p/'bad.docx'])
                 print('PASS Word 3 real DOCX runs, text/table/math/media preserved, profiles and corrupt refusal',mobile)
                 out=run(page,'merge',[p/'dir1'/'одинаковый.xlsx',p/'dir2'/'одинаковый.xlsx',p/'multi.xlsx'],folder);rows=vals(out,'Свод')
@@ -208,6 +229,9 @@ def main():
                 out=run(page,'reconcile',[p/'old.xlsx',p/'new.xlsx'],folder)
                 counts=dict(vals(out,'Контроль')[1:]);assert counts=={'Добавлено':1,'Удалено':1,'Изменено':1,'Совпадает':1},counts
                 dif=vals(out,'Расхождения');assert any(r[:5]==('0002','Изменено','Количество',20,25) for r in dif)
+                out=run(page,'reconcile',[p/'key-format-old.xlsx',p/'key-format-new.xlsx'],folder)
+                assert dict(vals(out,'Контроль')[1:])['Изменено']==1
+                w=load_workbook(out)['Расхождения'];assert w['C2'].value=='Артикул' and w['D2'].number_format=='0000' and w['E2'].number_format=='General'
                 refuse(page,'reconcile',[p/'old.xlsx',p/'dupe.xlsx'],'Дублирующийся')
                 refuse(page,'reconcile',[p/'old.xlsx',p/'blankkey.xlsx'],'Пустой ключ')
                 print('PASS reconciliation exact keys, new/removed/changed/same, duplicate and blank-key rejection',mobile)
@@ -216,6 +240,7 @@ def main():
                 assert vals(out,'Стр 2')[1]==('0002','0','12.5')
                 refuse(page,'pdf',[p/'scan.pdf'])
                 refuse(page,'pdf',[p/'rot.pdf'])
+                refuse(page,'pdf',[p/'wrap.pdf'],'перенос')
                 print('PASS PDF real multipage extraction exact, scanned/rotated refusal',mobile)
                 check_prepared(page,'word',[p/'article.docx']);confirm(page);page.locator('#files').set_input_files(str(p/'media.docx'))
                 assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled()

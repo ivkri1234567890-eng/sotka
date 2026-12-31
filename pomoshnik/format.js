@@ -225,9 +225,10 @@ async function formatDocx(bytes, s, { refLookup, onProgress } = {}) {
       default: report.body++; ind = firstLine;
     }
     if (it.numbered && it.kind !== 'struct' && !/^h\d/.test(it.kind)) ind = '';          // отступы списков задаёт нумерация
-    const remove = ['w:spacing', 'w:ind', 'w:jc', 'w:rPr', 'w:keepNext', 'w:pageBreakBefore', 'w:outlineLvl', 'w:contextualSpacing'];
-    const add = [{ tag: 'w:spacing', xml: spacing }].concat(ind ? [{ tag: 'w:ind', xml: ind }] : [], jc ? [{ tag: 'w:jc', xml: `<w:jc w:val="${jc}"/>` }] : [], extra);
+    const remove = s.preserveText ? ['w:spacing', 'w:jc', ...(it.numbered ? [] : ['w:ind'])] : ['w:spacing', 'w:ind', 'w:jc', 'w:rPr', 'w:keepNext', 'w:pageBreakBefore', 'w:outlineLvl', 'w:contextualSpacing'];
+    let add = [{ tag: 'w:spacing', xml: spacing }].concat(ind ? [{ tag: 'w:ind', xml: ind }] : [], jc ? [{ tag: 'w:jc', xml: `<w:jc w:val="${jc}"/>` }] : [], extra);
     if (/^h\d|struct/.test(it.kind)) add.push({ tag: 'w:keepLines', xml: '<w:keepLines/>' });
+    if(s.preserveText){const existing=new Set(children(it.pPr.replace(/^<w:pPr\b[^>]*>/,'').replace(/<\/w:pPr>$/,'')).map(c=>c.tag));add=add.filter(c=> !(existing.has(c.tag)&&['w:keepNext','w:keepLines','w:pageBreakBefore','w:outlineLvl'].includes(c.tag))&&!(it.numbered&&c.tag==='w:ind'));}
     const pPr = setProps(it.pPr, 'w:pPr', PPR, remove, add);
     const selfClosed = /^<w:p\b[^>]*\/>$/.test(it.xml);
     const open = selfClosed ? it.xml.replace(/\s*\/>$/, '>') : /^<w:p\b[^>]*>/.exec(it.xml)[0];
@@ -239,12 +240,13 @@ async function formatDocx(bytes, s, { refLookup, onProgress } = {}) {
     } else {
       inner = inner.replace(/<w:r(?:\s[^>]*)?>(?:(<w:rPr>[\s\S]*?<\/w:rPr>))?/g, (m0, rp) => {
         const open2 = /^<w:r(?:\s[^>]*)?>/.exec(m0)[0];
-        const addR = [{ tag: 'w:rFonts', xml: `<w:rFonts w:ascii="${esc(s.font)}" w:hAnsi="${esc(s.font)}" w:cs="${esc(s.font)}" w:eastAsia="${esc(s.font)}"/>` },
+        let addR = [{ tag: 'w:rFonts', xml: `<w:rFonts w:ascii="${esc(s.font)}" w:hAnsi="${esc(s.font)}" w:cs="${esc(s.font)}" w:eastAsia="${esc(s.font)}"/>` },
           { tag: 'w:color', xml: '<w:color w:val="000000"/>' }, { tag: 'w:sz', xml: `<w:sz w:val="${size * 2}"/>` }, { tag: 'w:szCs', xml: `<w:szCs w:val="${size * 2}"/>` }];
         if (bold) addR.push({ tag: 'w:b', xml: '<w:b/>' }, { tag: 'w:bCs', xml: '<w:bCs/>' });
         if (/^h\d|struct|fig|tab/.test(it.kind) && !bold) addR.push({ tag: 'w:b', xml: '<w:b w:val="0"/>' });
         if (/^h\d|struct/.test(it.kind)) addR.push({ tag: 'w:u', xml: '<w:u w:val="none"/>' });
-        return open2 + setProps(rp || '', 'w:rPr', RPR, ['w:rFonts', 'w:sz', 'w:szCs', 'w:color', 'w:kern', 'w:w', 'w:spacing', 'w:highlight'].concat(bold ? ['w:b', 'w:bCs'] : []), addR);
+        if(s.preserveText){const existing=new Set(children((rp||'').replace(/^<w:rPr\b[^>]*>/,'').replace(/<\/w:rPr>$/,'')).map(c=>c.tag));addR=addR.filter(c=>!['w:color','w:u'].includes(c.tag)&&!(existing.has(c.tag)&&['w:b','w:bCs'].includes(c.tag)));}
+        return open2 + setProps(rp || '', 'w:rPr', RPR, s.preserveText?['w:rFonts','w:sz','w:szCs']:['w:rFonts', 'w:sz', 'w:szCs', 'w:color', 'w:kern', 'w:w', 'w:spacing', 'w:highlight'].concat(bold ? ['w:b', 'w:bCs'] : []), addR);
       });
       if (upper) inner = inner.replace(/(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g, (m0, a, t, b) => a + esc(unxml(t).toUpperCase()) + b);
       if (!s.preserveText && /^h\d|struct/.test(it.kind)) inner = inner.replace(/(<w:t(?:\s[^>]*)?>)([^<]*?)\.(<\/w:t>)(?![\s\S]*<w:t\b)/, '$1$2$3');   // без точки в конце заголовка
@@ -276,13 +278,15 @@ async function formatDocx(bytes, s, { refLookup, onProgress } = {}) {
     const open = /^<w:sectPr\b[^>]*?\/?>/.exec(sp)[0].replace(/\/>$/, '>');
     const inner = sp.endsWith('/>') ? '' : sp.slice(open.length, -('</w:sectPr>'.length));
     let kids = children(inner);
-    const pg = kids.find(k => k.tag === 'w:pgSz');
+    const pg = kids.find(k => k.tag === 'w:pgSz'), oldMar=kids.find(k=>k.tag==='w:pgMar');
     const land = pg && /w:orient="landscape"/.test(pg.xml);
     const part = s.pageNum.startsWith('top') ? 'w:headerReference' : 'w:footerReference';
     kids = kids.filter(k => !['w:pgMar', 'w:titlePg', 'w:pgSz'].includes(k.tag) && !(s.pageNum !== 'none' && k.tag === part));
     if (s.pageNum !== 'none') kids = kids.filter(k => !(k.tag === 'w:headerReference' || k.tag === 'w:footerReference') || !/w:type="(default|first)"/.test(k.xml) || k.tag !== part);
-    kids.push({ tag: 'w:pgSz', xml: land ? '<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>' : '<w:pgSz w:w="11906" w:h="16838"/>' });
-    kids.push({ tag: 'w:pgMar', xml: `<w:pgMar w:top="${mm(s.top)}" w:right="${mm(s.right)}" w:bottom="${mm(s.bottom)}" w:left="${mm(s.left)}" w:header="709" w:footer="709" w:gutter="0"/>` });
+    kids.push({ tag: 'w:pgSz', xml: s.preserveText&&pg?pg.xml:land ? '<w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>' : '<w:pgSz w:w="11906" w:h="16838"/>' });
+    let newMar=`<w:pgMar w:top="${mm(s.top)}" w:right="${mm(s.right)}" w:bottom="${mm(s.bottom)}" w:left="${mm(s.left)}" w:header="709" w:footer="709" w:gutter="0"/>`;
+    if(s.preserveText&&oldMar){newMar=oldMar.xml;for(const k of ['top','right','bottom','left']){const re=new RegExp('w:'+k+'="[^"]*"');const a='w:'+k+'="'+mm(s[k])+'"';newMar=re.test(newMar)?newMar.replace(re,a):newMar.replace(/\s*\/>$/, ' '+a+'/>');}}
+    kids.push({ tag: 'w:pgMar', xml:newMar });
     kids = kids.concat(refsXml.filter(r => !/type="first"/.test(r.xml) || firstSect));
     if (s.noFirstNum && firstSect && s.pageNum !== 'none') kids.push({ tag: 'w:titlePg', xml: '<w:titlePg/>' });
     firstSect = false;
@@ -292,7 +296,7 @@ async function formatDocx(bytes, s, { refLookup, onProgress } = {}) {
   if (!/xmlns:r=/.test(xml.slice(0, 2000))) xml = xml.replace(/<w:document\b/, '<w:document xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"');
   // стили по умолчанию
   const stylesF = z.file('word/styles.xml');
-  if (stylesF) {
+  if (stylesF && !s.preserveText) {
     let st = await stylesF.async('string');
     const rDef = `<w:rPrDefault><w:rPr><w:rFonts w:ascii="${esc(s.font)}" w:hAnsi="${esc(s.font)}" w:cs="${esc(s.font)}" w:eastAsia="${esc(s.font)}"/><w:sz w:val="${s.size * 2}"/><w:szCs w:val="${s.size * 2}"/><w:lang w:val="ru-RU"/></w:rPr></w:rPrDefault>`;
     if (/<w:rPrDefault>[\s\S]*?<\/w:rPrDefault>/.test(st)) st = st.replace(/<w:rPrDefault>[\s\S]*?<\/w:rPrDefault>/, rDef);

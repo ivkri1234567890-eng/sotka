@@ -63,16 +63,31 @@ async function word(files,settings){
  assert(same(canonical(doc.documentElement,true),canonical(newDoc.documentElement,true)),'Проверка сохранности: изменились текст/структура/объекты. Выгрузка остановлена.');
  const oldParts=Object.values(old.files).filter(f=>!f.dir).map(f=>f.name).sort(),newParts=Object.values(z.files).filter(f=>!f.dir).map(f=>f.name).sort();
  assert(same(oldParts,newParts),'Состав частей DOCX изменён.');
- for(const name of oldParts){if(['word/document.xml','word/styles.xml'].includes(name))continue;
+ for(const name of oldParts){if(name==='word/document.xml')continue;
   assert(await hash(await old.file(name).async('uint8array'))===await hash(await z.file(name).async('uint8array')),'Изменилась защищённая часть '+name);}
+ // The formatter may adjust typography and margins, but not existing semantic markings.
+ for(const tag of ['r','p']){
+  const aa=Array.from(doc.getElementsByTagNameNS(W,tag)),bb=Array.from(newDoc.getElementsByTagNameNS(W,tag));
+  assert(aa.length===bb.length,'Изменилось число элементов Word.');
+  const propTag=tag+'Pr',protectedTags=tag==='r'?['color','highlight','u','strike','dstrike','vanish','vertAlign','i','iCs','b','bCs']:['numPr','pageBreakBefore','outlineLvl','keepNext','keepLines','rPr'];
+  const props=n=>Array.from(Array.from(n.children).find(c=>c.namespaceURI===W&&c.localName===propTag)?.children||[]);
+  aa.forEach((n,i)=>{const after=props(bb[i]);for(const p of props(n).filter(c=>c.namespaceURI===W&&protectedTags.includes(c.localName))){
+   const v=after.find(c=>c.namespaceURI===W&&c.localName===p.localName);
+   assert(v&&same(canonical(p,false),canonical(v,false)),'Изменено значимое оформление '+p.localName+'.');
+  }});
+ }
+ const oldSize=doc.getElementsByTagNameNS(W,'pgSz')[0],newSize=newDoc.getElementsByTagNameNS(W,'pgSz')[0];
+ if(oldSize)assert(newSize&&same(canonical(oldSize,false),canonical(newSize,false)),'Изменился размер страницы.');
+ const oldMar=doc.getElementsByTagNameNS(W,'pgMar')[0];
  const mar=newDoc.getElementsByTagNameNS(W,'pgMar')[0];
+ for(const k of ['header','footer','gutter'])if(oldMar?.hasAttributeNS(W,k))assert(mar?.getAttributeNS(W,k)===oldMar.getAttributeNS(W,k),'Изменена настройка колонтитула/переплёта.');
  assert(mar&&['left','right','top','bottom'].every(k=>Number(mar.getAttributeNS(W,k))===Math.round(p[k]*1440/25.4)),'Не применились поля документа.');
  const runs=Array.from(newDoc.getElementsByTagNameNS(W,'r')).filter(r=>Array.from(r.children).some(c=>c.namespaceURI===W&&c.localName==='t'));
  assert(runs.length>0,'Нет готового текста для оформления.');
  for(const run of runs){const rPr=Array.from(run.children).find(c=>c.namespaceURI===W&&c.localName==='rPr'),f=rPr?.getElementsByTagNameNS(W,'rFonts')[0];
   assert(f&&f.getAttributeNS(W,'ascii')===p.font,'Не применился шрифт одного из текстовых фрагментов.');}
  const text=Array.from(newDoc.getElementsByTagNameNS(W,'t')).map(x=>x.textContent).join(' ');
- return {bytes:result.bytes,name:safeName(files[0].name.replace(/\.docx$/i,''))+' — оформлено.docx',mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',report:['Профиль: '+p.name,'Текст, структура, состав и защищённые части совпали. Фрагментов текста: '+runs.length+'.','Поля и шрифт проверены. Библиография, формулы и исходник не заменялись.','Ограничение: типовые настройки; вёрстка Word, требования конкретного журнала и номера страниц требуют проверки.'],preview:[{name:'Текст после оформления (первые 1500 знаков)',rows:[[text.slice(0,1500)]]}],review:true};
+ return {bytes:result.bytes,name:safeName(files[0].name.replace(/\.docx$/i,''))+' — оформлено.docx',mime:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',report:['Профиль: '+p.name,'Текст, структура, состав и защищённые части совпали. Фрагментов текста: '+runs.length+'.','Поля, шрифт, исходный размер страницы и значимые выделения проверены. Библиография, формулы и исходник не заменялись.','Ограничение: типовые настройки; исходный формат страницы сохранён. Вёрстка, A4 по требованиям журнала и номера страниц требуют проверки.'],preview:[{name:'Текст после оформления (первые 1500 знаков)',rows:[[text.slice(0,1500)]]}],review:true};
 }
 function parseCSV(bytes){
  let t;try{t=new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{fail('CSV должен быть в UTF-8 (пересохраните файл).')}
@@ -82,7 +97,7 @@ function parseCSV(bytes){
  const ds=Object.entries(counts).sort((a,b)=>b[1]-a[1]);
  assert(ds[0][1]>0&&ds[0][1]>ds[1][1],'Неоднозначный разделитель CSV.');
  let sep=ds[0][0],rows=[],row=[],field='',mode=0;
- function pushField(){row.push(str(field));field='';mode=0}
+ function pushField(){assert(row.length<MAXCOL,'CSV содержит слишком много столбцов.');row.push(readCell(str(field)));field='';mode=0}
  function pushRow(){pushField();rows.push(row);row=[];assert(rows.length<=MAXROWS+1,'Слишком много строк CSV.')}
  for(let i=0;i<t.length;i++){
   const ch=t[i];
@@ -118,6 +133,39 @@ function tableFromRows(grid,source,offset=1){
  });
  assert(rows.length,'После заголовка нет данных: '+source);
  return {header,cols,source,rows,blank};
+}
+// Independent ZIP/XML preflight before the workbook parser. An incorrect reported worksheet
+// dimension or bad CRC must not turn a partial parse into a supposedly complete result.
+async function verifyXlsxInput(file){
+ zipGuard(file.bytes);
+ const z=await JSZip.loadAsync(file.bytes,{checkCRC32:true});await verifyZipXml(z);
+ const workbook=z.file('xl/workbook.xml');assert(workbook,'Нет обязательной части workbook.xml.');
+ const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+ const wb=xml(await workbook.async('string'),'workbook.xml');
+ assert(wb.documentElement.namespaceURI===S,'Неподдерживаемая разметка книги Excel.');
+ const prop=wb.getElementsByTagNameNS(S,'workbookPr')[0];
+ assert(!['1','true'].includes(prop?.getAttribute('date1904')),'Книга использует календарь Excel 1904: объединение остановлено, чтобы не исказить даты.');
+ const sheets=Object.values(z.files).filter(f=>!f.dir&&/^xl\/worksheets\/[^/]+\.xml$/i.test(f.name));
+ assert(sheets.length>0&&sheets.length<=20,'Неподдерживаемый состав листов.');
+ const coord=s=>{
+  const m=/^([A-Z]{1,3})([1-9][0-9]{0,6})$/.exec(s||'');assert(m,'Некорректная координата диапазона листа.');
+  const c=[...m[1]].reduce((n,x)=>n*26+x.charCodeAt(0)-64,0),r=Number(m[2]);assert(c<=16384&&r<=1048576,'Координата вне Excel.');
+  return {r,c};
+ };
+ for(const f of sheets){
+  const d=xml(await f.async('string'),f.name);
+  assert(d.documentElement.namespaceURI===S,'Неподдерживаемый лист.');
+  const range=d.getElementsByTagNameNS(S,'dimension')[0]?.getAttribute('ref');
+  assert(range,'В листе отсутствует объявленный диапазон данных.');
+  const pair=range.split(':');assert(pair.length<=2,'Некорректный диапазон листа.');const a=coord(pair[0]),b=coord(pair[1]||pair[0]);
+  assert(a.r<=b.r&&a.c<=b.c,'Некорректный диапазон листа.');
+  const seen=new Set();
+  for(const c of d.getElementsByTagNameNS(S,'c')){
+   const addr=c.getAttribute('r'),p=coord(addr);
+   assert(!seen.has(addr),'Повторная ячейка '+addr+' в XML листа.');seen.add(addr);
+   assert(p.r>=a.r&&p.r<=b.r&&p.c>=a.c&&p.c<=b.c,'В XML есть ячейка '+addr+' за пределами объявленного диапазона; неполная выгрузка запрещена.');
+  }
+ }
 }
 function sheetsOf(file,index){
  let base=(index+1)+': '+file.name;
@@ -182,12 +230,13 @@ function reconcile(files,settings){
   let status=!l?'added':!r?'removed':same(l.values,r.values)?'same':'changed';stats[status]++;
   const label={added:'Добавлено',removed:'Удалено',same:'Совпадает',changed:'Изменено'}[status];
   if(status==='same'){rows.push([v,str(label),null,null,null,num(l.row),num(r.row)]);continue}
-  A.header.forEach((h,i)=>{if(i===idx)return;if(l&&r&&same(l.values[i],r.values[i]))return;rows.push([v,str(label),h,l?.values[i]??null,r?.values[i]??null,l?num(l.row):null,r?num(r.row):null])})
+  A.header.forEach((h,i)=>{if(i===idx&&(!l||!r))return;if(l&&r&&same(l.values[i],r.values[i]))return;rows.push([v,str(label),h,l?.values[i]??null,r?.values[i]??null,l?num(l.row):null,r?num(r.row):null])})
  }
  const report=['Ключ: '+settings.key+'; тип ключа сохраняется, похожие значения не объединяются автоматически.','Новых '+stats.added+', удалённых '+stats.removed+', изменённых '+stats.changed+', совпало '+stats.same+'.','Старых '+old.size+', новых '+now.size+'; проверены уникальность ключей и полное совпадение выходных ячеек.'];
  const check=[[str('Показатель'),str('Количество')],...Object.entries(stats).map(([k,v])=>[str({added:'Добавлено',removed:'Удалено',changed:'Изменено',same:'Совпадает'}[k]),num(v)])];
  assert(old.size===stats.removed+stats.changed+stats.same&&now.size===stats.added+stats.changed+stats.same,'Контроль количества ключей не сходится.');
  assert(rows.length<=MAXROWS*4,'Слишком много расхождений для прототипа.');
+ const changedKeys=new Set(rows.slice(1).filter(r=>r[1].v==='Изменено').map(r=>JSON.stringify([r[0].t,r[0].v])));assert(changedKeys.size===stats.changed,'Изменения ключей/полей не совпали с контрольным числом.');
  const bytes=makeBook([{name:'Расхождения',rows},{name:'Контроль',rows:check}]);
  return {bytes,name:'Сверка — проверено.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',report,preview:[{name:'Расхождения (первые 25 строк)',rows:rows.slice(0,26).map(r=>r.map(x=>x?.v??''))}],review:false};
 }
@@ -206,7 +255,7 @@ async function pdf(files){
     const ops=await page.getOperatorList();assert(!ops.fnArray.some(x=>imageOps.has(x)||x===pdfjsLib.OPS.paintImageMaskXObject),'Страница '+i+': в PDF есть изображение или скан. Строгий текстовый режим не даст неполный результат.');
     const vp=page.getViewport({scale:1}),content=await page.getTextContent({disableCombineTextItems:true}),p=PomPdfExcel.layout(content.items,vp,pdfjsLib.Util.transform);
     assert(p.tokenCount&&p.cuts.length>0&&!p.rotated,'Страница '+i+': нет однозначной текстовой таблицы или текст повёрнут.');
-    Object.assign(p,PomPdfExcel.grid(p));assert(!p.crossing&&!p.collisions,'Страница '+i+': неоднозначные границы колонок. Требуется ручная проверка/иной режим.');
+    Object.assign(p,PomPdfExcel.grid(p));const density=p.data.map(r=>r.filter(c=>String(c).trim()).length);assert(!density.some((n,j)=>n===1&&density.slice(0,j).some(k=>k>=2)&&density.slice(j+1).some(k=>k>=2)),'Страница '+i+': возможный перенос строки внутри таблицы — требуется ручная разметка.');assert(!p.crossing&&!p.collisions,'Страница '+i+': неоднозначные границы колонок. Требуется ручная проверка/иной режим.');
     cells+=p.data.length*(p.cuts.length+1);assert(cells<=60000,'Слишком много ячеек.');
     pages.push(p);
    }finally{page.cleanup()}
@@ -223,6 +272,7 @@ async function process(kind,input,settings){
  let total=0,files=[];for(const f of input){assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())})}
  const inputHash=await hash(new TextEncoder().encode(JSON.stringify([kind,settings,await Promise.all(files.map(async f=>[f.name,await hash(f.bytes)]))])));
  let result;
+ if(kind==='merge'||kind==='reconcile')for(const file of files)if(/\.xlsx$/i.test(file.name))await verifyXlsxInput(file);
  if(kind==='word')result=await word(files,settings);
  else if(kind==='merge')result=merge(files);
  else if(kind==='reconcile')result=reconcile(files,settings);
