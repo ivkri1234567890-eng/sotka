@@ -2,6 +2,7 @@
 import hashlib, base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random, secrets
 from collections import Counter
 from datetime import datetime
+from decimal import Decimal,InvalidOperation
 from docx import Document
 from docx.shared import Inches,RGBColor,Mm,Pt
 from docx.enum.text import WD_ALIGN_PARAGRAPH
@@ -173,6 +174,26 @@ def fixtures(p):
         [1,-1,False,'число'],['1',0,False,'текст'],
         ['0002',None,'  ','пусто'],['0003',1,True,'нормально']])
     xlsx(p/'audit-clean.xlsx',[['Код','Количество','Согласовано'],['0001',0,False],['0002',2,True]])
+    # Numeric and logical rule fixtures: exact decimal arithmetic, negative, overpaid,
+    # unverified mixed types/missing/out-of-range and conditional true/false paths.
+    headers=['Код','Количество','Цена','Сумма','Оплата','Скидка','Итого','Статус','Документ','Резерв']
+    samples=[
+      [2,3,6,6,1,5,'Оплачено','Чек',7],
+      [0.1,0.2,0.02,0,0.01,0.01,'Ожидает',None,0.03],
+      [0.1,0.2,0.03,0.04,0,0.03,'Оплачено',None,0.03],
+      [0.1,0.2,0.0301,0.01,0,0.0301,'Оплачено','  ',0.0301],
+      [-2,3,-6,-7,0,-6,'Ожидает',None,-6],
+      [0,9,0,0,0,0,'Оплачено',False,0],
+      ['2',4,8,9,0,8,'Оплачено','A',8],
+      [None,4,8,8,0,8,'Ожидает',None,8],
+      [True,2,2,1,1,1,42,None,3],
+      [1.00001,2,2,2,0,2,'Ожидает',None,2],
+      [1000000001,1,1,0,0,1,'Ожидает',None,1],
+      [2,4,9,9,1,9,'Оплачено','B',8],
+      [2,3,6,3,1,5,'оплачено',None,7],
+    ]
+    xlsx(p/'audit-rules.xlsx',[headers]+[[f'{i:04}']+v for i,v in enumerate(samples,1)])
+    xlsx(p/'audit-rules-max.xlsx',[headers]+[[f'{i:04}']+samples[i%len(samples)] for i in range(500)])
     w=Workbook();s=w.active;s.title='Данные';s.append(['Код','Количество','Согласовано']);s.append(['=1+1',None,False]);s['A2'].data_type='s';s.append(['=1+1',0,False]);s['A3'].data_type='s';s.append(['+SUM(A1)',None,True]);s['A4'].data_type='s';s.append(['@test',0,None]);s['A5'].data_type='s';w.save(p/'audit-literal.xlsx')
     xlsx(p/'audit-many.xlsx',[['Код','Количество','Согласовано']]+[[f'{i:04}',None,False] for i in range(1,61)])
     xlsx(p/'dedup-mixed.xlsx',[['Код','Количество','Готово'],['001',0,False],['001',0,False],['001',2,False],[1,0,False],['1',0,False],[None,None,None],['001 ',0,False],['001',0,False],['x',1,True],['x',1,True],['x',1,1]])
@@ -952,6 +973,94 @@ def main():
                 context.remove_listener('request',audit_track)
                 print('PASS Excel read-only pre-submission report audit, exact openpyxl-derived coordinates including skipped rows, clean/60-issue input, ten refusals, cancel/redo/stale, no API',mobile)
                 print('PASS XLSX audit export source row/key/value types, literal formula-like text, full detail and counts, no stale downloads',mobile)
+
+                # Independently derive every rule result using Python Decimal and openpyxl.
+                rule_api=[]
+                def rule_track(req):
+                    if '/api/' in req.url:rule_api.append(req.url)
+                context.on('request',rule_track)
+                rules1=[('mul','Количество','Цена','Сумма','0.01'),('le','Оплата','Сумма','','0'),('nonneg','Количество','','','0'),('required_if','Статус','Оплачено','Документ','0'),('sub','Сумма','Скидка','Итого','0')]
+                rules2=[('sum','Сумма','Скидка','Резерв','0'),('ge','Сумма','Оплата','','0')]
+                def setup_rules(src,rules):
+                    audit_setup(src,'Код','Количество')
+                    page.locator('#rulesDetails summary').click()
+                    for j,(typ,a,b,c,tol) in enumerate(rules):
+                        if j:page.locator('#addAuditRule').click()
+                        fs=page.locator('#auditRules fieldset').nth(j)
+                        fs.locator('select').select_option(typ)
+                        fs.locator('[data-field=a]').fill(a)
+                        if typ not in ('nonneg',):fs.locator('[data-field=b]').fill(b)
+                        if typ in ('mul','sum','sub','required_if'):fs.locator('[data-field=c]').fill(c)
+                        if typ in ('mul','sum','sub'):fs.locator('[data-field=tolerance]').fill(tol)
+                def independent_rules(src,rules):
+                    sh=load_workbook(src).active;head=[c.value for c in sh[1]];expected=[];stats=[]
+                    def number(cell):
+                        v=cell.value
+                        if type(v) not in (float,int) or cell.number_format!='General':return None
+                        d=Decimal(str(v))
+                        if abs(d)>1000000000 or d!=d.quantize(Decimal('.0001')):return None
+                        return d
+                    def missing(v):return v is None or isinstance(v,str) and not v.strip()
+                    for j,(typ,aa,bb,cc,tol) in enumerate(rules,1):
+                        counts=[0,0,0,0]
+                        for row in sh.iter_rows(min_row=2):
+                            A=row[head.index(aa)];B=row[head.index(bb)] if typ not in ('nonneg','required_if') else None;C=row[head.index(cc)] if cc else None
+                            if typ=='required_if':
+                                if not isinstance(A.value,str) or missing(A.value):state=2;cell=A
+                                elif A.value!=bb:state=3;cell=A
+                                elif missing(C.value):state=1;cell=C
+                                else:state=0;cell=C
+                            else:
+                                cells=[c for c in (A,B,C) if c is not None]
+                                values=[number(c) for c in cells]
+                                if None in values:state=2;cell=cells[values.index(None)]
+                                elif typ in ('mul','sum','sub'):
+                                    a,b,c=values;target=a*b if typ=='mul' else a+b if typ=='sum' else a-b
+                                    state=1 if abs(c-target)>Decimal(tol) else 0;cell=C
+                                elif typ in ('le','ge'):
+                                    a,b=values;state=int(a>b if typ=='le' else a<b);cell=A
+                                else:state=int(values[0]<0);cell=A
+                            counts[state]+=1
+                            if state in (1,2):expected.append((cell.coordinate,'Правило не проверено' if state==2 else 'Арифметическая ошибка' if typ in ('mul','sum','sub') else 'Логическая ошибка',j))
+                        stats.append(counts)
+                    return Counter(expected),stats
+                for fname,rules in [('audit-rules.xlsx',rules1),('audit-rules-max.xlsx',rules2)]:
+                    src=p/fname;hsrc=hashlib.sha256(src.read_bytes()).hexdigest()
+                    gold,counts=independent_rules(src,rules)
+                    setup_rules(src,rules);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                    assert page.locator('#auditXlsxDownload').is_visible(),page.locator('#status').inner_text()
+                    assert page.locator('#checkoutControls').is_hidden()
+                    with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                    dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                    wb=load_workbook(dest);got=Counter()
+                    for row in list(wb['Замечания'].values)[1:]:
+                        if row[2] in ('Арифметическая ошибка','Логическая ошибка','Правило не проверено'):
+                            n=int(re.match(r'Правило (\d+):',row[8]).group(1));got[(row[1],row[2],n)]+=1
+                    assert got==gold,(got-gold,gold-got)
+                    control=dict(list(wb['Контроль'].values)[1:])
+                    for j,count in enumerate(counts,1):
+                        assert [control[k+' '+str(j)] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==count
+                    assert all(c.data_type!='f' and c.hyperlink is None for sh in wb for row in sh.iter_rows() for c in row)
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc
+                    page.locator('#auditRules fieldset').first.locator('[data-field=a]').fill('Нет такого столбца')
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                    page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditDownload').is_hidden()
+                for rr in [[('mul','Количество','Количество','Сумма','0')],[('mul','Количество','Цена','Сумма','-1')],[rules1[0],rules1[0]]]:
+                    setup_rules(p/'audit-rules.xlsx',rr);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                setup_rules(p/'audit-rules.xlsx',rules1)
+                context.route('**/spreadsheet-worker.js',audit_slow)
+                with page.expect_event('worker',timeout=15000):page.locator('#run').click()
+                page.locator('#cancelRun').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'));page.wait_for_timeout(2200)
+                assert page.locator('#auditDownload').is_hidden()
+                context.unroute('**/spreadsheet-worker.js',audit_slow)
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_visible() and not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS arithmetic and logical explicit Excel rules, Python Decimal independent expected values and rule counts for 13+500 rows, all seven rule types, invalid rules, cancel/redo and stale, no API',mobile)
 
                 # Independent exact whole-row deduplication with every source coordinate.
                 dedup_api=[]

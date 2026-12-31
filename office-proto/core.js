@@ -783,6 +783,61 @@ async function pptxFromTable(files,settings,signal){
 }
 // Read-only, bounded report audit. Key comparisons preserve type and exact value;
  // no inferred business rule and no mutation of the original workbook.
+// Explicit user-defined numeric and logical rules; no eval, inferred semantics or formula evaluation.
+function auditRules(t,headers,settings,add,missing){
+ const raw=settings?.rules??[];assert(Array.isArray(raw)&&raw.length<=5,'Не более пяти правил проверки.');
+ const S=10000n,SS=S*S;
+ function decimal(v){
+  if(typeof v!=='number'||!Number.isFinite(v)||Math.abs(v)>1e9)return null;
+  const m=/^(-?)(\d+)(?:\.(\d{1,4}))?$/.exec(String(v));
+  if(!m)return null;return (m[1]? -1n:1n)*(BigInt(m[2])*S+BigInt((m[3]||'').padEnd(4,'0')));
+ }
+ function fmt(v,scale=SS){
+  const neg=v<0n;if(neg)v=-v;
+  const frac=(v%scale).toString().padStart(scale.toString().length-1,'0').replace(/0+$/,'');
+  return (neg?'-':'')+(v/scale).toString()+(frac?'.'+frac:'');
+ }
+ const ids=new Set();const rules=raw.map((r,i)=>{
+  assert(r&&typeof r==='object'&&['mul','sum','sub','le','ge','nonneg','required_if'].includes(r.type),'Неизвестное правило '+(i+1)+'.');
+  const col=h=>{assert(typeof h==='string'&&headers.includes(h),'Правило '+(i+1)+': неизвестный заголовок «'+String(h||'')+'».');return headers.indexOf(h)};
+  const a=col(r.a),arith=['mul','sum','sub'].includes(r.type),cmp=['le','ge'].includes(r.type),cond=r.type==='required_if';
+  let b=-1,c=-1,tol=0n,literal='';
+  if(arith||cmp)b=col(r.b);
+  if(arith||cond)c=col(r.c);
+  assert(new Set([a,b,c].filter(x=>x>=0)).size===[a,b,c].filter(x=>x>=0).length,'Правило '+(i+1)+': выберите разные столбцы.');
+  if(arith){assert(typeof r.tolerance==='string'&&/^\d{1,10}(?:\.\d{1,4})?$/.test(r.tolerance),'Правило '+(i+1)+': допуск — неотрицательное число до 4 знаков после точки.');const d=decimal(Number(r.tolerance));assert(d!==null&&d>=0n,'Недопустимый допуск.');tol=d* S;}
+  if(cond){assert(typeof r.b==='string'&&r.b.length>=1&&r.b.length<=80&&!/[\x00-\x1f\x7f]/u.test(r.b)&&r.b.trim(),'Укажите текст условия (до 80 символов).');literal=r.b;}
+  const id=JSON.stringify([r.type,a,b,c,tol.toString(),literal]);assert(!ids.has(id),'Одинаковое правило повторяется.');ids.add(id);
+  const op={mul:'×',sum:'+',sub:'−',le:'≤',ge:'≥'}[r.type];
+  const label=arith?headers[a]+' '+op+' '+headers[b]+' = '+headers[c]+' (допуск '+fmt(tol)+')':cmp?headers[a]+' '+op+' '+headers[b]:cond?'Если '+headers[a]+' = «'+literal+'», '+headers[c]+' заполнено':headers[a]+' ≥ 0';
+  return {i:i+1,type:r.type,a,b,c,tol,literal,label,arith,cmp,cond,ok:0,failed:0,unverified:0,skipped:0};
+ });
+ const scalar=x=>x&&x.t==='n'&&!x.z?decimal(x.v):null;
+ const loc=(row,col)=>XLSX.utils.encode_cell({r:row-1,c:col});
+ for(const r of rules)for(const row of t.rows){
+  const v=row.values;
+  const detail='Правило '+r.i+': '+r.label+'. ';
+  const unknown=(col,msg)=>{r.unverified++;add(row.row,col,'Правило не проверено',detail+msg)};
+  const violation=(col,msg)=>{r.failed++;add(row.row,col,r.arith?'Арифметическая ошибка':'Логическая ошибка',detail+msg)};
+  if(r.cond){
+   const x=v[r.a];if(missing(x)||x.t!=='s'){unknown(r.a,'Условие требует непустой текст.');continue;}
+   if(x.v!==r.literal){r.skipped++;continue;}
+   if(missing(v[r.c]))violation(r.c,'Условие выполнено, обязательное значение отсутствует.');else r.ok++;
+   continue;
+  }
+  const cols=[r.a,r.b,r.c].filter(x=>x>=0),values=cols.map(i=>scalar(v[i])),bad=values.findIndex(x=>x===null);
+  if(bad>=0){unknown(cols[bad],'Значение должно быть числом General, до ±1 млрд и до 4 дробных знаков (текст/дата/пустая/иной формат не пересчитываются).');continue;}
+  const [a,b,c]=values;
+  if(r.arith){
+   const expected=r.type==='mul'?a*b:r.type==='sum'?(a+b)*S:(a-b)*S,actual=c*S,diff=actual-expected,abs=diff<0n?-diff:diff;
+   if(abs>r.tol)violation(r.c,'Ожидалось '+fmt(expected)+', указано '+fmt(actual)+', разница '+fmt(diff)+'; входы '+loc(row.row,r.a)+', '+loc(row.row,r.b)+'.');else r.ok++;
+  }else if(r.cmp){
+   if(r.type==='le'?a>b:a<b)violation(r.a,'Значения '+fmt(a,S)+' и '+fmt(b,S)+', сравнение с '+loc(row.row,r.b)+' нарушено.');else r.ok++;
+  }else if(a<0n)violation(r.a,'Отрицательное значение '+fmt(a,S)+'.');else r.ok++;
+ }
+ for(const r of rules)assert(r.ok+r.failed+r.unverified+r.skipped===t.rows.length,'Контроль полноты правил не совпал.');
+ return rules;
+}
 function auditReport(files,settings){
  assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
  const tabs=sheetsOf(files[0],0);assert(tabs.length===1,'Проверка отчёта: нужен один видимый лист.');
@@ -808,9 +863,11 @@ function auditReport(files,settings){
   for(const i of ri)if(missing(r.values[i]))add(r.row,i,'Пропуск обязательного поля');
  }
  for(const rows of groups.values())if(rows.length>1)for(const row of rows)add(row,ki,'Повтор ключа','Первая ячейка группы: '+loc(rows[0],ki)+'; записей '+rows.length);
+ const rules=auditRules(t,headers,settings,add,missing);
  issues.sort((a,b)=>a.row-b.row||a.col-b.col||a.type.localeCompare(b.type,'ru'));
  const counts={blank:t.blank.length,empty:issues.filter(i=>i.type==='Пустой ключ').length,duplicate:issues.filter(i=>i.type==='Повтор ключа').length,required:issues.filter(i=>i.type==='Пропуск обязательного поля').length};
  const report=['Источник: '+t.source+'.','Ключ: '+key+'. Обязательные поля: '+required.join(', ')+'.','Непустых строк данных: '+t.rows.length+'; полностью пустых строк внутри диапазона: '+counts.blank+'.','Пустых ключей: '+counts.empty+'; строк с повторяющимся ключом: '+counts.duplicate+'; пропусков обязательных полей: '+counts.required+'.','Проверено только заполнение и точное совпадение ключей (текст отличается от числа; регистр и непустые пробелы значимы). 0 и FALSE считаются заполненными значениями. Пустые строки отмечаются отдельно и не считаются записями.','Исходный XLSX не изменён. Проверка не подтверждает правильность сумм, расчётов или бизнес-данных.'];
+ if(rules.length){report[report.length-1]='Исходный XLSX не изменён. Проверяются только явно заданные правила, не общая деловая правильность и не формулы Excel.';for(const r of rules)report.push('Правило '+r.i+': '+r.label+'; верно '+r.ok+', нарушено '+r.failed+', не проверено '+r.unverified+', условие не применимо '+r.skipped+'.');}
  const headings=['Ячейка / строка','Проблема','Столбец','Подробность'];
  const details=issues.map(i=>[i.coordinate,i.type,i.field,i.detail]);
  const body=report.join('\n')+'\n\n'+headings.join('\t')+'\n'+details.map(x=>x.join('\t')).join('\n')+'\n';
@@ -828,10 +885,11 @@ function auditReport(files,settings){
   [str('Непустые строки'),num(t.rows.length)],[str('Пустые строки'),num(counts.blank)],[str('Пустые ключи'),num(counts.empty)],
   [str('Повтор ключа'),num(counts.duplicate)],[str('Пропуски'),num(counts.required)],[str('Всего замечаний'),num(issues.length)],
   [str('Ограничение'),str('Только заполнение и точное совпадение ключей. Не проверка деловой правильности.')]];
+ if(rules.length){control[control.length-1]=[str('Ограничение'),str('Проверка заполнения, ключей и явных правил. Не общая деловая правильность/формулы Excel.')];for(const r of rules){control.push([str('Правило '+r.i),str(r.label)],[str('Верно '+r.i),num(r.ok)],[str('Нарушено '+r.i),num(r.failed)],[str('Не проверено '+r.i),num(r.unverified)],[str('Не применимо '+r.i),num(r.skipped)]);}}
  const auditXlsxBytes=makeBook([{name:'Замечания',rows:excelRows},{name:'Контроль',rows:control}]);
  const base='Проверка отчёта — '+safeName(files[0].name.replace(/\.xlsx$/i,''));
  report.push('Всего замечаний: '+issues.length+'. В предпросмотре до 50; полный перечень в TXT и Excel.');
- return {bytes:new TextEncoder().encode(body),name:base+'.txt',mime:'text/plain;charset=utf-8',auditXlsxBytes,auditXlsxName:base+'.xlsx',freeAudit:true,preview:[{name:'Замечания (до 50; полное содержание в TXT и Excel)',rows:[headings,...details.slice(0,50)]}],report};
+ return {bytes:new TextEncoder().encode(body),name:base+'.txt',mime:'text/plain;charset=utf-8',auditXlsxBytes,auditXlsxName:base+'.xlsx',freeAudit:true,ruleAudit:rules.length>0,preview:[{name:'Замечания (до 50; полное содержание в TXT и Excel)',rows:[headings,...details.slice(0,50)]}],report};
 }
 // Exact whole-row deduplication; no business-key matching and no discarded records.
 function deduplicateRows(files){
