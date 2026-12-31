@@ -1,4 +1,4 @@
-/* 3.8.9-web-20261231.1 */
+/* 3.8.9-web-20270101.1 */
 'use strict';
 const FingerSketch = (() => {
   const MIN_POINT_DISTANCE = 9;
@@ -158,6 +158,17 @@ const FingerSketch = (() => {
       return walls;
     }
 
+    function previewText(r, s) {
+      const lengths = s.points.map((_, i) => wallLength(s.values[i] || '', s.unit));
+      const count = lengths.filter(Boolean).length;
+      if (count !== lengths.length) return 'Корректных длин: ' + count + ' из ' + lengths.length + '. Заполните все стены для расчёта.';
+      const fitted = buildWalls(s.points, lengths);
+      if (!fitted) return 'По этим длинам контур не замыкается. Проверьте размеры и порядок стен.';
+      const g = geometry({...r, ...fitted});
+      if (!g.closed || !Number.isFinite(g.floor) || !Number.isFinite(g.perim)) return 'Не удалось проверить контур. Проверьте размеры.';
+      const fmt = n => n > 0 && n < 0.001 ? 'менее 0,001' : n.toLocaleString('ru-RU', {maximumFractionDigits: 3});
+      return 'Приблизительная площадь: ' + fmt(g.floor) + ' м². Периметр по введённым длинам: ' + fmt(g.perim) + ' м. Контур замкнут. Уточните углы диагоналями.';
+    }
     function editor(r) {
       const s = draft(r);
       return header(r.name) + '<div class="card finger-editor"><h3>Нарисовать пальцем</h3>' +
@@ -172,6 +183,7 @@ const FingerSketch = (() => {
           '<p class="small muted">Укажите длину каждой стены, например ' + (s.unit === 'mm' ? '3245 мм' : '3,245 м') + '. При переключении единиц введённые размеры пересчитываются. Углы приблизительные, их можно уточнить диагоналями.</p>' +
           '<div class="grid2">' + s.points.map((_, i) => '<label class="f">Стена ' + (i + 1) + ', ' + (s.unit === 'mm' ? 'мм' : 'м') + '<input data-finger-length="' + i +
             '" inputmode="' + (s.unit === 'mm' ? 'numeric' : 'decimal') + '" maxlength="9" autocomplete="off" value="' + escape(s.values[i] || '') + '"></label>').join('') + '</div>' +
+          '<p class="small muted" data-finger-preview role="status" aria-live="polite">' + escape(previewText(r, s)) + '</p>' +
           '<button class="btn wide" type="submit">Сохранить помещение</button></form>' : '') +
         '<p class="small danger" data-finger-error role="status">' + escape(s.error) + '</p></div>';
     }
@@ -250,7 +262,10 @@ const FingerSketch = (() => {
       if (!button || !r) return;
       const s = draft(r), action = button.dataset.fingerAction;
       s.error = '';
-      if (action === 'clear') drafts.delete(r);
+      if (action === 'clear') {
+        if (s.closed && s.values.some(v => typeof v === 'string' && v.trim()) && !window.confirm('Очистить эскиз и все введённые длины?')) return;
+        drafts.delete(r);
+      }
       if (action === 'undo') {
         if (s.closed) s.closed = false;
         else {
@@ -264,8 +279,12 @@ const FingerSketch = (() => {
     app.addEventListener('input', event => {
       const index = event.target.dataset.fingerLength, r = active();
       if (index == null || !r) return;
-      draft(r).values[Number(index)] = event.target.value;
+      const s = draft(r);
+      s.values[Number(index)] = event.target.value;
       event.target.removeAttribute('aria-invalid');
+      s.error = '';
+      const error = app.querySelector('[data-finger-error]'); if (error) error.textContent = '';
+      const preview = app.querySelector('[data-finger-preview]'); if (preview && s.closed) preview.textContent = previewText(r, s);
     });
 
     app.addEventListener('change', event => {

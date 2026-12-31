@@ -1,0 +1,23 @@
+name: QA Zamer finger contour preview
+on:
+  push:
+    branches: ['qa/zamer-20270101-finger-preview']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python -m pip install playwright==1.51.0 pypdf==5.4.0 ezdxf==1.4.0
+      - run: google-chrome --version && python zamer/tests/finger_units_ui.py
+      - run: python zamer/tests/qa_candidate_ui.py
+      - name: Previous release update and offline preservation
+        run: |
+          baseline="$(mktemp -d)"
+          git archive 67411b3a8b294e4038273f46f0b81d5ae4681f6d zamer gate.js hub.js zamer-update.html | tar -xf - -C "$baseline"
+          python zamer/tests/rectangle_start_ui.py "$baseline"

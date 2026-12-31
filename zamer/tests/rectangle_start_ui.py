@@ -80,7 +80,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as 
         assert old_db and page.evaluate('RM().walls[0].len===2.45')
         phase['old']=False
         page.goto(base+'zamer-update.html')
-        page.wait_for_url('**/zamer/?v=3.8.9-web-20261230.1',timeout=60000)
+        page.wait_for_url('**/zamer/?v=3.8.9-web-20270101.1',timeout=60000)
         enter_fixture(page)
         assert page.evaluate('localStorage.getItem("zs:db")')==old_db
         assert page.evaluate('ProDocs.RELEASE===ProSheets.RELEASE')
@@ -122,7 +122,7 @@ with ThreadingHTTPServer(('127.0.0.1',0),LocalSite) as srv,sync_playwright() as 
     context.set_offline(True)
     page.reload()
     enter_fixture(page)
-    assert page.locator('meta[name=zamer-release]').get_attribute('content')=='3.8.9-web-20261230.1'
+    assert page.locator('meta[name=zamer-release]').get_attribute('content')=='3.8.9-web-20270101.1'
     assert page.evaluate('localStorage.getItem("zs:db")')==before
     print('PASS 5 offline reload keeps exact project database',flush=True)
     assert not errors,errors
