@@ -4,21 +4,22 @@ const $=id=>document.getElementById(id),ops={
  merge:{price:299,scope:'Excel: сложить строки одинаковых по смыслу таблиц XLSX/UTF-8 CSV в один свод. Заголовок — первая строка данных, порядок колонок может отличаться. Все листы одинаковой структуры; формулы и неоднозначные заголовки блокируются.'},
  reconcile:{price:299,scope:'Сверка двух файлов по одному уникальному ключу. Оба файла выбираются отдельно: сначала старый отчёт, затем новый. Разные порядки строк и столбцов допустимы; повторяющиеся/пустые ключи блокируются.'},
  batch:{price:299,scope:'Пакет по эталону: один лист, до 24 XLSX, явно выбранные обычные текстовые ячейки. Номера, VIN, суммы и формулы должны оставаться вне списка изменений. До TEST-заказа покажем все различия.'},
+ ocr:{price:0,scope:'Локальное распознавание русского и английского: один PNG/JPEG или PDF до 3 страниц. Только простые заполненные таблицы, до 1500 ячеек. Исправьте результат и сверьте каждое значение. Первый запуск загрузит модели с этого сайта, исходник не отправляется.'},
  pdf:{price:0,scope:'PDF → Excel: только однозначные таблицы с текстовым слоем (до 10 страниц). Изображения и OCR пока не входят в этот тест. Сверьте полный предпросмотр.'}};
-let kind='word',rev=0,result=null,receipt=null,working=false,order=null,activeController=null,orderIntent=null;
+let kind='word',rev=0,result=null,receipt=null,working=false,order=null,activeController=null,orderIntent=null,ocrEditRev=0;
 const diagnosticMode=()=>kind==='word'&&$('profile').value==='lunn-diagnostic';
 const status=(s,err=false)=>{$('status').textContent=s;$('status').className=err?'error':''};
-function settings(){return kind==='word'?{profile:$('profile').value}:kind==='reconcile'?{key:$('key').value.trim()}:kind==='batch'?{edit:$('editCells').value.trim(),protect:$('protectCells').value.trim(),confirmed:$('batchConfirm').checked}:{mode:'strict'}}
+function settings(){return kind==='word'?{profile:$('profile').value}:kind==='reconcile'?{key:$('key').value.trim()}:kind==='batch'?{edit:$('editCells').value.trim(),protect:$('protectCells').value.trim(),confirmed:$('batchConfirm').checked}:kind==='ocr'?{lang:'rus+eng'}:{mode:'strict'}}
 async function post(route,body){const c=new AbortController(),timer=setTimeout(()=>c.abort(Error('Нет ответа TEST-сервера.')),10000);try{let r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:c.signal});let j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка QA сервера');return j}finally{clearTimeout(timer)}}
 function inputFiles(){return kind==='batch'?[$('referenceFile').files[0],...$('targetFiles').files].filter(Boolean):kind==='reconcile'?[$('oldFile').files[0],$('newFile').files[0]].filter(Boolean):[...$('files').files]}
 function both(){return !!($('oldFile').files[0]&&$('newFile').files[0])}
 function batchReady(){return !!($('referenceFile').files[0]&&$('targetFiles').files.length>0&&$('targetFiles').files.length<=24&&$('editCells').value.trim()&&$('protectCells').value.trim())}
 function canRun(){return !working&&(kind==='batch'?batchReady()&&$('batchConfirm').checked:kind==='reconcile'?both()&&!!$('key').value.trim()&&$('keyConfirm').checked:inputFiles().length>0)}
 function controls(){const b=both();$('batchConfirm').disabled=!batchReady()||working;$('keyConfirm').disabled=!b||!$('key').value.trim()||working;$('swap').disabled=!b||working;$('suggest').disabled=!b||working;$('run').disabled=!canRun();$('cancelRun').hidden=!(working&&activeController)}
-function discard(){$('freeDiagnostic').hidden=true;$('checkoutControls').hidden=false;if(activeController){activeController.abort(Error('Обработка отменена.'));activeController=null}if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;orderIntent=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();controls()}
+function discard(){ocrEditRev++;$('ocrControls').hidden=true;$('ocrReviewed').checked=false;$('ocrDownload').disabled=true;$('freeDiagnostic').hidden=true;$('checkoutControls').hidden=false;if(activeController){activeController.abort(Error('Обработка отменена.'));activeController=null}if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;orderIntent=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();controls()}
 function clearCandidates(){$('candidatesBox').hidden=true;$('keyCandidates').replaceChildren(new Option('Выберите столбец',''));$('suggestion').textContent='Укажите столбец с уникальным кодом, например артикул или VIN.'}
 function updateList(){const items=kind==='batch'?[[$('referenceFile').files[0],'Эталон: '],...[...$('targetFiles').files].map((f,i)=>[f,'Файл '+(i+1)+': '])].filter(([f])=>f):kind==='reconcile'?[$('oldFile').files[0],$('newFile').files[0]].map((f,i)=>[f,i===0?'Старый: ':'Новый: ']).filter(([f])=>f):inputFiles().map((f,i)=>[f,kind==='batch'?(i===0?'Эталон: ':'Файл '+i+': '):'']);$('list').replaceChildren(...items.map(([f,label])=>{let x=document.createElement('li');x.textContent=label+f.name+' ('+f.size+' Б)';return x}));controls()}
-function choose(k){if(!(k in ops))return;discard();kind=k;for(const id of ['files','oldFile','newFile','referenceFile','targetFiles','editCells','protectCells'])$(id).value='';$('key').value='';$('keyConfirm').checked=false;$('batchConfirm').checked=false;clearCandidates();$('files').accept=k==='word'?'.docx':k==='pdf'?'.pdf':'.xlsx,.csv';$('files').multiple=k==='merge';$('profileBox').hidden=k!=='word';$('genericFiles').hidden=k==='reconcile'||k==='batch';$('compareInputs').hidden=k!=='reconcile';$('batchInputs').hidden=k!=='batch';$('scope').textContent=diagnosticMode()?'Бесплатная диагностика Вестника НГЛУ: проверяем наблюдаемые признаки, не меняем DOCX и не принимаем оплату.':ops[k].scope;document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===k?'true':'false'));updateList();status(k==='reconcile'?'Загрузите старый и новый отчёты.':k==='batch'?'Загрузите эталон и пачку.':'Выберите файл.');}
+function choose(k){if(!(k in ops))return;discard();kind=k;for(const id of ['files','oldFile','newFile','referenceFile','targetFiles','editCells','protectCells'])$(id).value='';$('key').value='';$('keyConfirm').checked=false;$('batchConfirm').checked=false;clearCandidates();$('files').accept=k==='word'?'.docx':k==='pdf'?'.pdf':k==='ocr'?'.pdf,.png,.jpg,.jpeg':'.xlsx,.csv';$('files').multiple=k==='merge';$('profileBox').hidden=k!=='word';$('genericFiles').hidden=k==='reconcile'||k==='batch';$('compareInputs').hidden=k!=='reconcile';$('batchInputs').hidden=k!=='batch';$('scope').textContent=diagnosticMode()?'Бесплатная диагностика Вестника НГЛУ: проверяем наблюдаемые признаки, не меняем DOCX и не принимаем оплату.':ops[k].scope;document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===k?'true':'false'));updateList();status(k==='reconcile'?'Загрузите старый и новый отчёты.':k==='batch'?'Загрузите эталон и пачку.':'Выберите файл.');}
 document.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>choose(b.dataset.kind));
 $('files').onchange=()=>{discard();updateList();status(inputFiles().length?'Файлы выбраны. Проверьте результат до TEST-заказа.':'Выберите файл.')};
 function batchChanged(){discard();$('batchConfirm').checked=false;updateList();status('Проверьте списки ячеек и подтвердите их.');}
@@ -46,17 +47,18 @@ $('cancelRun').onclick=()=>{if(!activeController)return;discard();status('Обр
 function preview(r){$('report').replaceChildren(...r.report.map(s=>{let li=document.createElement('li');li.textContent=s;return li}));$('preview').replaceChildren();
  for(const p of r.preview){let h=document.createElement('strong');h.textContent=p.name;let w=document.createElement('div');w.className='table-scroll';let t=document.createElement('table');
   for(const rows of p.rows){let tr=document.createElement('tr');for(const v of rows){let td=document.createElement('td');td.textContent=String(v??'');tr.append(td)}t.append(tr)}w.append(t);$('preview').append(h,w)}
- $('freeDiagnostic').hidden=!r.diagnostic;$('checkoutControls').hidden=!!r.diagnostic;
- $('quote').textContent=r.diagnostic?'Бесплатная предварительная диагностика. Исходный DOCX не изменён. Это НЕ вердикт о готовности статьи.': 'Тестовый тариф: '+ops[kind].price+' ₽. Реальная оплата отключена. Результат уже сформирован, контроль выполнен в заявленном объёме.';
+ $('freeDiagnostic').hidden=!r.diagnostic;$('checkoutControls').hidden=!!(r.diagnostic||r.ocr);$('ocrControls').hidden=!r.ocr;
+ if(r.ocr)renderOcr(r);
+ $('quote').textContent=r.ocr?'Бесплатное распознавание: исправьте таблицу и подтвердите сверку с исходником. Не используйте результат без проверки.':r.diagnostic?'Бесплатная предварительная диагностика. Исходный DOCX не изменён. Это НЕ вердикт о готовности статьи.': 'Тестовый тариф: '+ops[kind].price+' ₽. Реальная оплата отключена. Результат уже сформирован, контроль выполнен в заявленном объёме.';
  $('reviewPanel').hidden=false;$('reviewed').checked=false;$('pay').disabled=true;
 }
-$('run').onclick=async()=>{if(!canRun())return;discard();const token=rev,k=kind,s=settings(),files=inputFiles(),controller=new AbortController();activeController=controller;working=true;controls();status('Готовим результат…');
+$('run').onclick=async()=>{if(!canRun())return;discard();const token=rev,k=kind,s=settings(),files=inputFiles(),controller=new AbortController();activeController=controller;working=true;controls();status(k==='ocr'?'Распознаём локально. Первый запуск может занять несколько минут…':'Готовим результат…');
  let timer;
- try{let r=await Promise.race([OfficeQA.process(k,files,s,controller.signal),new Promise((_,rej)=>{timer=setTimeout(()=>{const e=Error('Время обработки истекло; результат не принят.');controller.abort(e);rej(e)},45000)})]);if(rev!==token)return;result=r;working=false;preview(r);status(r.diagnostic?'Диагностика подготовлена. Скачайте бесплатный чек-лист.':'Результат подготовлен и проверен. Ознакомьтесь с предпросмотром.');}
+ try{let r=await Promise.race([OfficeQA.process(k,files,s,controller.signal),new Promise((_,rej)=>{timer=setTimeout(()=>{const e=Error('Время обработки истекло; результат не принят.');controller.abort(e);rej(e)},k==='ocr'?240000:45000)})]);if(rev!==token)return;result=r;working=false;preview(r);status(r.ocr?'OCR подготовлен. Проверьте и исправьте таблицу.':r.diagnostic?'Диагностика подготовлена. Скачайте бесплатный чек-лист.':'Результат подготовлен и проверен. Ознакомьтесь с предпросмотром.');}
  catch(e){if(rev!==token)return;working=false;status('Остановлено: '+(e.message||String(e)),true)}
  finally{clearTimeout(timer);if(rev===token){activeController=null;working=false;controls()}}
 };
-$('reviewed').onchange=()=>{$('pay').disabled=!result||result.diagnostic||!$('reviewed').checked||working||!!receipt};
+$('reviewed').onchange=()=>{$('pay').disabled=!result||result.diagnostic||result.ocr||!$('reviewed').checked||working||!!receipt};
 $('pay').onclick=async()=>{if(working||!result||result.diagnostic||!$('reviewed').checked||receipt)return;const token=rev,r=result,k=kind,price=ops[k].price;working=true;controls();$('pay').disabled=true;status('Проверяем локальный TEST-заказ…');
  if(!orderIntent)orderIntent=Array.from(crypto.getRandomValues(new Uint8Array(24))).map(v=>v.toString(16).padStart(2,'0')).join('');
  const bound={intent:orderIntent,kind:k,inputHash:r.inputHash,outputHash:r.outputHash,price,reviewed:true};
@@ -68,6 +70,33 @@ $('pay').onclick=async()=>{if(working||!result||result.diagnostic||!$('reviewed'
  finally{if(rev===token){working=false;controls();$('pay').disabled=!!receipt||!$('reviewed').checked}}
 };
 function save(bytes,name,mime){const u=URL.createObjectURL(new Blob([bytes],{type:mime}));let a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000)}
+
+function renderOcr(r){
+ $('ocrReviewed').checked=false;$('ocrDownload').disabled=true;
+ for(const [pi,p] of r.pages.entries()){
+  const title=document.createElement('h3');title.textContent='Страница '+(pi+1);
+  const details=document.createElement('details'),summary=document.createElement('summary'),img=document.createElement('img');
+  summary.textContent='Изображение страницы (уменьшенная копия; используйте оригинал для точной проверки)';img.src=p.thumbnail;img.alt='Страница '+(pi+1);img.className='ocr-source';details.append(summary,img);
+  const wrap=document.createElement('div');wrap.className='table-scroll';const table=document.createElement('table');
+  p.data.forEach((row,ri)=>{const tr=document.createElement('tr');row.forEach((value,ci)=>{
+   const td=document.createElement('td'),edit=document.createElement('textarea');edit.className='ocr-cell'+(p.lowCells[ri]?.[ci]?' ocr-low':'');edit.value=value;edit.maxLength=32767;edit.rows=2;edit.setAttribute('aria-label','Страница '+(pi+1)+', строка '+(ri+1)+', столбец '+(ci+1));
+   edit.dataset.page=String(pi);edit.dataset.row=String(ri);edit.dataset.col=String(ci);
+   edit.oninput=()=>{if(result!==r)return;p.data[ri][ci]=edit.value;ocrEditRev++;$('ocrReviewed').checked=false;$('ocrDownload').disabled=true;status('Ячейка изменена. Снова подтвердите сверку всех значений.')};
+   td.append(edit);tr.append(td)});table.append(tr)});wrap.append(table);$('preview').append(title,details,wrap);
+ }
+}
+$('ocrReviewed').onchange=()=>{$('ocrDownload').disabled=!result?.ocr||!$('ocrReviewed').checked||working;};
+$('ocrDownload').onclick=async()=>{
+ const r=result,t=rev,g=ocrEditRev;if(!r?.ocr||!$('ocrReviewed').checked||working)return;
+ working=true;controls();$('ocrDownload').disabled=true;
+ // Snapshot edited values, regenerate then independently check exact XLSX values.
+ const pages=r.pages.map(p=>({...p,data:p.data.map(row=>row.slice())}));
+ try{const bytes=await OfficeQA.ocrWorkbook(pages);if(t!==rev||g!==ocrEditRev||!$('ocrReviewed').checked)return;
+  save(bytes,r.name,r.mime);status('Проверенная таблица сохранена. OCR может содержать ошибки, если сверка выполнена не полностью.');
+ }catch(e){if(t===rev)status('Сохранение остановлено: '+e.message,true);}
+ finally{if(t===rev){working=false;controls();$('ocrDownload').disabled=!$('ocrReviewed').checked;}}
+};
+
 $('freeDiagnostic').onclick=async()=>{const r=result,t=rev;if(!r?.diagnostic)return;if(await OfficeQA.hash(r.bytes)!==r.outputHash||t!==rev)return;save(r.bytes,r.name,r.mime)};
 $('download').onclick=async()=>{const r=result,t=rev;if(!r||!receipt||receipt.outputHash!==r.outputHash)return;if(await OfficeQA.hash(r.bytes)!==r.outputHash||t!==rev||!receipt){if(t===rev)status('Контрольная сумма изменилась. Скачивание отменено.',true);return}save(r.bytes,r.name,r.mime)};
 $('reportDownload').onclick=()=>{if(!result||!receipt)return;save('QA TEST, реальные списания 0 ₽\n'+result.report.join('\n')+'\nSHA-256 результата: '+result.outputHash,'Протокол проверки.txt','text/plain;charset=utf-8')};

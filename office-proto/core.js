@@ -317,6 +317,65 @@ function reconcile(files,settings){
  const bytes=makeBook([{name:'Расхождения',rows},{name:'Контроль',rows:check}]);
  return {bytes,name:'Сверка — проверено.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',report,preview:[{name:'Расхождения (первые 25 строк)',rows:rows.slice(0,26).map(r=>r.map(x=>x?.v??''))}],review:false};
 }
+
+function safeRasterSize(bytes,kind){
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);let w=0,h=0;
+ if(kind==='png'){assert(bytes.length>=24&&String.fromCharCode(...bytes.slice(12,16))==='IHDR','Некорректный PNG.');w=v.getUint32(16);h=v.getUint32(20);}
+ else if(kind==='jpg'){
+  let i=2;while(i+3<bytes.length){if(bytes[i++]!==255)break;while(bytes[i]===255)i++;const mark=bytes[i++];if(mark===0xd9||mark===0xda)break;if(mark===0x01||mark>=0xd0&&mark<=0xd7)continue;if(i+2>bytes.length)break;const size=v.getUint16(i);if(size<2||i+size>bytes.length)break;if([0xc0,0xc1,0xc2].includes(mark)&&size>=8){h=v.getUint16(i+3);w=v.getUint16(i+5);break;}i+=size;}
+ }
+ assert(w>0&&h>0&&w<=10000&&h<=10000&&w*h<=20000000,'Фото слишком велико или имеет неподдерживаемые размеры (до 20 мегапикселей).');
+}
+async function ocrWorkbook(pages,signal){
+ checkAbort(signal);assert(pages.length>0&&pages.length<=3,'До трёх страниц OCR.');let total=0;
+ for(const p of pages){assert(p.data.length>0&&p.cuts.length>0,'Нет таблицы OCR.');for(const r of p.data){assert(r.length===p.cuts.length+1&&r.every(v=>typeof v==='string'),'Изменилась структура OCR.');total+=r.length;assert(total<=1500,'Лимит 1500 ячеек OCR.');}}
+ const bytes=await PomPdfExcel.workbook(JSZip,pages,false);checkAbort(signal);
+ const wb=XLSX.read(bytes,{type:'array',cellFormula:true,cellNF:true});
+ assert(wb.SheetNames.length===pages.length+1,'Не все страницы OCR вошли в Excel.');
+ pages.forEach((p,i)=>{const sheet=wb.Sheets['Стр '+(i+1)];assert(sheet,'Страница отсутствует в XLSX.');
+ p.data.forEach((r,j)=>r.forEach((c,k)=>assert(same(c===''?null:str(c),cellAt(sheet,j,k)),'Ячейка OCR не совпала с проверенным текстом.')))});
+ return bytes;
+}
+async function ocr(files,settings,signal){
+ assert(files.length===1&&/\.(pdf|png|jpe?g)$/i.test(files[0].name),'Выберите один PDF, PNG или JPEG.');
+ const f=files[0],type=PomPdfOcr.kind(f.bytes);
+ assert(type==='pdf'&&/\.pdf$/i.test(f.name)||type==='png'&&/\.png$/i.test(f.name)||type==='jpg'&&/\.jpe?g$/i.test(f.name),'Расширение и содержимое файла не совпадают.');
+ if(type!=='pdf')safeRasterSize(f.bytes,type);
+ assert(['rus+eng','rus','eng'].includes(settings?.lang),'Неизвестный язык OCR.');
+ const session=PomPdfOcr.session(settings.lang,()=>{});let task=null,render=null;const pages=[];
+ const cancel=()=>{session.cancel();try{render?.cancel()}catch{};task?.destroy().catch(()=>{});};
+ signal?.addEventListener('abort',cancel,{once:true});let count=0;
+ async function recognize(canvas,n){
+  try{
+   checkAbort(signal);const r=await session.recognize(canvas);checkAbort(signal);
+   // Snap nearby token centre lines to a shared baseline for OCR (bounding box heights vary).
+   // Conservative grouping; layout must still establish consistent column count.
+   const items=r.items.slice().sort((a,b)=>a.transform[5]-b.transform[5]);let row=null;
+   for(const it of items){const y=it.transform[5],h=Math.abs(it.transform[3]);
+    if(!row||Math.abs(y-row.y)>Math.max(2,Math.min(h,row.h)*.55)){row={y,h};}
+    it.transform=[...it.transform];it.transform[5]=row.y;
+   }
+   const p=PomPdfExcel.layout(items,r.viewport,r.transform);
+   assert(p.tokenCount&&p.cuts.length>0&&!p.rotated,'Страница '+n+': OCR не нашёл однозначную таблицу.');
+   Object.assign(p,PomPdfExcel.grid(p));assert(!p.crossing&&!p.collisions,'Страница '+n+': неясные границы колонок; выровняйте фото или используйте другой документ.');
+   assert(p.data.length>=2&&p.data.every(row=>row.every(c=>c.trim())),'Страница '+n+': пустая или неоднозначная ячейка. В QA распознаём только полностью заполненные прямоугольные таблицы.');
+   count+=p.data.length*(p.cuts.length+1);assert(count<=1500,'Лимит 1500 ячеек OCR.');
+   p.ocr=true;p.low=r.low;p.total=r.total;p.confidence=r.confidence;p.thumbnail=PomPdfOcr.thumb(canvas);pages.push(p);
+  }finally{canvas.width=canvas.height=1;}
+ }
+ try{
+  checkAbort(signal);
+  if(type==='pdf'){
+   pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdf.worker.min.js';
+   task=pdfjsLib.getDocument({data:f.bytes.slice(),isEvalSupported:false,disableFontFace:true,useSystemFonts:true,disableAutoFetch:true,maxImageSize:20000000});task.onPassword=()=>task.destroy().catch(()=>{});
+   const doc=await task.promise;assert(doc.numPages>=1&&doc.numPages<=3,'До 3 страниц PDF для локального OCR QA.');
+   for(let i=1;i<=doc.numPages;i++){checkAbort(signal);const p=await doc.getPage(i);try{const canvas=await PomPdfOcr.pdfCanvas(p,t=>{render=t});render=null;await recognize(canvas,i)}finally{render=null;p.cleanup()}}
+  }else{const canvas=await PomPdfOcr.imageCanvas(new Blob([f.bytes],{type:type==='png'?'image/png':'image/jpeg'}));await recognize(canvas,1);}
+  checkAbort(signal);const bytes=await ocrWorkbook(pages,signal);
+  return {bytes,name:'OCR — проверенные таблицы.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',ocr:true,pages,report:['Локальный OCR: '+pages.length+' стр., '+count+' ячеек. Низкая уверенность: '+pages.reduce((n,p)=>n+p.low,0)+' распознанных слов.','Распознавание не равно проверке: ошибка возможна даже в невыделенных ячейках. Сверьте ВСЕ значения по оригиналу, исправьте ошибки.','Режим QA: одна фотография или до 3 страниц PDF, только простые заполненные таблицы до 1500 ячеек. Структуру ячеек не меняем. Данные Excel сохраняются текстом.'],preview:[]};
+ }finally{signal?.removeEventListener('abort',cancel);session.cancel();if(task)await task.destroy().catch(()=>{})}
+}
+
 async function pdf(files,signal){
  checkAbort(signal);
  assert(files.length===1&&/\.pdf$/i.test(files[0].name),'Выберите один PDF с текстовым слоем.');
@@ -514,6 +573,7 @@ async function process(kind,input,settings,signal){
   result=await workerJob(kind,files,settings,signal);
  }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):await word(files,settings);
  else if(kind==='pdf')result=await pdf(files,signal);
+ else if(kind==='ocr')result=await ocr(files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else fail('Услуга ещё не включена.');
  checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);checkAbort(signal);return result;
@@ -535,5 +595,5 @@ function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(file
  return out;
 }
 function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);fail('Неизвестная табличная операция.');}
-globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute};
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook};
 })();

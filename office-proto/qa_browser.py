@@ -12,6 +12,7 @@ from openpyxl.styles import PatternFill,Font
 import xlsxwriter
 from xml.etree import ElementTree as ET
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
+from PIL import Image,ImageDraw,ImageFont
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
 from playwright.sync_api import sync_playwright,expect
@@ -174,6 +175,23 @@ def fixtures(p):
             c.showPage()
         c.save()
     pdf(p/'table.pdf',2);pdf(p/'scan.pdf',scan=True);pdf(p/'rot.pdf',rot=True)
+
+    # Real front-on photographic table and two-page scanned PDF (no text layer).
+    gold_ocr=[['Артикул','Qty','Price'],['0001','0','125'],['0002','17','250'],['0042','9','380']]
+    im=Image.new('RGB',(1600,640),'white');draw=ImageDraw.Draw(im)
+    font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',52)
+    for i,row in enumerate(gold_ocr):
+        for j,v in enumerate(row):draw.text((95+j*500,65+i*140),v,font=font,fill='black')
+    im.save(p/'ocr-photo.jpg',quality=97,subsampling=0);im.save(p/'ocr-table.png')
+    c=canvas.Canvas(str(p/'ocr-scan.pdf'),pagesize=(800,320))
+    for _ in range(2):
+        c.drawImage(str(p/'ocr-table.png'),0,0,width=800,height=320);c.showPage()
+    c.save()
+    (p/'ocr-truth.json').write_text(json.dumps(gold_ocr,ensure_ascii=False),encoding='utf-8')
+    Image.new('RGB',(400,200),'white').save(p/'ocr-blank.png')
+    # Corrupt dimensions before any image decode.
+    b=bytearray((p/'ocr-table.png').read_bytes());b[16:20]=struct.pack('>I',1000000);(p/'ocr-oversize.png').write_bytes(b)
+
     c=canvas.Canvas(str(p/'wrap.pdf'),pagesize=(595,842))
     for y,vals in [(770,['Article','Qty','Price']),(735,['Model A','1','100']),(718,['blue color','','']),(700,['Model B','2','200'])]:
         for x,t in zip([50,230,410],vals):c.drawString(x,y,t)
@@ -438,6 +456,60 @@ def main():
                 refuse(page,'pdf',[p/'rot.pdf'])
                 refuse(page,'pdf',[p/'wrap.pdf'],'перенос')
                 print('PASS PDF real multipage extraction exact, scanned/rotated refusal',mobile)
+
+                # OCR is actual local Tesseract, not mocked. Recognized numeric identifiers and corrected output are independently reopened.
+                gold_ocr=json.loads((p/'ocr-truth.json').read_text(encoding='utf-8'))
+                api=[];requests=[]
+                def ocr_track(r):
+                    requests.append(r.url)
+                    if '/api/' in r.url:api.append(r.url)
+                context.on('request',ocr_track)
+                set_inputs(page,'ocr',[p/'ocr-photo.jpg'])
+                with page.expect_event('worker',timeout=30000) as ev:page.locator('#run').click()
+                assert '/ocr-vendor/worker.min.js' in ev.value.url
+                page.locator('#cancelRun').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'))
+                page.wait_for_timeout(1000)
+                assert page.locator('#reviewPanel').is_hidden() and page.locator('#ocrDownload').is_disabled()
+                for fname,npages in [('ocr-photo.jpg',1),('ocr-scan.pdf',2)]:
+                    set_inputs(page,'ocr',[p/fname])
+                    source_hash=hashlib.sha256((p/fname).read_bytes()).hexdigest()
+                    page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(OCR подготовлен|Остановлено:)'),timeout=240000)
+                    assert page.locator('#status').inner_text().startswith('OCR подготовлен'),page.locator('#status').inner_text()
+                    assert page.locator('#ocrDownload').is_disabled() and page.locator('#checkoutControls').is_hidden()
+                    assert page.locator('#preview img').count()==npages
+                    for pi in range(npages):
+                        cells=page.locator(f'.ocr-cell[data-page="{pi}"]')
+                        assert cells.count()==12,(fname,pi,cells.count())
+                        actual=[cells.nth(i).input_value() for i in range(12)]
+                        truth=[v for row in gold_ocr for v in row]
+                        assert actual[3:]==truth[3:],(fname,pi,actual)
+                        print('OCR actual headers',fname,mobile,pi,actual[:3])
+                        # Deliberately change one header and then correct all three if OCR misread them.
+                        page.locator('#ocrReviewed').check()
+                        cells.nth(0).fill('Временная ошибка')
+                        assert not page.locator('#ocrReviewed').is_checked() and page.locator('#ocrDownload').is_disabled()
+                        for i in range(3):cells.nth(i).fill(truth[i])
+                    page.locator('#ocrReviewed').check()
+                    with page.expect_download(timeout=15000) as ev:page.locator('#ocrDownload').click()
+                    out=folder/ev.value.suggested_filename;ev.value.save_as(out)
+                    for pi in range(npages):
+                        rows=vals(out,'Стр '+str(pi+1));assert rows==[tuple(row) for row in gold_ocr],rows
+                        assert load_workbook(out)['Стр '+str(pi+1)]['A2'].data_type=='s'
+                    assert 'OCR;' in str(vals(out,'Проверка')[1])
+                    assert hashlib.sha256((p/fname).read_bytes()).hexdigest()==source_hash
+                set_inputs(page,'ocr',[p/'ocr-oversize.png']);page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*20 мегапикселей'),timeout=45000)
+                assert page.locator('#reviewPanel').is_hidden()
+                set_inputs(page,'ocr',[p/'ocr-blank.png']);page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*не нашёл'),timeout=240000)
+                assert page.locator('#reviewPanel').is_hidden()
+                assert not api,api
+                assert any('/ocr-vendor/worker.min.js' in u for u in requests),requests
+                context.remove_listener('request',ocr_track)
+                print('PASS real local RU/EN OCR JPEG and two-page raster PDF, exact numeric cells, edit/review invalidation, XLSX readback, cancellation, blank/large refusal, zero API',mobile)
+
                 # 24 form files with identical basenames and different identities, then repeat in reverse order.
                 targets=sorted((p/'batch').glob('*/*.xlsx'))
                 for pack in [targets,list(reversed(targets))]:

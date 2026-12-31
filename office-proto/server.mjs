@@ -12,7 +12,9 @@ const staticFiles={
  '/vendor/jszip.js':'otchety/jszip.min.js','/vendor/xlsx.js':'otchety/xlsx.full.min.js',
  '/vendor/format.js':'pomoshnik/format.js','/vendor/pdf.js':'pomoshnik/pdf.min.js',
  '/vendor/pdf.worker.min.js':'pomoshnik/pdf.worker.min.js','/vendor/pdf-excel.js':'pomoshnik/pdf-excel.js',
- '/vendor/obrazec-read.js':'otchety/obrazec-read.js'
+ '/vendor/obrazec-read.js':'otchety/obrazec-read.js',
+ '/vendor/pdf-ocr.js':'pomoshnik/pdf-ocr.js',
+ ...Object.fromEntries(['tesseract.min.js','worker.min.js','tesseract-core-lstm.wasm.js','rus.traineddata.gz','eng.traineddata.gz'].map(n=>['/ocr-vendor/'+n,'pomoshnik/ocr-vendor/'+n]))
 };
 const kinds={word:299,merge:299,reconcile:299,batch:299,pdf:0};
 const jobs=new Map(),intents=new Map(),sha=/^[a-f0-9]{64}$/,tokenPattern=/^[a-f0-9]{48}$/;const MAX_PENDING=32,MAX_TEST_RECORDS=1000;
@@ -23,11 +25,11 @@ async function readJson(req){let buf='';for await(const chunk of req){buf+=chunk
 function purge(){const now=Date.now();for(const [id,j] of jobs)if(j.expires<=now){jobs.delete(id);intents.delete(j.intent)}}
 const s=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
- res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+ res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
  if(req.headers.host!==('127.0.0.1:'+PORT)&&req.headers.host!==('localhost:'+PORT))return send(res,403,{error:'Localhost only'});
  const u=new URL(req.url,URL_BASE);
  if(req.method==='GET'&&Object.hasOwn(staticFiles,u.pathname)&&!u.search){
-  try{let b=await readFile(path.join(ROOT,staticFiles[u.pathname]));let typ=u.pathname==='/'?'text/html; charset=utf-8':u.pathname.endsWith('.css')?'text/css; charset=utf-8':'application/javascript; charset=utf-8';res.writeHead(200,{'Content-Type':typ,'Cache-Control':'no-store'});return res.end(b)}catch{return send(res,404,{error:'Файл не найден'})}
+  try{let b=await readFile(path.join(ROOT,staticFiles[u.pathname]));let typ=u.pathname==='/'?'text/html; charset=utf-8':u.pathname.endsWith('.css')?'text/css; charset=utf-8':u.pathname.endsWith('.gz')?'application/gzip':'application/javascript; charset=utf-8';res.writeHead(200,{'Content-Type':typ,'Cache-Control':'no-store'});return res.end(b)}catch{return send(res,404,{error:'Файл не найден'})}
  }
  if(req.method!=='POST'||!['/api/prepare','/api/pay','/api/cancel'].includes(u.pathname))return send(res,404,{error:'Нет такого маршрута'});
  if(!['http://127.0.0.1:'+PORT,'http://localhost:'+PORT].includes(req.headers.origin)||!String(req.headers['content-type']).startsWith('application/json'))return send(res,403,{error:'Только тестовая страница на localhost'});
