@@ -1,5 +1,5 @@
 """Synthetic QA only. Downloads reopened independently using python-docx/openpyxl."""
-import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random
+import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random, secrets
 from collections import Counter
 from datetime import datetime
 from docx import Document
@@ -169,18 +169,34 @@ def main():
             except Exception:time.sleep(.25)
         else:raise RuntimeError('QA server not ready')
         h='a'*64;j='b'*64
-        valid={'kind':'word','inputHash':h,'outputHash':j,'price':299,'reviewed':True}
+        valid={'intent':secrets.token_hex(24),'kind':'word','inputHash':h,'outputHash':j,'price':299,'reviewed':True}
         assert req('prepare',valid,False)[0]==403
         assert req('prepare',{**valid,'price':0})[0]==400
         assert req('prepare',{**valid,'reviewed':False})[0]==400
         code,o=req('prepare',valid);assert code==201 and o['mode']=='TEST_ONLY'
+        replay,dup=req('prepare',valid);assert replay==200 and dup['id']==o['id'] and dup['secret']==o['secret']
+        assert req('prepare',{**valid,'outputHash':'c'*64})[0]==409
         payload={**valid,'id':o['id'],'secret':o['secret']}
         assert req('pay',{**payload,'outputHash':'c'*64})[0]==409
         assert req('pay',{**payload,'secret':'f'*48})[0]==404
         code,result=req('pay',payload);assert code==200 and result['state']=='paid'
         assert req('pay',payload)[1]['receipt']==result['receipt']
-        _,o2=req('prepare',valid);assert req('cancel',{'id':o2['id'],'secret':o2['secret']})[0]==200
-        assert req('pay',{**valid,'id':o2['id'],'secret':o2['secret']})[0]==409
+        cval={**valid,'intent':secrets.token_hex(24)};_,o2=req('prepare',cval);assert req('cancel',{'id':o2['id'],'secret':o2['secret']})[0]==200
+        assert req('pay',{**cval,'id':o2['id'],'secret':o2['secret']})[0]==409
+        assert req('prepare',cval)[0]==409
+        # 100 consecutive independent successful orders and retained replay after that.
+        receipts=set()
+        for i in range(100):
+            v={**valid,'intent':secrets.token_hex(24)};code,x=req('prepare',v);assert code==201
+            code,y=req('pay',{**v,'id':x['id'],'secret':x['secret']});assert code==200 and y['state']=='paid';receipts.add(y['receipt'])
+        assert len(receipts)==100 and req('pay',payload)[1]['receipt']==result['receipt']
+        queue=[]
+        for i in range(32):
+            code,x=req('prepare',{**valid,'intent':secrets.token_hex(24)});assert code==201;queue.append(x)
+        assert req('prepare',{**valid,'intent':secrets.token_hex(24)})[0]==429
+        for x in queue:assert req('cancel',{'id':x['id'],'secret':x['secret']})[0]==200
+        assert req('prepare',{**valid,'intent':secrets.token_hex(24)})[0]==201
+        print('PASS 100 sequential TEST orders, pending cap, prepare replay/id mismatch, old receipt retained')
         print('PASS mock checkout: origin, price, preview, hash, wrong token, replays, cancellation')
         with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
             p=fixtures(pathlib.Path(tmp)/'data');folder=pathlib.Path(tmp)/'downloads';folder.mkdir()
@@ -303,6 +319,19 @@ def main():
                 assert page.locator('#cancelRun').is_hidden();confirm(page);out=save(page,folder)
                 assert [(r[0],r[1]) for r in vals(out,'Свод')[1:]]==[('0001',0),('0002',11),('0003',-2),('0002',22),('0004',33)]
                 print('PASS real spreadsheet worker termination on cancel, no stale output after delay, repeat exact',mobile)
+                # Simulate loss of the successful pay response, after the mock server accepted it.
+                check_prepared(page,'word',[p/'article.docx']);paid=[]
+                def lost_pay(route):
+                    response=route.fetch();assert response.status==200
+                    paid.append(response.json()['receipt']);route.abort('failed')
+                page.route('**/api/pay',lost_pay);page.locator('#reviewed').check();page.locator('#pay').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^TEST-заказ пока не подтверждён'),timeout=15000)
+                assert len(paid)==1 and page.locator('#download').is_disabled()
+                page.unroute('**/api/pay',lost_pay);page.locator('#pay').click()
+                expect(page.locator('#resultPanel')).to_be_visible(timeout=15000)
+                assert paid[0][:12] in page.locator('#receipt').inner_text()
+                out=save(page,folder);assert doc_content(out)==doc_content(p/'article.docx')
+                print('PASS lost successful TEST pay response, idempotent repeat same receipt, exact file',mobile)
                 check_prepared(page,'word',[p/'article.docx']);confirm(page);page.locator('#files').set_input_files(str(p/'media.docx'))
                 assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled()
                 page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)

@@ -15,12 +15,12 @@ const staticFiles={
  '/vendor/obrazec-read.js':'otchety/obrazec-read.js'
 };
 const kinds={word:299,merge:299,reconcile:299,pdf:0};
-const jobs=new Map(),sha=/^[a-f0-9]{64}$/;
+const jobs=new Map(),intents=new Map(),sha=/^[a-f0-9]{64}$/,tokenPattern=/^[a-f0-9]{48}$/;const MAX_PENDING=32,MAX_TEST_RECORDS=1000;
 const token=()=>randomBytes(24).toString('hex');
-const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&a.length===b.length&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
+const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&tokenPattern.test(a)&&tokenPattern.test(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));
 const send=(res,status,payload)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(payload));};
 async function readJson(req){let buf='';for await(const chunk of req){buf+=chunk;if(buf.length>4096)throw Error('payload too large')}return JSON.parse(buf);}
-function purge(){const now=Date.now();for(const [id,j] of jobs)if(j.expires<=now)jobs.delete(id)}
+function purge(){const now=Date.now();for(const [id,j] of jobs)if(j.expires<=now){jobs.delete(id);intents.delete(j.intent)}}
 const s=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
@@ -34,11 +34,17 @@ const s=http.createServer(async(req,res)=>{
  try{
  const b=await readJson(req);purge();
  if(u.pathname==='/api/prepare'){
-  if(!Object.hasOwn(kinds,b.kind)||!sha.test(b.inputHash)||!sha.test(b.outputHash)||b.reviewed!==true||b.price!==kinds[b.kind])return send(res,400,{error:'Сценарий, контрольные суммы, цена или проверка не совпали'});
-  if(jobs.size>=100)return send(res,429,{error:'Лимит тестовых заказов. Попробуйте после истечения'});
+  if(!Object.hasOwn(kinds,b.kind)||!tokenPattern.test(b.intent)||!sha.test(b.inputHash)||!sha.test(b.outputHash)||b.reviewed!==true||b.price!==kinds[b.kind])return send(res,400,{error:'Сценарий, контрольные суммы, цена или проверка не совпали'});
+  const priorId=intents.get(b.intent),prior=jobs.get(priorId);
+  if(prior){
+   if(prior.kind!==b.kind||prior.inputHash!==b.inputHash||prior.outputHash!==b.outputHash||prior.price!==b.price)return send(res,409,{error:'Нельзя использовать ID запроса с другим файлом или ценой'});
+   if(prior.state==='cancelled')return send(res,409,{error:'Тестовый заказ был отменён'});
+   return send(res,200,{id:priorId,secret:prior.secret,price:prior.price,mode:'TEST_ONLY',state:prior.state});
+  }
+  if(jobs.size>=MAX_TEST_RECORDS||[...jobs.values()].filter(j=>j.state==='prepared').length>=MAX_PENDING)return send(res,429,{error:'Лимит незавершённых или сохранённых TEST-заказов. Попробуйте после истечения'});
   const id=token(), secret=token();
-  jobs.set(id,{secret,kind:b.kind,inputHash:b.inputHash,outputHash:b.outputHash,price:kinds[b.kind],state:'prepared',expires:Date.now()+15*60*1000});
-  return send(res,201,{id,secret,price:kinds[b.kind],mode:'TEST_ONLY'});
+  jobs.set(id,{intent:b.intent,secret,kind:b.kind,inputHash:b.inputHash,outputHash:b.outputHash,price:kinds[b.kind],state:'prepared',expires:Date.now()+15*60*1000});intents.set(b.intent,id);
+  return send(res,201,{id,secret,price:kinds[b.kind],mode:'TEST_ONLY',state:'prepared'});
  }
  const j=jobs.get(b.id);
  if(!j||!eq(b.secret,j.secret))return send(res,404,{error:'Заказ не найден или истёк'});
@@ -47,7 +53,7 @@ const s=http.createServer(async(req,res)=>{
   j.state='cancelled';return send(res,200,{state:'cancelled'});
  }
  if(j.state==='cancelled')return send(res,409,{error:'Заказ отменён'});
- if(b.kind!==j.kind||b.inputHash!==j.inputHash||b.outputHash!==j.outputHash||b.price!==j.price)return send(res,409,{error:'Файл, результат или цена изменились'});
+ if(b.intent!==j.intent||b.reviewed!==true||b.kind!==j.kind||b.inputHash!==j.inputHash||b.outputHash!==j.outputHash||b.price!==j.price)return send(res,409,{error:'Файл, результат или цена изменились'});
  if(j.state==='prepared'){j.state='paid';j.receipt=token()}
  return send(res,200,{state:j.state,mode:'TEST_ONLY',receipt:j.receipt,kind:j.kind,inputHash:j.inputHash,outputHash:j.outputHash,price:j.price});
  }catch{return send(res,400,{error:'Некорректный тестовый запрос'})}

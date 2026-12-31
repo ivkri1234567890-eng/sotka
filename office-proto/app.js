@@ -4,15 +4,15 @@ const $=id=>document.getElementById(id),ops={
  merge:{price:299,scope:'Excel: сложить строки одинаковых по смыслу таблиц XLSX/UTF-8 CSV в один свод. Заголовок — первая строка данных, порядок колонок может отличаться. Все листы одинаковой структуры; формулы и неоднозначные заголовки блокируются.'},
  reconcile:{price:299,scope:'Сверка двух файлов по одному уникальному ключу. Оба файла выбираются отдельно: сначала старый отчёт, затем новый. Разные порядки строк и столбцов допустимы; повторяющиеся/пустые ключи блокируются.'},
  pdf:{price:0,scope:'PDF → Excel: только однозначные таблицы с текстовым слоем (до 10 страниц). Изображения и OCR пока не входят в этот тест. Сверьте полный предпросмотр.'}};
-let kind='word',rev=0,result=null,receipt=null,working=false,order=null,activeController=null;
+let kind='word',rev=0,result=null,receipt=null,working=false,order=null,activeController=null,orderIntent=null;
 const status=(s,err=false)=>{$('status').textContent=s;$('status').className=err?'error':''};
 function settings(){return kind==='word'?{profile:$('profile').value}:kind==='reconcile'?{key:$('key').value.trim()}:{mode:'strict'}}
-async function post(route,body){let r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});let j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка QA сервера');return j}
+async function post(route,body){const c=new AbortController(),timer=setTimeout(()=>c.abort(Error('Нет ответа TEST-сервера.')),10000);try{let r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal:c.signal});let j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка QA сервера');return j}finally{clearTimeout(timer)}}
 function inputFiles(){return kind==='reconcile'?[$('oldFile').files[0],$('newFile').files[0]].filter(Boolean):[...$('files').files]}
 function both(){return !!($('oldFile').files[0]&&$('newFile').files[0])}
 function canRun(){return !working&&(kind==='reconcile'?both()&&!!$('key').value.trim()&&$('keyConfirm').checked:inputFiles().length>0)}
 function controls(){const b=both();$('keyConfirm').disabled=!b||!$('key').value.trim()||working;$('swap').disabled=!b||working;$('suggest').disabled=!b||working;$('run').disabled=!canRun();$('cancelRun').hidden=!(working&&activeController)}
-function discard(){if(activeController){activeController.abort(Error('Обработка отменена.'));activeController=null}if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();controls()}
+function discard(){if(activeController){activeController.abort(Error('Обработка отменена.'));activeController=null}if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;orderIntent=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();controls()}
 function clearCandidates(){$('candidatesBox').hidden=true;$('keyCandidates').replaceChildren(new Option('Выберите столбец',''));$('suggestion').textContent='Укажите столбец с уникальным кодом, например артикул или VIN.'}
 function updateList(){const items=kind==='reconcile'?[$('oldFile').files[0],$('newFile').files[0]].map((f,i)=>[f,i===0?'Старый: ':'Новый: ']).filter(([f])=>f):inputFiles().map(f=>[f,'']);$('list').replaceChildren(...items.map(([f,label])=>{let x=document.createElement('li');x.textContent=label+f.name+' ('+f.size+' Б)';return x}));controls()}
 function choose(k){if(!(k in ops))return;discard();kind=k;for(const id of ['files','oldFile','newFile'])$(id).value='';$('key').value='';$('keyConfirm').checked=false;clearCandidates();$('files').accept=k==='word'?'.docx':k==='pdf'?'.pdf':'.xlsx,.csv';$('files').multiple=k==='merge';$('profileBox').hidden=k!=='word';$('genericFiles').hidden=k==='reconcile';$('compareInputs').hidden=k!=='reconcile';$('scope').textContent=ops[k].scope;document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===k?'true':'false'));updateList();status(k==='reconcile'?'Загрузите старый и новый отчёты.':'Выберите файл.');}
@@ -50,12 +50,13 @@ $('run').onclick=async()=>{if(!canRun())return;discard();const token=rev,k=kind,
 };
 $('reviewed').onchange=()=>{$('pay').disabled=!result||!$('reviewed').checked||working||!!receipt};
 $('pay').onclick=async()=>{if(working||!result||!$('reviewed').checked||receipt)return;const token=rev,r=result,k=kind,price=ops[k].price;working=true;controls();$('pay').disabled=true;status('Проверяем локальный TEST-заказ…');
- const bound={kind:k,inputHash:r.inputHash,outputHash:r.outputHash,price,reviewed:true};
+ if(!orderIntent)orderIntent=Array.from(crypto.getRandomValues(new Uint8Array(24))).map(v=>v.toString(16).padStart(2,'0')).join('');
+ const bound={intent:orderIntent,kind:k,inputHash:r.inputHash,outputHash:r.outputHash,price,reviewed:true};
  try{const prepared=await post('prepare',bound);if(rev!==token){post('cancel',{id:prepared.id,secret:prepared.secret}).catch(()=>{});return}order=prepared;
  const paid=await post('pay',{...bound,id:prepared.id,secret:prepared.secret});if(rev!==token)return;
  if(paid.mode!=='TEST_ONLY'||paid.state!=='paid'||paid.kind!==k||paid.inputHash!==r.inputHash||paid.outputHash!==r.outputHash||paid.price!==price||!paid.receipt)throw Error('Тестовый заказ не соответствует результату.');
  receipt=paid;order=null;$('receipt').textContent='TEST '+paid.receipt.slice(0,12)+'. Реальных списаний 0 ₽.';$('resultPanel').hidden=false;$('download').disabled=false;$('reportDownload').disabled=false;status('TEST-заказ подтверждён. Скачайте файлы.');
- }catch(e){if(rev===token){if(order)post('cancel',{id:order.id,secret:order.secret}).catch(()=>{});order=null;status('Тестовая оплата не подтверждена: '+e.message,true)}}
+ }catch(e){if(rev===token){status('TEST-заказ пока не подтверждён: '+e.message+'. Повторите подтверждение для того же результата; новый ID не создаётся.',true)}}
  finally{if(rev===token){working=false;controls();$('pay').disabled=!!receipt||!$('reviewed').checked}}
 };
 function save(bytes,name,mime){const u=URL.createObjectURL(new Blob([bytes],{type:mime}));let a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000)}
