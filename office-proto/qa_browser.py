@@ -12,6 +12,7 @@ from openpyxl.styles import PatternFill,Font
 import xlsxwriter
 from xml.etree import ElementTree as ET
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
+from pypdf import PdfReader,PdfWriter
 from PIL import Image,ImageDraw,ImageFont
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
@@ -272,6 +273,22 @@ def fixtures(p):
     for y,vals in [(770,['Article','Qty','Price']),(735,['Model A','1','100']),(718,['blue color','','']),(700,['Model B','2','200'])]:
         for x,t in zip([50,230,410],vals):c.drawString(x,y,t)
     c.showPage();c.save()
+
+    # Separate PDF files with deliberately different pages, dimensions, graphics and one rotation.
+    def paged(path,prefix,count):
+        c=canvas.Canvas(str(path),pagesize=(595,842))
+        for i in range(count):
+            if i==1:c.setPageSize((420,595));c.setPageRotation(90)
+            else:c.setPageSize((595,842));c.setPageRotation(0)
+            c.drawString(55,250,prefix+str(i+1))
+            c.setFillColorRGB(.15+i*.2,.2,.3);c.rect(70,80,40+i*25,30,fill=1)
+            if i==2:c.drawImage(ImageReader(io.BytesIO(PNG)),100,150,width=50,height=50)
+            c.showPage()
+        c.save()
+    paged(p/'pdf-a.pdf','A',3);paged(p/'pdf-b.pdf','B',2)
+    c=canvas.Canvas(str(p/'pdf-link.pdf'));c.drawString(50,600,'QA link');c.linkURL('https://example.invalid/demo',(50,590,160,620));c.save()
+    w=PdfWriter();w.append(p/'pdf-a.pdf');w.encrypt('qa-demo');w.write(p/'pdf-encrypted.pdf')
+
     return p
 def save(page,folder):
     with page.expect_download(timeout=10000) as event:page.locator('#download').click()
@@ -610,6 +627,50 @@ def main():
                 refuse(page,'pdf',[p/'rot.pdf'])
                 refuse(page,'pdf',[p/'wrap.pdf'],'перенос')
                 print('PASS PDF real multipage extraction exact, scanned/rotated refusal',mobile)
+
+                # Static PDF page operations: exact visible rendering/text checked by independent PDF.js,
+                # order/rotation/dimensions separately reopened in pypdf.
+                def page_info(src):
+                    return [(x.extract_text().strip(),tuple(float(v) for v in x.mediabox),x.rotation) for x in PdfReader(src).pages]
+                src_a,src_b=p/'pdf-a.pdf',p/'pdf-b.pdf';gold_a,gold_b=page_info(src_a),page_info(src_b)
+                h_a,h_b=hashlib.sha256(src_a.read_bytes()).hexdigest(),hashlib.sha256(src_b.read_bytes()).hexdigest()
+                page.locator('[data-kind=pdfmerge]').click();page.locator('#pdfFirst').set_input_files(str(src_a));page.locator('#pdfSecond').set_input_files(str(src_b))
+                assert page.locator('#run').is_disabled();page.locator('#pdfOrder').check()
+                with page.expect_event('worker',timeout=20000) as ev:page.locator('#run').click()
+                assert ev.value.url.endswith('/pdf-page-worker.js')
+                page.locator('#cancelRun').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'))
+                assert page.locator('#pdfDownload').is_hidden()
+                page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
+                assert page.locator('#checkoutControls').is_hidden()
+                with page.expect_download() as ev:page.locator('#pdfDownload').click()
+                out=folder/ev.value.suggested_filename;ev.value.save_as(out);assert page_info(out)==gold_a+gold_b,page_info(out)
+                page.locator('#pdfFirst').set_input_files(str(src_b));page.locator('#pdfSecond').set_input_files(str(src_a))
+                assert page.locator('#pdfDownload').is_hidden() and page.locator('#run').is_disabled()
+                page.locator('#pdfOrder').check();page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                with page.expect_download() as ev:page.locator('#pdfDownload').click()
+                out=folder/ev.value.suggested_filename;ev.value.save_as(out);assert page_info(out)==gold_b+gold_a
+                page.locator('[data-kind=pdfsplit]').click();page.locator('#files').set_input_files(str(src_a))
+                for value in ['1,1','4','2-1','1,0']:
+                    page.locator('#pdfRange').fill(value);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#pdfDownload').is_hidden()
+                page.locator('#pdfRange').fill('3,1-2');page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                with page.expect_download() as ev:page.locator('#pdfDownload').click()
+                out=folder/ev.value.suggested_filename;ev.value.save_as(out);assert page_info(out)==[gold_a[2],gold_a[0],gold_a[1]]
+                page.locator('#pdfRange').fill('2')
+                assert page.locator('#pdfDownload').is_hidden()
+                for bad,why in [('pdf-link.pdf','интерактивные'),('pdf-encrypted.pdf','зашифрованный')]:
+                    page.locator('#files').set_input_files(str(p/bad));page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*'+why),timeout=45000)
+                    assert page.locator('#pdfDownload').is_hidden()
+                assert hashlib.sha256(src_a.read_bytes()).hexdigest()==h_a and hashlib.sha256(src_b.read_bytes()).hexdigest()==h_b
+                print('PASS PDF merge in both orders, extract explicit page sequence, exact independent page geometry/text/render, encrypted/interactive/invalid range rejection, cancel/stale protection',mobile)
+
 
                 # OCR is actual local Tesseract, not mocked. Recognized numeric identifiers and corrected output are independently reopened.
                 gold_ocr=json.loads((p/'ocr-truth.json').read_text(encoding='utf-8'))

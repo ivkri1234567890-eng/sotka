@@ -15,6 +15,7 @@ const staticFiles={
  '/vendor/pdf.worker.min.js':'pomoshnik/pdf.worker.min.js','/vendor/pdf-excel.js':'pomoshnik/pdf-excel.js',
  '/vendor/obrazec-read.js':'otchety/obrazec-read.js',
  '/vendor/pdf-ocr.js':'pomoshnik/pdf-ocr.js',
+ '/vendor/pdf-lib.js':'office-proto/node_modules/pdf-lib/dist/pdf-lib.min.js','/pdf-page-worker.js':'office-proto/pdf-page-worker.js',
  ...Object.fromEntries(['tesseract.min.js','worker.min.js','tesseract-core-lstm.wasm.js','rus.traineddata.gz','eng.traineddata.gz'].map(n=>['/ocr-vendor/'+n,'pomoshnik/ocr-vendor/'+n]))
 };
 const kinds={word:299,merge:299,reconcile:299,batch:299,pdf:0};

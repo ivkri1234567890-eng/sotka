@@ -642,6 +642,41 @@ async function patchBatch(files,settings,signal){
  return {bytes,name:'Пакет по эталону — проверено.zip',mime:'application/zip',report:['Эталон: '+files[0].name+'. Обработано '+(files.length-1)+' файлов.','Изменено '+changed+' из '+total+' разрешённых ячеек; совпало '+(total-changed)+'.','Защищённые ячейки: '+protectedCells.join(', ')+'. Все прочие байты XML листа и ZIP-части сохранены, кроме технического счётчика общих строк при необходимости.','Подтвердите каждый показанный текстовый diff. Пакет не делает выводов о назначении полей, не меняет числа и формулы; пересчёт формул в Excel не выполнялся.'],preview:[{name:'Все разрешённые изменения',rows:[['№','Файл','Ячейка','Было','Будет','Статус'],...diff]}],review:true};
 }
 
+
+async function pageFingerprints(bytes,pages,signal){
+ checkAbort(signal);pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdf.worker.min.js';
+ const task=pdfjsLib.getDocument({data:bytes.slice(),isEvalSupported:false,disableFontFace:true,useSystemFonts:true,disableAutoFetch:true,maxImageSize:20000000});let render=null;task.onPassword=()=>task.destroy().catch(()=>{});
+ const cancel=()=>{try{render?.cancel()}catch{};task.destroy().catch(()=>{})};signal?.addEventListener('abort',cancel,{once:true});
+ try{
+  const doc=await task.promise;assert(doc.numPages>0&&doc.numPages<=20,'Количество страниц не соответствует ограничению PDF.');
+  const result=[];
+  for(const n of pages){checkAbort(signal);assert(n>=0&&n<doc.numPages,'Страница PDF не найдена.');
+   const p=await doc.getPage(n+1);let canvas;
+   try{
+    const v=p.getViewport({scale:1});assert(v.width>0&&v.height>0&&v.width<=5000&&v.height<=5000,'Неподдерживаемый размер страницы.');
+    const ann=await p.getAnnotations();assert(!ann.length,'Интерактивная разметка PDF не поддерживается.');
+    const content=await p.getTextContent({disableCombineTextItems:true});const text=content.items.map(i=>[i.str,i.transform,i.width,i.height]);
+    const vp=p.getViewport({scale:Math.min(1,720/v.width,1024/v.height,Math.sqrt(1000000/(v.width*v.height)))});
+    canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.floor(vp.width));canvas.height=Math.max(1,Math.floor(vp.height));
+    const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});render=p.render({canvasContext:ctx,viewport:vp,background:'rgb(255,255,255)'});await render.promise;render=null;checkAbort(signal);
+    const pixels=new Uint8Array(ctx.getImageData(0,0,canvas.width,canvas.height).data.buffer);
+    result.push({geometry:[v.width,v.height,p.rotate],pixels:await hash(pixels),text:await hash(new TextEncoder().encode(JSON.stringify(text)))});
+   }finally{render=null;if(canvas)canvas.width=canvas.height=1;p.cleanup();}
+  }
+  return {count:doc.numPages,result};
+ }finally{signal?.removeEventListener('abort',cancel);await task.destroy().catch(()=>{})}
+}
+async function pdfPages(kind,files,settings,signal){
+ checkAbort(signal);
+ const r=await workerJob(kind,files.map(f=>({...f,bytes:f.bytes.slice()})),settings,signal);
+ checkAbort(signal);assert(r.plan.length>0&&r.plan.length<=20,'План страниц не найден.');
+ const source=new Map();
+ for(let i=0;i<files.length;i++){const indexes=r.plan.filter(x=>x[0]===i).map(x=>x[1]);const f=await pageFingerprints(files[i].bytes,indexes,signal);indexes.forEach((p,j)=>source.set(i+':'+p,f.result[j]));}
+ const output=await pageFingerprints(r.bytes,r.plan.map((_,i)=>i),signal);assert(output.count===r.plan.length,'Итоговое число страниц не совпало.');
+ r.plan.forEach(([i,p],n)=>assert(same(source.get(i+':'+p),output.result[n]),'Страница '+(n+1)+': текст, геометрия или контрольный рендер не совпали с источником.'));
+ return {bytes:r.bytes,name:kind==='pdfmerge'?'Объединённый PDF.pdf':'Извлечённые страницы.pdf',mime:'application/pdf',freePdf:true,report:['Страниц: '+r.plan.length+'. Порядок проверен.','Текст, геометрия и пиксели контрольного рендера совпали на всех выбранных страницах. Это не сравнение печати в полном разрешении.','Исходники не изменены. Только обычные статические PDF; интерактивные формы, подписи, оглавление, вложения, защищённые PDF не поддерживаются. Метаданные объединённого документа создаются заново.'],preview:[{name:'Порядок страниц результата',rows:[['Результат','Исходный файл','Страница'],...r.plan.map(([i,p],n)=>[n+1,files[i].name,p+1])]}]};
+}
+
 async function loadInput(input,signal,maxFiles=10){
  assert(Array.isArray(input)&&input.length>0&&input.length<=maxFiles,'Количество файлов превышает лимит '+maxFiles+'.');
  let total=0,files=[];for(const f of input){checkAbort(signal);assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())});checkAbort(signal)}return files;
@@ -655,7 +690,7 @@ function workerJob(kind,files,settings,signal){
   const finish=(fn,x)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(w)w.terminate();fn(x)};
   const cancel=()=>finish(reject,signal?.reason instanceof Error?signal.reason:Error('Обработка отменена.'));
   try{
-   w=new Worker('/spreadsheet-worker.js');signal?.addEventListener('abort',cancel,{once:true});
+   w=new Worker(kind==='pdfmerge'||kind==='pdfsplit'?'/pdf-page-worker.js':'/spreadsheet-worker.js');signal?.addEventListener('abort',cancel,{once:true});
    timer=setTimeout(()=>finish(reject,Error('Табличная обработка превысила лимит времени.')),42000);
    w.onmessage=e=>{const d=e.data;if(!d||typeof d.ok!=='boolean')return finish(reject,Error('Некорректный ответ рабочего потока.'));if(d.ok)finish(resolve,d.result);else finish(reject,Error(d.error||'Ошибка обработки таблицы.'))};
    w.onerror=e=>{e.preventDefault();finish(reject,Error('Не удалось выполнить изолированную обработку таблиц.'))};
@@ -675,6 +710,7 @@ async function process(kind,input,settings,signal){
  }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):await word(files,settings,signal);
  else if(kind==='pdf')result=await pdf(files,signal);
  else if(kind==='ocr')result=await ocr(files,settings,signal);
+ else if(kind==='pdfmerge'||kind==='pdfsplit')result=await pdfPages(kind,files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else fail('Услуга ещё не включена.');
  checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);checkAbort(signal);return result;
