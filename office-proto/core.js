@@ -47,6 +47,7 @@ function canonical(n,skip){
  return [n.namespaceURI||'',n.localName,a,Array.from(n.childNodes).map(x=>canonical(x,skip)).filter(x=>x!==null)];
 }
 async function word(files,settings){
+ assert(['vak','gost732'].includes(settings?.profile),'Неподдерживаемый профиль Word. Выберите явно доступный типовой профиль; требования другого журнала не подставляются автоматически.');
  assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите ровно один DOCX с готовым текстом.');
  const {bytes}=files[0];zipGuard(bytes);const old=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(old);
  assert(old.file('word/document.xml')&&old.file('word/_rels/document.xml.rels')&&old.file('[Content_Types].xml'),'Нет обязательных частей DOCX.');
@@ -56,7 +57,7 @@ async function word(files,settings){
  assert(doc.getElementsByTagNameNS(W,'sectPr').length===1,'Для первой версии нужен один раздел с заданными параметрами страницы.');
  const complex=['ins','del','moveFrom','moveTo','altChunk','sdt','sectPrChange','titlePg'];
  assert(!complex.some(k=>doc.getElementsByTagNameNS(W,k).length),'Есть исправления, особые поля или разметка раздела; сохранение не гарантируется. Используйте индивидуальные решения.');
- const key=settings.profile==='gost732'?'gost732':'vak';
+ const key=settings.profile;
  const p={...PomFormat.PRESETS[key],captions:'keep',refStyle:'keep',upperStructural:false,dropEmpty:false,noFirstNum:false,pageNum:'none',preserveText:true};
  const result=await PomFormat.formatDocx(bytes,p);
  const z=await JSZip.loadAsync(result.bytes,{checkCRC32:true});await verifyZipXml(z);
