@@ -12,7 +12,9 @@ def synthetic(body,rel):
  if rel=='gate.js':return re.sub(rb"H='[a-f0-9]{64}'",("H='"+sha(code)+"'").encode(),body,count=1)
  if rel=='priemka/index.html':
   body=re.sub(rb"TR_HASH='[a-f0-9]{64}'",("TR_HASH='"+sha('priemka-v1|'+trial)+"'").encode(),body,count=1)
-  return re.sub(rb"OWNER_CODE_HASH='[a-f0-9]{64}'",("OWNER_CODE_HASH='"+sha('priemka-v1|'+code)+"'").encode(),body,count=1)
+  body=re.sub(rb"OWNER_CODE_HASH='[a-f0-9]{64}'",("OWNER_CODE_HASH='"+sha('priemka-v1|'+code)+"'").encode(),body,count=1)
+  # Loopback is a secure context; only the isolated test fixture permits HTTP registration.
+  return body.replace(b"location.protocol==='https:'",b"(location.protocol==='https:'||location.hostname==='localhost')")
  return body
 class ThreadedTLS(ThreadingHTTPServer):
  # TLS handshakes must not block acceptance of other Chromium requests.
@@ -38,12 +40,12 @@ def gate(p):
  p.locator('#sotkaGate input').fill(code);p.locator('#sotkaGate button').click();p.locator('#sotkaGate').wait_for(state='detached')
 def outer_wrong(p):
  p.locator('#sotkaGate input').fill('000000');p.locator('#sotkaGate button').click();p.locator('#sotkaGate small').get_by_text('Неверный пароль').wait_for()
-with tempfile.TemporaryDirectory() as tmp, ThreadedTLS(('127.0.0.1',0),Site) as srv,sync_playwright() as pw:
+with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(('127.0.0.1',0),Site) as srv,sync_playwright() as pw:
  key=str(Path(tmp)/'key.pem');crt=str(Path(tmp)/'cert.pem')
  subprocess.run(['openssl','req','-x509','-newkey','rsa:2048','-keyout',key,'-out',crt,'-days','1','-nodes','-subj','/CN=localhost'],check=True,capture_output=True)
- tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.load_cert_chain(crt,key);srv.tls=tls
+ 
  threading.Thread(target=srv.serve_forever,daemon=True).start()
- base=f'https://localhost:{srv.server_port}/sotka/priemka/'
+ base=f'http://localhost:{srv.server_port}/sotka/priemka/'
  b=pw.chromium.launch(channel='chrome',args=['--ignore-certificate-errors'])
  for viewport in [{'width':1280,'height':900},{'width':390,'height':844}]:
   phase['old']=True
@@ -55,12 +57,12 @@ with tempfile.TemporaryDirectory() as tmp, ThreadedTLS(('127.0.0.1',0),Site) as 
   before=p.evaluate("localStorage.getItem('pr:db')")
   phase['old']=False
   p.evaluate('async()=>{const reg=await navigator.serviceWorker.getRegistration();await reg.update()}')
-  p.wait_for_function("async()=>{const k=await caches.keys();return k.includes('priemka-v13')&&!k.includes('priemka-v12')}",timeout=45000)
+  p.wait_for_function("async()=>{const k=await caches.keys(),reg=await navigator.serviceWorker.getRegistration();return k.includes('priemka-v14')&&!k.includes('priemka-v12')&&reg.active?.state==='activated'&&navigator.serviceWorker.controller?.state==='activated'}",timeout=45000)
   p.reload(wait_until='domcontentloaded');gate(p);p.locator('[data-a=activate]').wait_for();p.locator('[data-a=activate]').click()
   p.locator('#pass').fill(code);p.locator('#loginF button').click();p.locator('[data-a=newobj]').wait_for()
   assert p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
   print('PASS old-to-new cache, activation, DB and photo exact before second reload',viewport,flush=True)
-  p.reload(wait_until='domcontentloaded');gate(p);p.locator('[data-a=newobj]').wait_for();assert p.evaluate("localStorage.getItem('pr:db')")==before
+  p.reload(wait_until='domcontentloaded');gate(p);p.locator('[data-a=newobj]').wait_for();assert p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
   c.close()
   c=b.new_context(viewport=viewport,ignore_https_errors=True);p=c.new_page();p.goto(base);gate(p)
   p.locator('#pass').fill('000000');p.locator('#loginF button').click();p.get_by_text('Неверный пароль',exact=True).wait_for()

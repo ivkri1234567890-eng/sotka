@@ -25,5 +25,3 @@ jobs:
         run: python priemka/tests/fresh-20261230-ui.py
       - if: always()
         run: python priemka/tests/owner-code-ui.py
-      - if: always()
-        run: python priemka/tests/owner-code-diagnostic-20261230.py

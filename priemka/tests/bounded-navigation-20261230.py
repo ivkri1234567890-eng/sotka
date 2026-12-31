@@ -33,13 +33,17 @@ class Site(BaseHTTPRequestHandler):
   f=root/rel
   if uri.query=='hang=1' and rel=='priemka/index.html':
    hits.append('navigation');time.sleep(15)
+  if uri.query=='body-hang=1' and rel=='priemka/index.html':hits.append('body')
   if uri.query=='norm-test=1' and rel=='priemka/norms.json':hits.append('norms')
   if phase['old'] and rel in ('priemka/index.html','priemka/sw.js'):body=old[rel.split('/')[-1]]
   elif phase['baseline'] and rel=='priemka/sw.js':body=baseline_sw
   elif f.is_file() and f.resolve().is_relative_to(root):body=f.read_bytes()
   else:self.send_error(404);return
   body=synthetic(body,rel)
-  self.send_response(200);self.send_header('Content-type',mimetypes.guess_type(str(f))[0] or 'application/octet-stream');self.send_header('Content-length',str(len(body)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(body)
+  self.send_response(200);self.send_header('Content-type',mimetypes.guess_type(str(f))[0] or 'application/octet-stream');self.send_header('Content-length',str(len(body)));self.send_header('Cache-Control','no-store');self.end_headers();
+  if uri.query=='body-hang=1' and rel=='priemka/index.html':
+   self.wfile.write(body[:512]);self.wfile.flush();time.sleep(15);self.wfile.write(body[512:])
+  else:self.wfile.write(body)
  def log_message(self,*a):pass
 def gate(p):
  p.locator('#sotkaGate input').fill(code);p.locator('#sotkaGate button').click();p.locator('#sotkaGate').wait_for(state='detached')
@@ -77,6 +81,12 @@ with tempfile.TemporaryDirectory() as tmp, ThreadedTLS(('127.0.0.1',0),Site) as 
     assert baseline and 'navigation' in hits[n:],(baseline,hits)
     print('REPRO baseline cached document navigation timed out at 7s during 15s server stall',viewport,flush=True)
     c.close();continue
+   start=time.monotonic();n=len(hits)
+   p.goto(base+'?body-hang=1',wait_until='domcontentloaded',timeout=7000)
+   assert time.monotonic()-start<7 and 'body' in hits[n:]
+   p.locator('[data-a=newobj]').wait_for()
+   assert p.evaluate("localStorage.getItem('pr:db')")==before and p.evaluate("async()=> (await PH.get('P-old')).data")==photo
+   print('PASS partial response body stall returned cached document, DB/photo exact',viewport,round(time.monotonic()-start,2),flush=True)
    n=len(hits)
    norm=p.evaluate("async()=>{const r=await fetch('norms.json?norm-test=1');return {ok:r.ok,len:(await r.arrayBuffer()).byteLength}}")
    assert norm['ok'] and norm['len']>0 and 'norms' in hits[n:]

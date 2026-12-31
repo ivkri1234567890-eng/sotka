@@ -1,4 +1,4 @@
-const C='priemka-v13',F=['./','index.html','zamer-import.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
+const C='priemka-v14',F=['./','index.html','zamer-import.js','manifest.webmanifest','icon-180.png','icon-192.png','icon-512.png'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>c.addAll(F)));self.skipWaiting()});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x.startsWith('priemka-')&&x!==C).map(x=>caches.delete(x)))));self.clients.claim()});
 // Cache-first only as a timeout escape for our own already-cached app navigation.
@@ -9,8 +9,9 @@ async function boundedNavigation(request){
  if(!cached)return fetch(request); // No offline shell: do not fake a successful navigation.
  const controller=new AbortController();
  let timer;
- const network=fetch(request,{signal:controller.signal}).then(r=>{
-  if(r.ok)cache.put(request,r.clone()).catch(()=>{});
+ const network=fetch(request,{signal:controller.signal}).then(async r=>{
+  // A timeout must include the document body, not just response headers.
+  if(r.ok){const complete=r.clone();await complete.arrayBuffer();await cache.put(request,r.clone()).catch(()=>{});}
   return r;
  }).catch(()=>cached);
  const deadline=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(cached)},NAV_LIMIT)});
