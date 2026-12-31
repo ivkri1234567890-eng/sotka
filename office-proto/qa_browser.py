@@ -124,9 +124,20 @@ def fixtures(p):
 def save(page,folder):
     with page.expect_download(timeout=10000) as event:page.locator('#download').click()
     obj=event.value;target=folder/obj.suggested_filename;obj.save_as(target);assert target.stat().st_size>0;return target
-def check_prepared(page,kind,paths):
+def set_inputs(page,kind,paths):
     page.locator(f'[data-kind="{kind}"]').click()
-    page.locator('#files').set_input_files([str(x) for x in paths])
+    if kind=='reconcile':
+        assert len(paths)==2
+        page.locator('#oldFile').set_input_files(str(paths[0]))
+        assert page.locator('#run').is_disabled()
+        page.locator('#newFile').set_input_files(str(paths[1]))
+        assert page.locator('#run').is_disabled()
+        page.locator('#key').fill('Артикул')
+        assert page.locator('#run').is_disabled()
+        page.locator('#keyConfirm').check()
+    else:page.locator('#files').set_input_files([str(x) for x in paths])
+def check_prepared(page,kind,paths):
+    set_inputs(page,kind,paths)
     page.locator('#run').click()
     expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
     val=page.locator('#status').inner_text()
@@ -138,7 +149,7 @@ def confirm(page):
 def run(page,kind,paths,folder):
     check_prepared(page,kind,paths);confirm(page);return save(page,folder)
 def refuse(page,kind,paths,expected=None):
-    page.locator(f'[data-kind="{kind}"]').click();page.locator('#files').set_input_files([str(x) for x in paths]);page.locator('#run').click()
+    set_inputs(page,kind,paths);page.locator('#run').click()
     expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
     msg=page.locator('#status').inner_text()
     assert msg.startswith('Остановлено:'),(kind,[x.name for x in paths],msg)
@@ -235,6 +246,32 @@ def main():
                 refuse(page,'reconcile',[p/'old.xlsx',p/'dupe.xlsx'],'Дублирующийся')
                 refuse(page,'reconcile',[p/'old.xlsx',p/'blankkey.xlsx'],'Пустой ключ')
                 print('PASS reconciliation exact keys, new/removed/changed/same, duplicate and blank-key rejection',mobile)
+                # UX: human must choose the comparison direction and confirm key, even after suggestions.
+                page.locator('[data-kind=reconcile]').click();page.locator('#oldFile').set_input_files(str(p/'old.xlsx'))
+                assert page.locator('#run').is_disabled() and page.locator('#suggest').is_disabled()
+                page.locator('#newFile').set_input_files(str(p/'new.xlsx'))
+                page.locator('#suggest').click();expect(page.locator('#suggestion')).to_have_text(re.compile(r'^Предложен «Артикул»'),timeout=45000)
+                expect(page.locator('#key')).to_have_value('Артикул')
+                assert page.locator('#run').is_disabled() and not page.locator('#keyConfirm').is_checked()
+                page.locator('#keyConfirm').check();page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                assert 'Старый файл: old.xlsx; новый файл: new.xlsx.' in page.locator('#report').inner_text()
+                confirm(page);out=save(page,folder)
+                dif=vals(out,'Расхождения');assert any(r[0]=='0004' and r[1]=='Добавлено' for r in dif) and any(r[0]=='0001' and r[1]=='Удалено' for r in dif)
+                page.locator('#swap').click()
+                assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled() and page.locator('#run').is_disabled()
+                assert page.locator('#oldFile').evaluate('(e)=>e.files[0].name')=='new.xlsx'
+                assert page.locator('#newFile').evaluate('(e)=>e.files[0].name')=='old.xlsx'
+                page.locator('#suggest').click();expect(page.locator('#key')).to_have_value('Артикул',timeout=45000)
+                page.locator('#keyConfirm').check();page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                assert 'Старый файл: new.xlsx; новый файл: old.xlsx.' in page.locator('#report').inner_text()
+                confirm(page);out=save(page,folder);dif=vals(out,'Расхождения')
+                assert any(r[0]=='0001' and r[1]=='Добавлено' for r in dif) and any(r[0]=='0004' and r[1]=='Удалено' for r in dif)
+                assert any(r[:5]==('0002','Изменено','Количество',25,20) for r in dif)
+                page.locator('#key').fill('Комментарий')
+                assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled() and page.locator('#run').is_disabled()
+                print('PASS separate old/new upload, suggested confirmed key, swap reverses exact diff, stale checkout invalidated',mobile)
                 out=run(page,'pdf',[p/'table.pdf'],folder)
                 assert vals(out,'Стр 1')==[('Article','Qty','Price'),('0001','0','12.5'),('0002','17','25.00')]
                 assert vals(out,'Стр 2')[1]==('0002','0','12.5')

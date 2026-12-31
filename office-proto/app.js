@@ -2,18 +2,38 @@
 const $=id=>document.getElementById(id),ops={
  word:{price:299,scope:'Word: готовый DOCX, один раздел. Базовый профиль полей и шрифтов. Не пишем или переписываем текст, не обещаем принятие журналом. Сначала проверяем сохранность.'},
  merge:{price:299,scope:'Excel: сложить строки одинаковых по смыслу таблиц XLSX/UTF-8 CSV в один свод. Заголовок — первая строка данных, порядок колонок может отличаться. Все листы одинаковой структуры; формулы и неоднозначные заголовки блокируются.'},
- reconcile:{price:299,scope:'Сверка двух файлов по одному уникальному ключу. Первый — старый, второй — новый. Разные порядки строк и столбцов допустимы; повторяющиеся/пустые ключи блокируются.'},
+ reconcile:{price:299,scope:'Сверка двух файлов по одному уникальному ключу. Оба файла выбираются отдельно: сначала старый отчёт, затем новый. Разные порядки строк и столбцов допустимы; повторяющиеся/пустые ключи блокируются.'},
  pdf:{price:0,scope:'PDF → Excel: только однозначные таблицы с текстовым слоем (до 10 страниц). Изображения и OCR пока не входят в этот тест. Сверьте полный предпросмотр.'}};
 let kind='word',rev=0,result=null,receipt=null,working=false,order=null;
 const status=(s,err=false)=>{$('status').textContent=s;$('status').className=err?'error':''};
 function settings(){return kind==='word'?{profile:$('profile').value}:kind==='reconcile'?{key:$('key').value.trim()}:{mode:'strict'}}
 async function post(route,body){let r=await fetch('/api/'+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});let j=await r.json();if(!r.ok)throw Error(j.error||'Ошибка QA сервера');return j}
-function discard(){if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();$('run').disabled=!$('files').files.length}
-function updateList(){const items=[...$('files').files];$('list').replaceChildren(...items.map(f=>{let x=document.createElement('li');x.textContent=f.name+' ('+f.size+' Б)';return x}));$('run').disabled=!items.length;}
-function choose(k){if(!(k in ops))return;discard();kind=k;$('files').value='';$('files').accept=k==='word'?'.docx':k==='pdf'?'.pdf':'.xlsx,.csv';$('files').multiple=k==='merge'||k==='reconcile';$('profileBox').hidden=k!=='word';$('keyBox').hidden=k!=='reconcile';$('scope').textContent=ops[k].scope;document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===k?'true':'false'));updateList();status('Выберите файл.');}
+function inputFiles(){return kind==='reconcile'?[$('oldFile').files[0],$('newFile').files[0]].filter(Boolean):[...$('files').files]}
+function both(){return !!($('oldFile').files[0]&&$('newFile').files[0])}
+function canRun(){return !working&&(kind==='reconcile'?both()&&!!$('key').value.trim()&&$('keyConfirm').checked:inputFiles().length>0)}
+function controls(){const b=both();$('keyConfirm').disabled=!b||!$('key').value.trim()||working;$('swap').disabled=!b||working;$('suggest').disabled=!b||working;$('run').disabled=!canRun()}
+function discard(){if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();controls()}
+function clearCandidates(){$('candidatesBox').hidden=true;$('keyCandidates').replaceChildren(new Option('Выберите столбец',''));$('suggestion').textContent='Укажите столбец с уникальным кодом, например артикул или VIN.'}
+function updateList(){const items=kind==='reconcile'?[$('oldFile').files[0],$('newFile').files[0]].map((f,i)=>[f,i===0?'Старый: ':'Новый: ']).filter(([f])=>f):inputFiles().map(f=>[f,'']);$('list').replaceChildren(...items.map(([f,label])=>{let x=document.createElement('li');x.textContent=label+f.name+' ('+f.size+' Б)';return x}));controls()}
+function choose(k){if(!(k in ops))return;discard();kind=k;for(const id of ['files','oldFile','newFile'])$(id).value='';$('key').value='';$('keyConfirm').checked=false;clearCandidates();$('files').accept=k==='word'?'.docx':k==='pdf'?'.pdf':'.xlsx,.csv';$('files').multiple=k==='merge';$('profileBox').hidden=k!=='word';$('genericFiles').hidden=k==='reconcile';$('compareInputs').hidden=k!=='reconcile';$('scope').textContent=ops[k].scope;document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===k?'true':'false'));updateList();status(k==='reconcile'?'Загрузите старый и новый отчёты.':'Выберите файл.');}
 document.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>choose(b.dataset.kind));
-$('files').onchange=()=>{discard();updateList();status($('files').files.length?'Файлы выбраны. Проверьте результат до TEST-заказа.':'Выберите файл.')};
-for(const id of ['key','profile'])$(id).addEventListener('input',()=>{discard();status('Параметры изменились. Подготовьте результат заново.')});
+$('files').onchange=()=>{discard();updateList();status(inputFiles().length?'Файлы выбраны. Проверьте результат до TEST-заказа.':'Выберите файл.')};
+function comparisonChanged(){discard();$('keyConfirm').checked=false;$('key').value='';clearCandidates();updateList();status(both()?'Оба отчёта выбраны. Подберите столбец и подтвердите порядок.':'Загрузите оба отчёта.')}
+for(const id of ['oldFile','newFile'])$(id).onchange=comparisonChanged;
+$('swap').onclick=()=>{if(!both()||working)return;const l=$('oldFile').files[0],r=$('newFile').files[0];try{const a=new DataTransfer(),b=new DataTransfer();a.items.add(r);b.items.add(l);$('oldFile').files=a.files;$('newFile').files=b.files;comparisonChanged();status('Файлы поменялись местами. Подтвердите новый порядок и ключ.')}catch(e){$('oldFile').value='';$('newFile').value='';comparisonChanged();status('Перестановка не поддерживается этим браузером. Выберите оба файла заново.',true)}};
+function keyChanged(){$('keyConfirm').checked=false;discard();controls();status('Подтвердите новый ключ и порядок файлов.')}
+$('key').oninput=keyChanged;
+$('keyCandidates').onchange=()=>{if($('keyCandidates').value){$('key').value=$('keyCandidates').value;keyChanged()}};
+$('keyConfirm').onchange=()=>{discard();controls();status($('keyConfirm').checked?'Готово к сверке.':'Подтвердите порядок и ключевой столбец.')};
+$('profile').oninput=()=>{discard();status('Параметры изменились. Подготовьте результат заново.')};
+$('suggest').onclick=async()=>{if(working||!both())return;discard();const token=rev,files=inputFiles();$('keyConfirm').checked=false;clearCandidates();working=true;controls();$('suggestion').textContent='Проверяю общие столбцы…';try{const rows=await OfficeQA.suggestKeys(files);if(token!==rev)return;
+ if(!rows.length){$('suggestion').textContent='Однозначный непустой уникальный ключ не найден. Проверьте исходные таблицы или укажите ключ вручную.';return}
+ for(const r of rows){$('keyCandidates').append(new Option(r.name+' — совпало '+r.overlap+' (старый '+r.old+', новый '+r.new+')',r.name))}
+ $('candidatesBox').hidden=false;const likely=rows.filter(r=>r.likely&&r.overlap>0);
+ if(likely.length===1){$('key').value=likely[0].name;$('keyCandidates').value=likely[0].name;$('suggestion').textContent='Предложен «'+likely[0].name+'»: совпало '+likely[0].overlap+'. Проверьте, что этот столбец действительно идентифицирует записи.'}
+ else $('suggestion').textContent='Найдено возможных ключей: '+rows.length+'. Выберите тот, который действительно идентифицирует запись. Уникальность сама по себе недостаточна.';
+ }catch(e){if(token===rev)$('suggestion').textContent='Подбор остановлен: '+e.message}
+ finally{if(token===rev){working=false;controls()}}};
 $('reset').onclick=()=>choose(kind);
 function preview(r){$('report').replaceChildren(...r.report.map(s=>{let li=document.createElement('li');li.textContent=s;return li}));$('preview').replaceChildren();
  for(const p of r.preview){let h=document.createElement('strong');h.textContent=p.name;let w=document.createElement('div');w.className='table-scroll';let t=document.createElement('table');
@@ -21,21 +41,21 @@ function preview(r){$('report').replaceChildren(...r.report.map(s=>{let li=docum
  $('quote').textContent='Тестовый тариф: '+ops[kind].price+' ₽. Реальная оплата отключена. Результат уже сформирован, контроль выполнен в заявленном объёме.';
  $('reviewPanel').hidden=false;$('reviewed').checked=false;$('pay').disabled=true;
 }
-$('run').onclick=async()=>{if(working||!$('files').files.length)return;discard();const token=rev,k=kind,s=settings(),files=[...$('files').files];working=true;$('run').disabled=true;status('Готовим результат…');
+$('run').onclick=async()=>{if(!canRun())return;discard();const token=rev,k=kind,s=settings(),files=inputFiles();working=true;controls();status('Готовим результат…');
  let timer;
  try{let r=await Promise.race([OfficeQA.process(k,files,s),new Promise((_,rej)=>{timer=setTimeout(()=>rej(Error('Время обработки истекло; результат не принят.')),45000)})]);if(rev!==token)return;result=r;working=false;preview(r);status('Результат подготовлен и проверен. Ознакомьтесь с предпросмотром.');}
  catch(e){if(rev!==token)return;working=false;status('Остановлено: '+(e.message||String(e)),true)}
- finally{clearTimeout(timer);if(rev===token){working=false;$('run').disabled=!$('files').files.length}}
+ finally{clearTimeout(timer);if(rev===token){working=false;controls()}}
 };
 $('reviewed').onchange=()=>{$('pay').disabled=!result||!$('reviewed').checked||working||!!receipt};
-$('pay').onclick=async()=>{if(working||!result||!$('reviewed').checked||receipt)return;const token=rev,r=result,k=kind,price=ops[k].price;working=true;$('pay').disabled=true;status('Проверяем локальный TEST-заказ…');
+$('pay').onclick=async()=>{if(working||!result||!$('reviewed').checked||receipt)return;const token=rev,r=result,k=kind,price=ops[k].price;working=true;controls();$('pay').disabled=true;status('Проверяем локальный TEST-заказ…');
  const bound={kind:k,inputHash:r.inputHash,outputHash:r.outputHash,price,reviewed:true};
  try{const prepared=await post('prepare',bound);if(rev!==token){post('cancel',{id:prepared.id,secret:prepared.secret}).catch(()=>{});return}order=prepared;
  const paid=await post('pay',{...bound,id:prepared.id,secret:prepared.secret});if(rev!==token)return;
  if(paid.mode!=='TEST_ONLY'||paid.state!=='paid'||paid.kind!==k||paid.inputHash!==r.inputHash||paid.outputHash!==r.outputHash||paid.price!==price||!paid.receipt)throw Error('Тестовый заказ не соответствует результату.');
  receipt=paid;order=null;$('receipt').textContent='TEST '+paid.receipt.slice(0,12)+'. Реальных списаний 0 ₽.';$('resultPanel').hidden=false;$('download').disabled=false;$('reportDownload').disabled=false;status('TEST-заказ подтверждён. Скачайте файлы.');
  }catch(e){if(rev===token){if(order)post('cancel',{id:order.id,secret:order.secret}).catch(()=>{});order=null;status('Тестовая оплата не подтверждена: '+e.message,true)}}
- finally{if(rev===token){working=false;$('pay').disabled=!!receipt||!$('reviewed').checked}}
+ finally{if(rev===token){working=false;controls();$('pay').disabled=!!receipt||!$('reviewed').checked}}
 };
 function save(bytes,name,mime){const u=URL.createObjectURL(new Blob([bytes],{type:mime}));let a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000)}
 $('download').onclick=async()=>{const r=result,t=rev;if(!r||!receipt||receipt.outputHash!==r.outputHash)return;if(await OfficeQA.hash(r.bytes)!==r.outputHash||t!==rev||!receipt){if(t===rev)status('Контрольная сумма изменилась. Скачивание отменено.',true);return}save(r.bytes,r.name,r.mime)};

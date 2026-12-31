@@ -220,7 +220,7 @@ function merge(files){
 function reconcile(files,settings){
  assert(files.length===2,'Нужны ровно два файла: старый и новый.');
  const a=sheetsOf(files[0],0),b=sheetsOf(files[1],1);assert(a.length===1&&b.length===1,'Сверка требует по одному листу в каждом файле.');
- const A=a[0],B=b[0],key=headerNorm(settings.key||'Артикул'),idx=A.cols.indexOf(key);assert(idx>=0,'Не найден ключ «'+settings.key+'» в первой таблице.');
+ const A=a[0],B=b[0];assert(typeof settings.key==='string'&&settings.key.trim(),'Подтвердите ключевой столбец.');const key=headerNorm(settings.key),idx=A.cols.indexOf(key);assert(idx>=0,'Не найден ключ «'+settings.key+'» в первой таблице.');
  const map=(t)=>{const m=new Map();for(const r of alignTable(t,A.cols)){const v=r.values[idx];assert(v&&String(v.v).trim()!=='','Пустой ключ в '+t.source+' строка '+r.row);
   const k=JSON.stringify([v.t,v.v]);assert(!m.has(k),'Дублирующийся ключ '+v.v+' в '+t.source+'.');m.set(k,r)}return m};
  const old=map(A),now=map(B);
@@ -232,7 +232,7 @@ function reconcile(files,settings){
   if(status==='same'){rows.push([v,str(label),null,null,null,num(l.row),num(r.row)]);continue}
   A.header.forEach((h,i)=>{if(i===idx&&(!l||!r))return;if(l&&r&&same(l.values[i],r.values[i]))return;rows.push([v,str(label),h,l?.values[i]??null,r?.values[i]??null,l?num(l.row):null,r?num(r.row):null])})
  }
- const report=['Ключ: '+settings.key+'; тип ключа сохраняется, похожие значения не объединяются автоматически.','Новых '+stats.added+', удалённых '+stats.removed+', изменённых '+stats.changed+', совпало '+stats.same+'.','Старых '+old.size+', новых '+now.size+'; проверены уникальность ключей и полное совпадение выходных ячеек.'];
+ const report=['Старый файл: '+files[0].name+'; новый файл: '+files[1].name+'.','Ключ: '+settings.key+'; тип ключа сохраняется, похожие значения не объединяются автоматически.','Новых '+stats.added+', удалённых '+stats.removed+', изменённых '+stats.changed+', совпало '+stats.same+'.','Старых '+old.size+', новых '+now.size+'; проверены уникальность ключей и полное совпадение выходных ячеек.'];
  const check=[[str('Показатель'),str('Количество')],...Object.entries(stats).map(([k,v])=>[str({added:'Добавлено',removed:'Удалено',changed:'Изменено',same:'Совпадает'}[k]),num(v)])];
  assert(old.size===stats.removed+stats.changed+stats.same&&now.size===stats.added+stats.changed+stats.same,'Контроль количества ключей не сходится.');
  assert(rows.length<=MAXROWS*4,'Слишком много расхождений для прототипа.');
@@ -267,9 +267,11 @@ async function pdf(files){
   return {bytes,name:'PDF — таблицы.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',report:['Страниц '+pages.length+', ячеек '+cells+'.','Текстовый слой; выходные ячейки совпали с предпросмотром. Качество исходной таблицы не гарантируется.','Сверьте ВСЕ строки с исходным PDF перед тестовым подтверждением. OCR/изображения пока не поддержаны.'],preview:pages.map((p,i)=>({name:'Страница '+(i+1),rows:p.data})),review:true};
  }finally{await task.destroy().catch(()=>{})}
 }
-async function process(kind,input,settings){
+async function loadInput(input){
  assert(Array.isArray(input)&&input.length>0&&input.length<=10,'Выберите от 1 до 10 файлов.');
- let total=0,files=[];for(const f of input){assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())})}
+ let total=0,files=[];for(const f of input){assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())})}return files;
+}
+async function process(kind,input,settings){const files=await loadInput(input);
  const inputHash=await hash(new TextEncoder().encode(JSON.stringify([kind,settings,await Promise.all(files.map(async f=>[f.name,await hash(f.bytes)]))])));
  let result;
  if(kind==='merge'||kind==='reconcile')for(const file of files)if(/\.xlsx$/i.test(file.name))await verifyXlsxInput(file);
@@ -280,5 +282,19 @@ async function process(kind,input,settings){
  else fail('Услуга ещё не включена.');
  result.inputHash=inputHash;result.outputHash=await hash(result.bytes);return result;
 }
-window.OfficeQA={process,hash,zipGuard};
+// Show only genuinely unique non-empty common columns. The human confirms their meaning.
+async function suggestKeys(input){
+ const files=await loadInput(input);assert(files.length===2,'Загрузите старый и новый отчёты.');
+ for(const f of files)if(/\.xlsx$/i.test(f.name))await verifyXlsxInput(f);
+ const a=sheetsOf(files[0],0),b=sheetsOf(files[1],1);assert(a.length===1&&b.length===1,'Для подбора ключа нужен один лист в каждом файле.');
+ const A=a[0],B=b[0],ar=alignTable(A,A.cols),br=alignTable(B,A.cols),out=[];
+ const ids=(rr,i)=>{const set=new Set();for(const r of rr){const x=r.values[i];if(!x||!String(x.v).trim())return null;const k=JSON.stringify([x.t,x.v]);if(set.has(k))return null;set.add(k)}return set};
+ A.cols.forEach((norm,i)=>{const l=ids(ar,i),r=ids(br,i);if(!l||!r)return;const overlap=[...l].filter(k=>r.has(k)).length;
+  const name=A.header[i].v,likely=/^(артикул|vin|вин|код|id|идентификатор|инн|табельный номер|номер заказа|номер документа|sku|article|product id|key)$/iu.test(name.trim());
+  out.push({name,overlap,old:l.size,new:r.size,likely});
+ });
+ out.sort((x,y)=>Number(y.likely)-Number(x.likely)||y.overlap-x.overlap||x.name.localeCompare(y.name,'ru'));
+ return out;
+}
+window.OfficeQA={process,hash,zipGuard,suggestKeys};
 })();
