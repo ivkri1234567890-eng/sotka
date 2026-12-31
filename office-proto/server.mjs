@@ -8,7 +8,7 @@ const ROOT=fileURLToPath(new URL('../',import.meta.url));
 const PORT=Number(process.env.PORT||8791);
 const URL_BASE='http://127.0.0.1:'+PORT;
 const staticFiles={
- '/':'office-proto/index.html','/style.css':'office-proto/style.css','/core.js':'office-proto/core.js','/app.js':'office-proto/app.js',
+ '/':'office-proto/index.html','/style.css':'office-proto/style.css','/core.js':'office-proto/core.js','/app.js':'office-proto/app.js','/spreadsheet-worker.js':'office-proto/spreadsheet-worker.js',
  '/vendor/jszip.js':'otchety/jszip.min.js','/vendor/xlsx.js':'otchety/xlsx.full.min.js',
  '/vendor/format.js':'pomoshnik/format.js','/vendor/pdf.js':'pomoshnik/pdf.min.js',
  '/vendor/pdf.worker.min.js':'pomoshnik/pdf.worker.min.js','/vendor/pdf-excel.js':'pomoshnik/pdf-excel.js',

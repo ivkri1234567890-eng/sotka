@@ -189,7 +189,7 @@ def main():
                 context=browser.new_context(viewport={'width':390 if mobile else 1366,'height':844 if mobile else 900},is_mobile=mobile,has_touch=mobile,accept_downloads=True)
                 page=context.new_page();errors=[];external=[]
                 page.on('pageerror',lambda e:errors.append(str(e)))
-                page.on('request',lambda r:external.append(r.url) if not r.url.startswith(BASE) and not r.url.startswith('blob:') else None)
+                context.on('request',lambda r:external.append(r.url) if not r.url.startswith(BASE) and not r.url.startswith('blob:') else None)
                 page.goto(BASE)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
                 for src in ['article.docx','media.docx']:
@@ -279,6 +279,30 @@ def main():
                 refuse(page,'pdf',[p/'rot.pdf'])
                 refuse(page,'pdf',[p/'wrap.pdf'],'перенос')
                 print('PASS PDF real multipage extraction exact, scanned/rotated refusal',mobile)
+                # Real dedicated worker under deterministic injected delay, explicitly terminate and repeat.
+                def slow_worker(route):
+                    response=route.fetch()
+                    body=response.text()+"\nconst originalHandler=self.onmessage;self.onmessage=e=>setTimeout(()=>originalHandler(e),2500);"
+                    route.fulfill(response=response,body=body)
+                context.route('**/spreadsheet-worker.js',slow_worker)
+                set_inputs(page,'merge',[p/'dir1'/'одинаковый.xlsx',p/'dir2'/'одинаковый.xlsx'])
+                with page.expect_event('worker',timeout=15000) as ev:page.locator('#run').click()
+                wk=ev.value;assert wk.url.endswith('/spreadsheet-worker.js'),wk.url
+                stopped=[];wk.on('close',lambda *_:stopped.append(True))
+                expect(page.locator('#cancelRun')).to_be_visible()
+                page.locator('#cancelRun').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'))
+                page.wait_for_timeout(2800)
+                assert stopped and not any(w.url.endswith('/spreadsheet-worker.js') for w in page.workers)
+                assert page.locator('#reviewPanel').is_hidden() and page.locator('#download').is_disabled() and page.locator('#run').is_enabled()
+                assert 'Обработка отменена' in page.locator('#status').inner_text()
+                context.unroute('**/spreadsheet-worker.js',slow_worker)
+                with page.expect_event('worker',timeout=15000) as ev2:page.locator('#run').click()
+                assert ev2.value.url.endswith('/spreadsheet-worker.js')
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                assert page.locator('#cancelRun').is_hidden();confirm(page);out=save(page,folder)
+                assert [(r[0],r[1]) for r in vals(out,'Свод')[1:]]==[('0001',0),('0002',11),('0003',-2),('0002',22),('0004',33)]
+                print('PASS real spreadsheet worker termination on cancel, no stale output after delay, repeat exact',mobile)
                 check_prepared(page,'word',[p/'article.docx']);confirm(page);page.locator('#files').set_input_files(str(p/'media.docx'))
                 assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled()
                 page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)

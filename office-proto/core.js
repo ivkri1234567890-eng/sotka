@@ -12,6 +12,7 @@ const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const headerNorm=v=>String(v).trim().normalize('NFC').toLocaleLowerCase('ru');
 const safeName=n=>String(n).replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,120)||'Документ';
 function assert(b,msg){if(!b)fail(msg)}
+function checkAbort(signal){if(signal?.aborted)throw signal.reason instanceof Error?signal.reason:Error('Обработка отменена.');}
 async function hash(bytes){const dg=await crypto.subtle.digest('SHA-256',bytes);return [...new Uint8Array(dg)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function signature(bytes){return bytes[0]===80&&bytes[1]===75}
 function zipGuard(bytes){
@@ -136,9 +137,9 @@ function tableFromRows(grid,source,offset=1){
 }
 // Independent ZIP/XML preflight before the workbook parser. An incorrect reported worksheet
 // dimension or bad CRC must not turn a partial parse into a supposedly complete result.
-async function verifyXlsxInput(file){
- zipGuard(file.bytes);
- const z=await JSZip.loadAsync(file.bytes,{checkCRC32:true});await verifyZipXml(z);
+async function verifyXlsxInput(file,signal){
+ checkAbort(signal);zipGuard(file.bytes);
+ const z=await JSZip.loadAsync(file.bytes,{checkCRC32:true});checkAbort(signal);await verifyZipXml(z);checkAbort(signal);
  const workbook=z.file('xl/workbook.xml');assert(workbook,'Нет обязательной части workbook.xml.');
  const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
  const wb=xml(await workbook.async('string'),'workbook.xml');
@@ -153,7 +154,7 @@ async function verifyXlsxInput(file){
   return {r,c};
  };
  for(const f of sheets){
-  const d=xml(await f.async('string'),f.name);
+  checkAbort(signal);const d=xml(await f.async('string'),f.name);
   assert(d.documentElement.namespaceURI===S,'Неподдерживаемый лист.');
   const range=d.getElementsByTagNameNS(S,'dimension')[0]?.getAttribute('ref');
   assert(range,'В листе отсутствует объявленный диапазон данных.');
@@ -240,17 +241,19 @@ function reconcile(files,settings){
  const bytes=makeBook([{name:'Расхождения',rows},{name:'Контроль',rows:check}]);
  return {bytes,name:'Сверка — проверено.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',report,preview:[{name:'Расхождения (первые 25 строк)',rows:rows.slice(0,26).map(r=>r.map(x=>x?.v??''))}],review:false};
 }
-async function pdf(files){
+async function pdf(files,signal){
+ checkAbort(signal);
  assert(files.length===1&&/\.pdf$/i.test(files[0].name),'Выберите один PDF с текстовым слоем.');
  const b=files[0].bytes;assert(new TextDecoder().decode(b.slice(0,5))==='%PDF-','Неверная сигнатура PDF.');
  pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdf.worker.min.js';
  const task=pdfjsLib.getDocument({data:b.slice(),isEvalSupported:false,disableFontFace:true,useSystemFonts:true,disableAutoFetch:true});task.onPassword=()=>{task.destroy().catch(()=>{})};
- try{
+ const cancel=()=>task.destroy().catch(()=>{});signal?.addEventListener('abort',cancel,{once:true});
+ try{checkAbort(signal);
   const doc=await task.promise;assert(doc.numPages>0&&doc.numPages<=10,'До 10 страниц в тестовом режиме.');
   const pages=[];let cells=0;
   const imageOps=new Set(Object.entries(pdfjsLib.OPS).filter(([k])=>/paint.*image/i.test(k)).map(([,v])=>v));
   for(let i=1;i<=doc.numPages;i++){
-   const page=await doc.getPage(i);
+   checkAbort(signal);const page=await doc.getPage(i);
    try{
     const ops=await page.getOperatorList();assert(!ops.fnArray.some(x=>imageOps.has(x)||x===pdfjsLib.OPS.paintImageMaskXObject),'Страница '+i+': в PDF есть изображение или скан. Строгий текстовый режим не даст неполный результат.');
     const vp=page.getViewport({scale:1}),content=await page.getTextContent({disableCombineTextItems:true}),p=PomPdfExcel.layout(content.items,vp,pdfjsLib.Util.transform);
@@ -265,28 +268,50 @@ async function pdf(files){
   assert(wb.SheetNames.length===pages.length+1,'Не все страницы вошли в XLSX.');
   pages.forEach((p,i)=>{const sheet=wb.Sheets['Стр '+(i+1)];assert(sheet,'Нет страницы в XLSX: '+(i+1));p.data.forEach((r,j)=>r.forEach((c,k)=>assert(same(c===''?null:str(c),cellAt(sheet,j,k)),'Ячейка страницы '+(i+1)+' не совпала с предпросмотром.')))});
   return {bytes,name:'PDF — таблицы.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',report:['Страниц '+pages.length+', ячеек '+cells+'.','Текстовый слой; выходные ячейки совпали с предпросмотром. Качество исходной таблицы не гарантируется.','Сверьте ВСЕ строки с исходным PDF перед тестовым подтверждением. OCR/изображения пока не поддержаны.'],preview:pages.map((p,i)=>({name:'Страница '+(i+1),rows:p.data})),review:true};
- }finally{await task.destroy().catch(()=>{})}
+ }finally{signal?.removeEventListener('abort',cancel);await task.destroy().catch(()=>{})}
 }
-async function loadInput(input){
+async function loadInput(input,signal){
  assert(Array.isArray(input)&&input.length>0&&input.length<=10,'Выберите от 1 до 10 файлов.');
- let total=0,files=[];for(const f of input){assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())})}return files;
+ let total=0,files=[];for(const f of input){checkAbort(signal);assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())});checkAbort(signal)}return files;
 }
-async function process(kind,input,settings){const files=await loadInput(input);
+// XLSX/CSV parsing, comparison, output generation and readback run in a dedicated
+// worker. The independent ZIP/XML preflight remains in the browser document for DOMParser.
+function workerJob(kind,files,settings,signal){
+ checkAbort(signal);assert(typeof Worker==='function','Этот браузер не поддерживает изолированную обработку таблиц.');
+ return new Promise((resolve,reject)=>{
+  let w,done=false,timer;
+  const finish=(fn,x)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(w)w.terminate();fn(x)};
+  const cancel=()=>finish(reject,signal?.reason instanceof Error?signal.reason:Error('Обработка отменена.'));
+  try{
+   w=new Worker('/spreadsheet-worker.js');signal?.addEventListener('abort',cancel,{once:true});
+   timer=setTimeout(()=>finish(reject,Error('Табличная обработка превысила лимит времени.')),42000);
+   w.onmessage=e=>{const d=e.data;if(!d||typeof d.ok!=='boolean')return finish(reject,Error('Некорректный ответ рабочего потока.'));if(d.ok)finish(resolve,d.result);else finish(reject,Error(d.error||'Ошибка обработки таблицы.'))};
+   w.onerror=e=>{e.preventDefault();finish(reject,Error('Не удалось выполнить изолированную обработку таблиц.'))};
+   w.onmessageerror=()=>finish(reject,Error('Не удалось прочитать результат рабочего потока.'));
+   if(signal?.aborted)return cancel();
+   w.postMessage({kind,files,settings},files.map(f=>f.bytes.buffer));
+  }catch(e){finish(reject,e)}
+ });
+}
+async function process(kind,input,settings,signal){
+ const files=await loadInput(input,signal);
  const inputHash=await hash(new TextEncoder().encode(JSON.stringify([kind,settings,await Promise.all(files.map(async f=>[f.name,await hash(f.bytes)]))])));
- let result;
- if(kind==='merge'||kind==='reconcile')for(const file of files)if(/\.xlsx$/i.test(file.name))await verifyXlsxInput(file);
- if(kind==='word')result=await word(files,settings);
- else if(kind==='merge')result=merge(files);
- else if(kind==='reconcile')result=reconcile(files,settings);
- else if(kind==='pdf')result=await pdf(files);
+ checkAbort(signal);let result;
+ if(kind==='merge'||kind==='reconcile'){
+  for(const f of files)if(/\.xlsx$/i.test(f.name))await verifyXlsxInput(f,signal);
+  result=await workerJob(kind,files,settings,signal);
+ }else if(kind==='word')result=await word(files,settings);
+ else if(kind==='pdf')result=await pdf(files,signal);
  else fail('Услуга ещё не включена.');
- result.inputHash=inputHash;result.outputHash=await hash(result.bytes);return result;
+ checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);checkAbort(signal);return result;
 }
-// Show only genuinely unique non-empty common columns. The human confirms their meaning.
-async function suggestKeys(input){
- const files=await loadInput(input);assert(files.length===2,'Загрузите старый и новый отчёты.');
- for(const f of files)if(/\.xlsx$/i.test(f.name))await verifyXlsxInput(f);
- const a=sheetsOf(files[0],0),b=sheetsOf(files[1],1);assert(a.length===1&&b.length===1,'Для подбора ключа нужен один лист в каждом файле.');
+async function suggestKeys(input,signal){
+ const files=await loadInput(input,signal);assert(files.length===2,'Загрузите старый и новый отчёты.');
+ for(const f of files)if(/\.xlsx$/i.test(f.name))await verifyXlsxInput(f,signal);
+ return workerJob('suggest',files,{},signal);
+}
+// Worker's synchronous compute stage, called only after the strict preflight.
+function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(files[1],1);assert(a.length===1&&b.length===1,'Для подбора ключа нужен один лист в каждом файле.');
  const A=a[0],B=b[0],ar=alignTable(A,A.cols),br=alignTable(B,A.cols),out=[];
  const ids=(rr,i)=>{const set=new Set();for(const r of rr){const x=r.values[i];if(!x||!String(x.v).trim())return null;const k=JSON.stringify([x.t,x.v]);if(set.has(k))return null;set.add(k)}return set};
  A.cols.forEach((norm,i)=>{const l=ids(ar,i),r=ids(br,i);if(!l||!r)return;const overlap=[...l].filter(k=>r.has(k)).length;
@@ -296,5 +321,6 @@ async function suggestKeys(input){
  out.sort((x,y)=>Number(y.likely)-Number(x.likely)||y.overlap-x.overlap||x.name.localeCompare(y.name,'ru'));
  return out;
 }
-window.OfficeQA={process,hash,zipGuard,suggestKeys};
+function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);fail('Неизвестная табличная операция.');}
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute};
 })();
