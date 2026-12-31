@@ -941,8 +941,8 @@ def main():
                     assert count['Оставлено']==len(unique) and count['Точные дубли']==len(duplicate) and count['Пустые строки']==len(blanks)
                     assert all(cell.data_type!='f' and cell.hyperlink is None for sh in wb for row in sh.iter_rows() for cell in row)
                     assert hashlib.sha256(src.read_bytes()).hexdigest()==before
-                    page.locator('#files').set_input_files(str(p/'audit-clean.xlsx'))
-                    assert page.locator('#dedupDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
+                    page.locator('#files').set_input_files(str(p/('dedup-mixed.xlsx' if f=='audit-clean.xlsx' else 'audit-clean.xlsx')))
+                    expect(page.locator('#dedupDownload')).to_be_hidden();expect(page.locator('#reviewPanel')).to_be_hidden()
                 for f in ['audit-oversize.xlsx','audit-formatted-key.xlsx','slides-hidden-row.xlsx','slides-hidden-col.xlsx','formula.xlsx','multi.xlsx','hidden.xlsx']:
                     set_inputs(page,'dedup',[p/f]);page.locator('#run').click()
                     expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
