@@ -455,6 +455,14 @@ function checkSheet(check,an,issues,S){
 /* ---------- интерфейс ---------- */
 // Каждый результат относится только к текущей конфигурации, включая изменения при расчёте.
 function resultGuard(){let revision=0;return {invalidate:()=>++revision,current:()=>revision,accept:token=>token===revision};}
+function uniqueInputName(name,names){
+ const used=new Set(names.map(s=>s.toLocaleLowerCase('ru')));
+ if(!used.has(name.toLocaleLowerCase('ru')))return name;
+ const dot=name.lastIndexOf('.'),stem=dot>0?name.slice(0,dot):name,ext=dot>0?name.slice(dot):'';
+ let i=2,candidate;
+ do{candidate=stem+' ('+(i++)+')'+ext;}while(used.has(candidate.toLocaleLowerCase('ru')));
+ return candidate;
+}
 function ui(){
  const $=id=>document.getElementById(id);
  if(!$('mgView'))return;
@@ -463,6 +471,7 @@ function ui(){
  const updateRun=()=>{$('mgRun').disabled=!an||running||reading>0;};
  const invalidate=(notice=true)=>{const had=!!res||running;guard.invalidate();res=null;$('mgResult').hidden=true;if(notice&&had)$('mgStatus').textContent='Настройки изменились. Нажмите «Объединить» ещё раз.';};
  const readWarnings=new Map();
+ const appendBook=(original,book,sourceLabel)=>{const name=uniqueInputName(original,items.map(x=>x.name));items.push({name,book,original,sourceLabel});};
  const view=$('obrazecView');
  const setMode=m=>{view.classList.toggle('mg-mode',m==='merge');$('segObrazec').setAttribute('aria-pressed',m!=='merge');$('segMerge').setAttribute('aria-pressed',m==='merge');};
  $('segObrazec').onclick=()=>setMode('obrazec');$('segMerge').onclick=()=>setMode('merge');
@@ -472,8 +481,17 @@ function ui(){
   for(const f of list){
    try{
     readWarnings.delete(f.name);
-    if(/\.zip$/i.test(f.name)){const z=await JSZip.loadAsync(await f.arrayBuffer());for(const e of Object.values(z.files)){if(e.dir||!/\.(xlsx|xlsm|xls|csv)$/i.test(e.name)||/(^|\/)(~\$|__MACOSX)/.test(e.name))continue;const n=e.name.split('/').pop();items=items.filter(x=>x.name!==n);items.push({name:n,book:R.readBook(n,await e.async('arraybuffer'))});}}
-    else{items=items.filter(x=>x.name!==f.name);items.push({name:f.name,book:R.readBook(f.name,await f.arrayBuffer())});}
+    if(/\.zip$/i.test(f.name)){
+     const z=await JSZip.loadAsync(await f.arrayBuffer());
+     for(const e of Object.values(z.files)){
+      if(e.dir||!/\.(xlsx|xlsm|xls|csv)$/i.test(e.name)||/(^|\/)(~\$|__MACOSX)/.test(e.name))continue;
+      const n=e.name.split('/').pop(),label=f.name+' / '+e.name;
+      readWarnings.delete(label);
+      try{appendBook(n,R.readBook(n,await e.async('arraybuffer')),label);}
+      catch(err){readWarnings.set(label,{level:'warn',text:'«'+label+'»: '+(err.message||err)});}
+     }
+    }
+    else{appendBook(f.name,R.readBook(f.name,await f.arrayBuffer()),f.name);}
    }catch(e){readWarnings.set(f.name,{level:'warn',text:'«'+f.name+'»: '+(e.message||e)});}
    await new Promise(r=>setTimeout(r));
   }
@@ -494,6 +512,7 @@ function ui(){
    const g=an&&an.groups[0];const part=g&&g.parts.find(p=>p.f===i);
    sm.textContent=(i===refIdx?'основа оформления · ':'')+(part?'строк: '+rowsOf(part.t,['data']).length:an?.contact?'· проверка по ключу при сборке':an?'не подходит к форме':'');
    d.append(b,sm);
+   if(it.sourceLabel&&it.sourceLabel!==it.name){const detail=document.createElement('small');detail.textContent=(it.original!==it.name?'Имя совпало с другим файлом — оба сохранены. ':'')+it.sourceLabel;d.append(detail);}
    const r=document.createElement('div');r.style.cssText='display:flex;gap:6px';
    if(i!==refIdx){const m=document.createElement('button');m.type='button';m.className='mini secondary';m.textContent='Сделать основой';m.onclick=()=>{refIdx=i;reanalyze();};r.append(m);}
    const x=document.createElement('button');x.type='button';x.className='mini secondary';x.textContent='✕';x.setAttribute('aria-label','Убрать файл');x.onclick=()=>{items.splice(i,1);if(refIdx>=items.length)refIdx=0;else if(i<refIdx)refIdx--;reanalyze();};r.append(x);
