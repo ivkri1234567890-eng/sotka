@@ -28,6 +28,14 @@ async function run(b,mobile){
     assert.equal(await pg.locator('.prow').count(),1);
     await pg.locator('.prow').getByRole('button',{name:'Открыть',exact:true}).click();await pg.locator('#w').waitFor();assert.deepEqual((await download(pg)).config,original.config);
     await pg.getByRole('button',{name:'Назад'}).click();await pg.getByTestId('cat-nightstand').waitFor();
+    if(mobile){
+      const rects=await pg.locator('.prow > button').evaluateAll(buttons=>buttons.map(b=>{const r=b.getBoundingClientRect();return {left:r.left,right:r.right,height:r.height};}));
+      assert.equal(rects.length,3);for(const r of rects){assert.ok(r.left>=0 && r.right<=390 && r.height>=44,JSON.stringify(rects));}
+      assert.ok(rects[0].right<=rects[1].left && rects[1].right<=rects[2].left,JSON.stringify(rects));
+      console.log(label,'three visible 44px project actions PASS');
+    }
+    const [homeJson]=await Promise.all([pg.waitForEvent('download'),pg.locator('.prow').getByRole('button',{name:'Сохранить файл проекта'}).click()]);
+    assert.deepEqual(JSON.parse(fs.readFileSync(await homeJson.path(),'utf8')).config,original.config);
     await pg.locator('.prow').getByRole('button',{name:'Удалить проект'}).click();await pg.getByRole('dialog').getByRole('button',{name:'Удалить',exact:true}).click();
     await pg.waitForFunction(()=>!document.querySelector('.prow'));
     await pg.evaluate(h=>{location.hash=h},hash);
