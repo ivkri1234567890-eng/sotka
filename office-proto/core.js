@@ -15,27 +15,73 @@ function assert(b,msg){if(!b)fail(msg)}
 function checkAbort(signal){if(signal?.aborted)throw signal.reason instanceof Error?signal.reason:Error('Обработка отменена.');}
 async function hash(bytes){const dg=await crypto.subtle.digest('SHA-256',bytes);return [...new Uint8Array(dg)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 function signature(bytes){return bytes[0]===80&&bytes[1]===75}
+const CRC_TABLE=Uint32Array.from({length:256},(_,n)=>{let c=n;for(let i=0;i<8;i++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);return c>>>0});
+const MAX_ZIP_PART=20*1024*1024,MAX_ZIP_TOTAL=40*1024*1024;
 function zipGuard(bytes){
- assert(bytes.length<=MAX&&signature(bytes),'Не ZIP-контейнер DOCX/XLSX или превышен лимит 10 МБ.');
+ assert(bytes.length>=22&&bytes.length<=MAX&&signature(bytes),'Не ZIP-контейнер DOCX/XLSX или превышен лимит 10 МБ.');
  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
- let e=-1;for(let p=bytes.length-22;p>=Math.max(0,bytes.length-65557);p--){if(v.getUint32(p,true)===0x06054b50&&p+22+v.getUint16(p+20,true)===bytes.length){e=p;break}}
+ const u16=o=>v.getUint16(o,true),u32=o=>v.getUint32(o,true);
+ let e=-1;for(let p=bytes.length-22;p>=Math.max(0,bytes.length-65557);p--){if(u32(p)===0x06054b50&&p+22+u16(p+20)===bytes.length){e=p;break}}
  assert(e>=0,'Повреждён ZIP: нет окончания каталога.');
- let n=v.getUint16(e+10,true),size=v.getUint32(e+12,true),p=v.getUint32(e+16,true);assert(n>0&&n<=512&&p+size===e&&v.getUint16(e+4,true)===0&&v.getUint16(e+6,true)===0,'ZIP64, многотомный или слишком сложный архив не поддержан.');
- let un=0;const seen=new Set();
+ const n=u16(e+10),size=u32(e+12),cd=u32(e+16);let p=cd;
+ assert(n>0&&n<=512&&u16(e+8)===n&&p+size===e&&u16(e+4)===0&&u16(e+6)===0,'ZIP64, многотомный или слишком сложный архив не поддержан.');
+ const parts=[],seen=new Set();let un=0;
+ function extraFields(start,len){let a=start,end=start+len;while(a<end){assert(a+4<=end,'Повреждены дополнительные поля ZIP.');const id=u16(a),l=u16(a+2);assert(id!==1&&id!==0x7075,'ZIP64 или альтернативное имя ZIP-части не поддерживается.');a+=4+l;assert(a<=end,'Повреждены дополнительные поля ZIP.');}}
  for(let i=0;i<n;i++){
-  assert(p+46<=e&&v.getUint32(p,true)===0x02014b50,'Повреждён каталог ZIP.');
-  const flags=v.getUint16(p+8,true),method=v.getUint16(p+10,true),compressed=v.getUint32(p+20,true),unc=v.getUint32(p+24,true),nameLen=v.getUint16(p+28,true),extra=v.getUint16(p+30,true),comment=v.getUint16(p+32,true),offset=v.getUint32(p+42,true);
+  assert(p+46<=e&&u32(p)===0x02014b50,'Повреждён каталог ZIP.');
+  const flags=u16(p+8),method=u16(p+10),crc=u32(p+16),compressed=u32(p+20),unc=u32(p+24),nameLen=u16(p+28),extra=u16(p+30),comment=u16(p+32),offset=u32(p+42);
   const end=p+46+nameLen+extra+comment;
-  assert(end<=e&&offset+30<=e&&(flags&1)===0&&[0,8].includes(method),'Зашифрованный или некорректный архив.');
-  assert(v.getUint32(offset,true)===0x04034b50,'Повреждён заголовок ZIP.');
-  const start=offset+30+v.getUint16(offset+26,true)+v.getUint16(offset+28,true);
-  assert(start+compressed<=v.getUint32(e+16,true),'Некорректный размер ZIP-части.');
-  const name=new TextDecoder('utf-8',{fatal:true}).decode(bytes.slice(p+46,p+46+nameLen));
-  assert(name&&!name.startsWith('/')&&!name.includes('\\')&&!name.split('/').includes('..')&&!seen.has(name),'Небезопасное или повторное имя части ZIP.');
-  seen.add(name);un+=unc;assert(unc<=20*1024*1024&&un<=40*1024*1024,'Архив слишком велик после распаковки.');
-  p=end;
- }assert(p===e,'Несогласованный ZIP-каталог.');
- return seen;
+  assert(end<=e&&offset+30<=cd&&u16(p+34)===0&&(flags&~0x080e)===0&&[0,8].includes(method),'Зашифрованный или некорректный архив.');
+  assert(u32(offset)===0x04034b50,'Повреждён локальный заголовок ZIP.');
+  const localNameLen=u16(offset+26),localExtra=u16(offset+28),start=offset+30+localNameLen+localExtra;
+  assert(start<=cd&&start+compressed<=cd,'Некорректный размер ZIP-части.');
+  assert(u16(offset+6)===flags&&u16(offset+8)===method&&localNameLen===nameLen,'Локальный заголовок ZIP не совпадает с каталогом.');
+  const nameBytes=bytes.subarray(p+46,p+46+nameLen),localName=bytes.subarray(offset+30,offset+30+localNameLen);
+  assert(nameBytes.every((x,j)=>x===localName[j]),'Локальное имя ZIP не совпадает с каталогом.');
+  extraFields(p+46+nameLen,extra);extraFields(offset+30+localNameLen,localExtra);
+  const name=new TextDecoder('utf-8',{fatal:true}).decode(nameBytes),normalized=name.normalize('NFC').toLowerCase(),segments=name.replace(/\/$/,'').split('/');
+  assert(name&&!name.startsWith('/')&&!/[\x00-\x1f\\:]/.test(name)&&segments.every(x=>x&&x!=='.'&&x!=='..')&&!seen.has(normalized),'Небезопасное или повторное имя части ZIP.');
+  seen.add(normalized);
+  let stop=start+compressed;
+  if(flags&8){
+   assert([0,crc].includes(u32(offset+14))&&[0,compressed].includes(u32(offset+18))&&[0,unc].includes(u32(offset+22)),'Локальные размеры ZIP не совпадают с каталогом.');
+   assert(stop+12<=cd,'Нет дескриптора данных ZIP.');if(u32(stop)===0x08074b50)stop+=4;
+   assert(stop+12<=cd&&u32(stop)===crc&&u32(stop+4)===compressed&&u32(stop+8)===unc,'Дескриптор данных ZIP не совпадает с каталогом.');stop+=12;
+  }else assert(u32(offset+14)===crc&&u32(offset+18)===compressed&&u32(offset+22)===unc,'Локальные CRC/размеры ZIP не совпадают с каталогом.');
+  assert(method!==0||compressed===unc,'Размер несжатой ZIP-части не совпадает.');
+  assert(!name.endsWith('/')||unc===0,'Каталог ZIP содержит данные.');
+  un+=unc;assert(unc<=MAX_ZIP_PART&&un<=MAX_ZIP_TOTAL,'Архив слишком велик после распаковки.');
+  parts.push({name,method,crc,compressed,unc,offset,start,stop});p=end;
+ }
+ assert(p===e,'Несогласованный ZIP-каталог.');
+ // No two parts may claim the same bytes, gaps or unlisted payload are refused.
+ let end=0;for(const x of parts.slice().sort((a,b)=>a.offset-b.offset)){assert(x.offset===end,'Перекрытие или непроверенный участок локальных ZIP-частей.');end=x.stop;}
+ assert(end===cd,'Непроверенный участок перед ZIP-каталогом.');
+ return parts;
+}
+async function verifyActualZip(bytes,signal){
+ const parts=zipGuard(bytes);let total=0;
+ for(const x of parts){
+  checkAbort(signal);let length=0,crc=0xffffffff;
+  function consume(chunk){
+   checkAbort(signal);length+=chunk.byteLength;total+=chunk.byteLength;
+   assert(length<=x.unc&&length<=MAX_ZIP_PART&&total<=MAX_ZIP_TOTAL,'Фактическая распаковка ZIP превышает заявленный размер или безопасный лимит.');
+   for(const b of chunk)crc=CRC_TABLE[(crc^b)&255]^(crc>>>8);
+  }
+  const input=bytes.subarray(x.start,x.start+x.compressed);
+  if(x.method===0){for(let i=0;i<input.length;i+=65536)consume(input.subarray(i,i+65536));}
+  else{
+   assert(typeof DecompressionStream==='function','Браузер не поддерживает проверку фактической распаковки ZIP.');
+   let stream;try{stream=new DecompressionStream('deflate-raw')}catch{fail('Браузер не поддерживает безопасную проверку deflate ZIP.');}
+   const reader=new Blob([input]).stream().pipeThrough(stream).getReader();
+   const abort=()=>{reader.cancel().catch(()=>{});};signal?.addEventListener('abort',abort,{once:true});
+   try{
+    while(true){checkAbort(signal);let r;try{r=await reader.read()}catch(e){checkAbort(signal);fail('Повреждён поток распаковки ZIP.');}if(r.done)break;consume(r.value);}
+   }finally{signal?.removeEventListener('abort',abort);await reader.cancel().catch(()=>{});reader.releaseLock();}
+  }
+  checkAbort(signal);assert(length===x.unc&&((crc^0xffffffff)>>>0)===x.crc,'Фактическая длина или CRC ZIP не совпали с каталогом.');
+ }
+ return parts.length;
 }
 function xml(s,label){const d=new DOMParser().parseFromString(s,'application/xml');assert(!d.getElementsByTagNameNS('*','parsererror').length,'Некорректный XML: '+label);return d}
 async function verifyZipXml(z){for(const f of Object.values(z.files)){if(!f.dir&&/\.(xml|rels)$/i.test(f.name))xml(await f.async('string'),f.name)}}
@@ -49,7 +95,7 @@ function canonical(n,skip){
 // Read-only, label-based diagnostic for a single verified journal, not a formatter.
 async function journalDiagnostic(files,signal){
  assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите один DOCX для диагностики.');
- const {bytes}=files[0];checkAbort(signal);zipGuard(bytes);const z=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(z);checkAbort(signal);
+ const {bytes}=files[0];await verifyActualZip(bytes,signal);const z=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(z);checkAbort(signal);
  assert(z.file('word/document.xml')&&z.file('[Content_Types].xml'),'Нет обязательных частей DOCX.');
  assert(!Object.keys(z.files).some(x=>/vbaProject|word\/embeddings\/|_xmlsignatures\//i.test(x)),'Документ с макросами, встроенными объектами или подписью не поддерживается.');
  const doc=xml(await z.file('word/document.xml').async('string'),'document.xml');
@@ -120,10 +166,10 @@ async function journalDiagnostic(files,signal){
  return {bytes:out,name:'Вестник НГЛУ — диагностика.txt',mime:'text/plain;charset=utf-8',report,preview:[],diagnostic:true};
 }
 
-async function word(files,settings){
+async function word(files,settings,signal){
  assert(['vak','gost732'].includes(settings?.profile),'Неподдерживаемый профиль Word. Выберите явно доступный типовой профиль; требования другого журнала не подставляются автоматически.');
  assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите ровно один DOCX с готовым текстом.');
- const {bytes}=files[0];zipGuard(bytes);const old=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(old);
+ const {bytes}=files[0];await verifyActualZip(bytes,signal);const old=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(old);
  assert(old.file('word/document.xml')&&old.file('word/_rels/document.xml.rels')&&old.file('[Content_Types].xml'),'Нет обязательных частей DOCX.');
  assert(!Object.keys(old.files).some(x=>/vbaProject|word\/embeddings\/|_xmlsignatures\//i.test(x)),'Документ с макросами, встроенными объектами или цифровой подписью не поддерживается.');
  const doc=xml(await old.file('word/document.xml').async('string'),'document.xml');
@@ -213,7 +259,7 @@ function tableFromRows(grid,source,offset=1){
 // Independent ZIP/XML preflight before the workbook parser. An incorrect reported worksheet
 // dimension or bad CRC must not turn a partial parse into a supposedly complete result.
 async function verifyXlsxInput(file,signal){
- checkAbort(signal);zipGuard(file.bytes);
+ await verifyActualZip(file.bytes,signal);
  const z=await JSZip.loadAsync(file.bytes,{checkCRC32:true});checkAbort(signal);await verifyZipXml(z);checkAbort(signal);
  const workbook=z.file('xl/workbook.xml');assert(workbook,'Нет обязательной части workbook.xml.');
  const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
@@ -571,7 +617,7 @@ async function process(kind,input,settings,signal){
  if(kind==='merge'||kind==='reconcile'){
   for(const f of files)if(/\.xlsx$/i.test(f.name))await verifyXlsxInput(f,signal);
   result=await workerJob(kind,files,settings,signal);
- }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):await word(files,settings);
+ }else if(kind==='word')result=settings?.profile==='lunn-diagnostic'?await journalDiagnostic(files,signal):await word(files,settings,signal);
  else if(kind==='pdf')result=await pdf(files,signal);
  else if(kind==='ocr')result=await ocr(files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
