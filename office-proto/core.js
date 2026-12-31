@@ -83,8 +83,63 @@ async function verifyActualZip(bytes,signal){
  }
  return parts.length;
 }
-function xml(s,label){const d=new DOMParser().parseFromString(s,'application/xml');assert(!d.getElementsByTagNameNS('*','parsererror').length,'Некорректный XML: '+label);return d}
+function xml(s,label){assert(!/<!\s*(?:DOCTYPE|ENTITY)\b/i.test(s),'DTD/ENTITY XML не поддерживаются.');const d=new DOMParser().parseFromString(s,'application/xml');assert(!d.getElementsByTagNameNS('*','parsererror').length,'Некорректный XML: '+label);return d}
 async function verifyZipXml(z){for(const f of Object.values(z.files)){if(!f.dir&&/\.(xml|rels)$/i.test(f.name))xml(await f.async('string'),f.name)}}
+
+const REL_NS='http://schemas.openxmlformats.org/package/2006/relationships';
+const HYPERLINK_TYPES=new Set(['http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink','http://purl.oclc.org/ooxml/officeDocument/relationships/hyperlink']);
+async function verifyWordSafety(z,signal){
+ const forbidden=/vbaProject|word\/embeddings\/|(?:^|\/)activeX\/|(?:^|\/)webextensions\/|(?:^|\/)customUI\/|_xmlsignatures\//i;
+ assert(!Object.keys(z.files).some(x=>forbidden.test(x)),'Документ содержит активные компоненты или подпись, не поддерживаемые в QA.');
+ const ct=z.file('[Content_Types].xml');assert(ct,'Нет типов содержимого DOCX.');
+ const ctd=xml(await ct.async('string'),'Content_Types.xml');
+ assert(!Array.from(ctd.documentElement.children).some(n=>/macroEnabled|vbaProject|activeX|oleObject/i.test(n.getAttribute('ContentType')||'')),'DOCX содержит тип активного компонента.');
+ const safeField=instr=>/^(?:PAGE|NUMPAGES|SECTIONPAGES)(?:\s+\\\*\s+(?:MERGEFORMAT|Arabic|ROMAN))?$/i.test(instr.trim());
+ for(const f of Object.values(z.files)){
+  if(f.dir)continue;checkAbort(signal);
+  if(/\.rels$/i.test(f.name)){
+   const d=xml(await f.async('string'),f.name);const root=d.documentElement;
+   assert(root.namespaceURI===REL_NS&&root.localName==='Relationships','Некорректная часть связей DOCX.');
+   const seen=new Set();
+   for(const rel of root.children){
+    assert(rel.namespaceURI===REL_NS&&rel.localName==='Relationship','Неизвестный тип XML связи DOCX.');
+    const id=rel.getAttribute('Id'),mode=rel.getAttribute('TargetMode'),target=rel.getAttribute('Target'),type=rel.getAttribute('Type');
+    assert(id&&!seen.has(id)&&target&&type&&target===target.trim()&&!/[\x00-\x20\\]/.test(target),'Некорректная связь DOCX.');seen.add(id);
+    assert(mode===null||mode==='Internal'||mode==='External','Неизвестный режим связи DOCX.');
+    if(mode==='External'){
+     assert(HYPERLINK_TYPES.has(type),'Внешняя активная связь DOCX: вложенный шаблон, изображение, объект или другой внешний ресурс. Оформление остановлено.');
+     let u;try{u=new URL(target)}catch{fail('Небезопасный адрес гиперссылки DOCX.');}
+     assert(['https:','http:','mailto:'].includes(u.protocol)&&!u.username&&!u.password,'Небезопасный адрес гиперссылки DOCX.');
+    }else assert(!/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(target),'Внешний адрес скрыт в локальной связи DOCX.');
+   }
+  }
+  if(/^word\/.*\.xml$/i.test(f.name)){
+   const d=xml(await f.async('string'),f.name);let active=null;
+   for(const n of d.getElementsByTagName('*')){
+    if(n.localName==='OLEObject')fail('Встроенный активный объект Word.');
+    if(n.namespaceURI!==W)continue;
+    assert(!['attachedTemplate','object','control','altChunk','subDoc','delInstrText'].includes(n.localName),'Активный элемент Word не поддержан: '+n.localName+'.');
+    if(n.localName==='fldSimple'){
+     assert(!active&&safeField(n.getAttributeNS(W,'instr')||''),'Поле Word не поддержано: разрешены только простые поля номеров страниц.');
+    }else if(n.localName==='fldChar'){
+     const type=n.getAttributeNS(W,'fldCharType');
+     if(type==='begin'){assert(active===null,'Вложенное поле Word не поддержано.');active={code:'',separated:false};}
+     else if(type==='separate'){
+      assert(active&&!active.separated&&safeField(active.code),'Активная или неподдерживаемая инструкция поля Word.');active.separated=true;
+     }else if(type==='end'){
+      assert(active&&safeField(active.code),'Активная или неподдерживаемая инструкция поля Word.');active=null;
+     }else fail('Неподдерживаемый тип поля Word.');
+    }else if(n.localName==='instrText'){
+     assert(active&&!active.separated,'Инструкция поля Word вне допустимой структуры.');active.code+=n.textContent;
+     assert(active.code.length<=256,'Слишком длинная инструкция поля Word.');
+    }
+   }
+   assert(active===null,'Незакрытое поле Word.');
+  }
+ }
+ checkAbort(signal);
+}
+
 function canonical(n,skip){
  if(n.nodeType===3||n.nodeType===4)return ['text',n.nodeValue];
  if(n.nodeType!==1)return null;
@@ -95,7 +150,7 @@ function canonical(n,skip){
 // Read-only, label-based diagnostic for a single verified journal, not a formatter.
 async function journalDiagnostic(files,signal){
  assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите один DOCX для диагностики.');
- const {bytes}=files[0];await verifyActualZip(bytes,signal);const z=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(z);checkAbort(signal);
+ const {bytes}=files[0];await verifyActualZip(bytes,signal);const z=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(z);await verifyWordSafety(z,signal);checkAbort(signal);
  assert(z.file('word/document.xml')&&z.file('[Content_Types].xml'),'Нет обязательных частей DOCX.');
  assert(!Object.keys(z.files).some(x=>/vbaProject|word\/embeddings\/|_xmlsignatures\//i.test(x)),'Документ с макросами, встроенными объектами или подписью не поддерживается.');
  const doc=xml(await z.file('word/document.xml').async('string'),'document.xml');
@@ -169,7 +224,7 @@ async function journalDiagnostic(files,signal){
 async function word(files,settings,signal){
  assert(['vak','gost732'].includes(settings?.profile),'Неподдерживаемый профиль Word. Выберите явно доступный типовой профиль; требования другого журнала не подставляются автоматически.');
  assert(files.length===1&&/\.docx$/i.test(files[0].name),'Выберите ровно один DOCX с готовым текстом.');
- const {bytes}=files[0];await verifyActualZip(bytes,signal);const old=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(old);
+ const {bytes}=files[0];await verifyActualZip(bytes,signal);const old=await JSZip.loadAsync(bytes,{checkCRC32:true});await verifyZipXml(old);await verifyWordSafety(old,signal);
  assert(old.file('word/document.xml')&&old.file('word/_rels/document.xml.rels')&&old.file('[Content_Types].xml'),'Нет обязательных частей DOCX.');
  assert(!Object.keys(old.files).some(x=>/vbaProject|word\/embeddings\/|_xmlsignatures\//i.test(x)),'Документ с макросами, встроенными объектами или цифровой подписью не поддерживается.');
  const doc=xml(await old.file('word/document.xml').async('string'),'document.xml');
@@ -180,7 +235,7 @@ async function word(files,settings,signal){
  const key=settings.profile;
  const p={...PomFormat.PRESETS[key],captions:'keep',refStyle:'keep',upperStructural:false,dropEmpty:false,noFirstNum:false,pageNum:'none',preserveText:true};
  const result=await PomFormat.formatDocx(bytes,p);
- const z=await JSZip.loadAsync(result.bytes,{checkCRC32:true});await verifyZipXml(z);
+ const z=await JSZip.loadAsync(result.bytes,{checkCRC32:true});await verifyZipXml(z);await verifyWordSafety(z,signal);
  const newDoc=xml(await z.file('word/document.xml').async('string'),'result.xml');
  assert(same(canonical(doc.documentElement,true),canonical(newDoc.documentElement,true)),'Проверка сохранности: изменились текст/структура/объекты. Выгрузка остановлена.');
  const oldParts=Object.values(old.files).filter(f=>!f.dir).map(f=>f.name).sort(),newParts=Object.values(z.files).filter(f=>!f.dir).map(f=>f.name).sort();

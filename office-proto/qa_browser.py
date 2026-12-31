@@ -68,6 +68,38 @@ def fixtures(p):
         d.save(path)
     journal(p/'journal.docx');journal(p/'journal-missing.docx',missing=True,wrong=True)
 
+
+    # Word active content fixtures, never rendered by Word: inert test-only URLs and field codes.
+    WREL='http://schemas.openxmlformats.org/officeDocument/2006/relationships/'
+    def hyper(doc,target):
+        para=doc.add_paragraph('Источник: ')
+        rid=doc.part.relate_to(target,WREL+'hyperlink',is_external=True)
+        a=OxmlElement('w:hyperlink');a.set('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id',rid)
+        r=OxmlElement('w:r');t=OxmlElement('w:t');t.text='Учебная ссылка';r.append(t);a.append(r);para._p.append(a)
+    def field(para,parts):
+        def marker(typ):
+            r=OxmlElement('w:r');fc=OxmlElement('w:fldChar');fc.set('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}fldCharType',typ);r.append(fc);para._p.append(r)
+        marker('begin')
+        for part in parts:
+            r=OxmlElement('w:r');f=OxmlElement('w:instrText');f.set('{http://www.w3.org/XML/1998/namespace}space','preserve');f.text=part;r.append(f);para._p.append(r)
+        marker('separate');para.add_run('1');marker('end')
+    d=Document();d.add_paragraph('Нейтральный готовый текст.');hyper(d,'https://example.invalid/qa-source')
+    field(d.sections[0].header.paragraphs[0],[' PA','GE '])
+    d.save(p/'safe-link-page.docx')
+    d=Document();d.add_paragraph('Текст');d.part.relate_to('https://example.invalid/image.png',WREL+'image',is_external=True);d.save(p/'unsafe-image.docx')
+    d=Document();d.add_paragraph('Текст');sp=d.settings.part;rid=sp.relate_to('https://example.invalid/template.dotx',WREL+'attachedTemplate',is_external=True)
+    tag=OxmlElement('w:attachedTemplate');tag.set('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id',rid);d.settings.element.append(tag);d.save(p/'unsafe-template.docx')
+    d=Document();d.add_paragraph('Текст');hyper(d,'javascript:demo');d.save(p/'unsafe-link.docx')
+    d=Document();field(d.add_paragraph(),['INCLUDE','PICTURE https://example.invalid/a.png']);d.save(p/'unsafe-split-field.docx')
+    d=Document();d.add_paragraph('Текст');field(d.sections[0].header.paragraphs[0],['DDE','AUTO DEMO']);d.save(p/'unsafe-header-field.docx')
+    d=Document();para=d.add_paragraph('Текст');f=OxmlElement('w:fldSimple');f.set('{http://schemas.openxmlformats.org/wordprocessingml/2006/main}instr','INCLUDETEXT https://example.invalid/dummy');para._p.append(f);d.save(p/'unsafe-simple-field.docx')
+    with zipfile.ZipFile(p/'article.docx') as a,zipfile.ZipFile(p/'unsafe-dtd.docx','w',zipfile.ZIP_DEFLATED) as b:
+        for n in a.namelist():
+            raw=a.read(n)
+            if n=='word/document.xml':
+                end=raw.find(b'?>')+2;raw=raw[:end]+b'<!DOCTYPE w:document [<!ENTITY demo "demo">]>'+raw[end:]
+            b.writestr(n,raw)
+
     (p/'bad.docx').write_bytes(b'not docx')
     def xlsx(path,rows,hidden=False,extra=False):
         w=Workbook();s=w.active;s.title='Данные';[s.append(r) for r in rows]
@@ -444,6 +476,20 @@ def main():
                 page.locator('#profile').select_option('vak')
                 batch_refuse(page,p/'reference.xlsx',[p/'lie-form.xlsx'],reason='Фактическая распаковка')
                 print('PASS bounded real ZIP deflate, local/central consistency, descriptor CRC, valid descriptor archives, forged actual size rejected for Word/diagnostic/merge/batch',mobile)
+
+                # Basic hyperlinks and split PAGE field preserved without any external request.
+                out=run(page,'word',[p/'safe-link-page.docx'],folder)
+                with zipfile.ZipFile(p/'safe-link-page.docx') as a,zipfile.ZipFile(out) as b:
+                    assert a.read('word/_rels/document.xml.rels')==b.read('word/_rels/document.xml.rels')
+                    assert a.read('word/header1.xml')==b.read('word/header1.xml')
+                for bad,why in [('unsafe-image.docx','Внешняя активная связь'),('unsafe-template.docx','Внешняя активная связь'),('unsafe-link.docx','Небезопасный адрес'),('unsafe-split-field.docx','инструкция поля'),('unsafe-header-field.docx','инструкция поля'),('unsafe-simple-field.docx','Поле Word не поддержано'),('unsafe-dtd.docx','DTD/ENTITY')]:
+                    refuse(page,'word',[p/bad],why)
+                page.locator('[data-kind=word]').click();page.locator('#profile').select_option('lunn-diagnostic');page.locator('#files').set_input_files(str(p/'unsafe-template.docx'));page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*Внешняя активная связь'),timeout=45000)
+                assert page.locator('#reviewPanel').is_hidden()
+                page.locator('#profile').select_option('vak')
+                print('PASS Word active relationship/field/DTD refusals, external HTTPS hyperlink and PAGE preserved, journal no bypass, no network',mobile)
+
 
                 print('PASS unknown, missing, unsupported Word profile fail closed before checkout',mobile)
                 print('PASS Word 3 real DOCX runs, text/table/math/media preserved, profiles and corrupt refusal',mobile)
