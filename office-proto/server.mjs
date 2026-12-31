@@ -1,6 +1,7 @@
 // Local-only QA server. This is not a payment provider; no customer files or money.
 import http from 'node:http';
 import {readFile} from 'node:fs/promises';
+import {existsSync,realpathSync,lstatSync,readFileSync,openSync,writeFileSync,fsyncSync,closeSync,renameSync,unlinkSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
@@ -23,6 +24,50 @@ const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&tokenPattern.test(a)&&
 const send=(res,status,payload)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(payload));};
 async function readJson(req){let buf='';for await(const chunk of req){buf+=chunk;if(buf.length>4096)throw Error('payload too large')}return JSON.parse(buf);}
 function purge(){const now=Date.now();for(const [id,j] of jobs)if(j.expires<=now){jobs.delete(id);intents.delete(j.intent)}}
+
+const STATE_DIR=process.env.OFFICE_QA_STATE_DIR||'';
+let statePath=null;
+function exactKeys(o,expected){return o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).sort().join(',')===expected.slice().sort().join(',')}
+const jobFields=['intent','secret','kind','inputHash','outputHash','price','state','expires'];
+function loadState(){
+ if(!STATE_DIR)return;
+ if(!path.isAbsolute(STATE_DIR))throw Error('QA state directory must be absolute.');
+ const dir=realpathSync(STATE_DIR);if(!lstatSync(dir).isDirectory())throw Error('QA state directory not valid.');
+ statePath=path.join(dir,'office-test-orders-'+PORT+'.json');
+ if(!existsSync(statePath))return;
+ const st=lstatSync(statePath);if(!st.isFile()||st.size>1024*1024)throw Error('Invalid TEST state file.');
+ const obj=JSON.parse(readFileSync(statePath,'utf8'));
+ if(!exactKeys(obj,['version','mode','records'])||obj.version!==1||obj.mode!=='TEST_ONLY'||!Array.isArray(obj.records)||obj.records.length>MAX_TEST_RECORDS)throw Error('Invalid TEST state.');
+ const now=Date.now(),ids=new Set(),seen=new Set();
+ for(const entry of obj.records){
+  if(!Array.isArray(entry)||entry.length!==2)throw Error('Invalid TEST record.');
+  const [id,j]=entry;
+  if(typeof id!=='string'||!tokenPattern.test(id)||ids.has(id)||!exactKeys(j,j?.state==='paid'?[...jobFields,'receipt']:jobFields))throw Error('Invalid TEST record.');
+  if(typeof j.intent!=='string'||!tokenPattern.test(j.intent)||seen.has(j.intent)||typeof j.secret!=='string'||!tokenPattern.test(j.secret)||!Object.hasOwn(kinds,j.kind)||j.price!==kinds[j.kind]||typeof j.inputHash!=='string'||!sha.test(j.inputHash)||typeof j.outputHash!=='string'||!sha.test(j.outputHash)||!['prepared','paid','cancelled'].includes(j.state)||!Number.isSafeInteger(j.expires)||j.expires<=0||j.expires>now+16*60*1000||j.state==='paid'&&(typeof j.receipt!=='string'||!tokenPattern.test(j.receipt)))throw Error('Invalid TEST record.');
+  ids.add(id);seen.add(j.intent);
+  if(j.expires>now){jobs.set(id,j);intents.set(j.intent,id);}
+ }
+ if([...jobs.values()].filter(j=>j.state==='prepared').length>MAX_PENDING)throw Error('Invalid pending TEST count.');
+}
+function persist(next){
+ if(!statePath)return;
+ const data=JSON.stringify({version:1,mode:'TEST_ONLY',records:[...next]});
+ if(Buffer.byteLength(data)>1024*1024)throw Error('TEST state limit exceeded.');
+ const tmp=statePath+'.'+process.pid+'.'+token()+'.tmp';let fd=null;
+ try{
+  fd=openSync(tmp,'wx',0o600);writeFileSync(fd,data,'utf8');fsyncSync(fd);closeSync(fd);fd=null;
+  renameSync(tmp,statePath);
+ }catch(e){if(fd!==null)try{closeSync(fd)}catch{};try{unlinkSync(tmp)}catch{};throw e;}
+}
+// Only after the complete state is written and renamed do we change in-memory state or reply success.
+// A failed write keeps the prior job and its intent; same process/port has a single synchronous commit.
+function commitJob(id,j){
+ const next=new Map(jobs);next.set(id,j);
+ try{persist(next)}catch(e){return false;}
+ jobs.set(id,j);intents.set(j.intent,id);return true;
+}
+try{loadState()}catch{console.error('QA TEST state invalid or inaccessible. Server refused startup.');process.exit(2);}
+
 const s=http.createServer(async(req,res)=>{
  res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');
  res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
@@ -36,7 +81,7 @@ const s=http.createServer(async(req,res)=>{
  try{
  const b=await readJson(req);purge();
  if(u.pathname==='/api/prepare'){
-  if(!Object.hasOwn(kinds,b.kind)||!tokenPattern.test(b.intent)||!sha.test(b.inputHash)||!sha.test(b.outputHash)||b.reviewed!==true||b.price!==kinds[b.kind])return send(res,400,{error:'Сценарий, контрольные суммы, цена или проверка не совпали'});
+  if(typeof b.kind!=='string'||!Object.hasOwn(kinds,b.kind)||typeof b.intent!=='string'||!tokenPattern.test(b.intent)||typeof b.inputHash!=='string'||!sha.test(b.inputHash)||typeof b.outputHash!=='string'||!sha.test(b.outputHash)||b.reviewed!==true||b.price!==kinds[b.kind])return send(res,400,{error:'Сценарий, контрольные суммы, цена или проверка не совпали'});
   const priorId=intents.get(b.intent),prior=jobs.get(priorId);
   if(prior){
    if(prior.kind!==b.kind||prior.inputHash!==b.inputHash||prior.outputHash!==b.outputHash||prior.price!==b.price)return send(res,409,{error:'Нельзя использовать ID запроса с другим файлом или ценой'});
@@ -45,19 +90,19 @@ const s=http.createServer(async(req,res)=>{
   }
   if(jobs.size>=MAX_TEST_RECORDS||[...jobs.values()].filter(j=>j.state==='prepared').length>=MAX_PENDING)return send(res,429,{error:'Лимит незавершённых или сохранённых TEST-заказов. Попробуйте после истечения'});
   const id=token(), secret=token();
-  jobs.set(id,{intent:b.intent,secret,kind:b.kind,inputHash:b.inputHash,outputHash:b.outputHash,price:kinds[b.kind],state:'prepared',expires:Date.now()+15*60*1000});intents.set(b.intent,id);
+  if(!commitJob(id,{intent:b.intent,secret,kind:b.kind,inputHash:b.inputHash,outputHash:b.outputHash,price:kinds[b.kind],state:'prepared',expires:Date.now()+15*60*1000}))return send(res,503,{error:'TEST-заказ не записан; повторите тот же запрос.'});
   return send(res,201,{id,secret,price:kinds[b.kind],mode:'TEST_ONLY',state:'prepared'});
  }
- const j=jobs.get(b.id);
+ let j=jobs.get(b.id);
  if(!j||!eq(b.secret,j.secret))return send(res,404,{error:'Заказ не найден или истёк'});
  if(u.pathname==='/api/cancel'){
   if(j.state==='paid')return send(res,409,{error:'Подтверждённый тестовый заказ нельзя отменить таким способом'});
-  j.state='cancelled';return send(res,200,{state:'cancelled'});
+  if(j.state!=='cancelled'&&!commitJob(b.id,{...j,state:'cancelled'}))return send(res,503,{error:'Отмена TEST-заказа не записана; повторите запрос.'});return send(res,200,{state:'cancelled'});
  }
  if(j.state==='cancelled')return send(res,409,{error:'Заказ отменён'});
  if(b.intent!==j.intent||b.reviewed!==true||b.kind!==j.kind||b.inputHash!==j.inputHash||b.outputHash!==j.outputHash||b.price!==j.price)return send(res,409,{error:'Файл, результат или цена изменились'});
- if(j.state==='prepared'){j.state='paid';j.receipt=token()}
+ if(j.state==='prepared'){const next={...j,state:'paid',receipt:token()};if(!commitJob(b.id,next))return send(res,503,{error:'TEST-подтверждение не записано; повторите тот же запрос.'});j=next;}
  return send(res,200,{state:j.state,mode:'TEST_ONLY',receipt:j.receipt,kind:j.kind,inputHash:j.inputHash,outputHash:j.outputHash,price:j.price});
  }catch{return send(res,400,{error:'Некорректный тестовый запрос'})}
 });
-s.listen(PORT,'127.0.0.1',()=>console.log('QA ONLY '+URL_BASE));
+s.listen(PORT,'127.0.0.1',()=>console.log('QA ONLY '+URL_BASE+'; '+(statePath?'local durable TEST state':'memory TEST state')));

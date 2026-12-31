@@ -350,13 +350,23 @@ def verify_batch(out,targets,reference):
                     elif name!='xl/worksheets/sheet1.xml':assert before.read(name)==after.read(name),(x,name)
             assert new['B8'].value=='=B4*2'
 def main():
-    server=subprocess.Popen(['node',str(ROOT/'office-proto/server.mjs')],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
-    try:
+    state_tmp=tempfile.TemporaryDirectory()
+    state_dir=pathlib.Path(state_tmp.name)
+    state_file=state_dir/'office-test-orders-8791.json'
+    def start_server():
+        proc=subprocess.Popen(['node',str(ROOT/'office-proto/server.mjs')],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env={**os.environ,'OFFICE_QA_STATE_DIR':state_tmp.name})
         for i in range(40):
+            if proc.poll() is not None:raise RuntimeError(proc.stdout.read().decode(errors='replace'))
             try:
-                urllib.request.urlopen(BASE,timeout=1).close();break
+                urllib.request.urlopen(BASE,timeout=1).close();return proc
             except Exception:time.sleep(.25)
-        else:raise RuntimeError('QA server not ready')
+        proc.terminate();raise RuntimeError('QA server not ready')
+    server=start_server()
+    def restart_server():
+        nonlocal server
+        server.terminate();server.wait(10);server.stdout.close()
+        server=start_server()
+    try:
         h='a'*64;j='b'*64
         valid={'intent':secrets.token_hex(24),'kind':'word','inputHash':h,'outputHash':j,'price':299,'reviewed':True}
         assert req('prepare',valid,False)[0]==403
@@ -387,6 +397,44 @@ def main():
         assert req('prepare',{**valid,'intent':secrets.token_hex(24)})[0]==201
         print('PASS 100 sequential TEST orders, pending cap, prepare replay/id mismatch, old receipt retained')
         print('PASS mock checkout: origin, price, preview, hash, wrong token, replays, cancellation')
+
+        # Persist only the mock receipt state (no file contents), and recover across a real Node process restart.
+        pending={**valid,'intent':secrets.token_hex(24)};code,pending_order=req('prepare',pending);assert code==201
+        disk_before=json.loads(state_file.read_text(encoding='utf-8'));assert disk_before['mode']=='TEST_ONLY'
+        assert (state_file.stat().st_mode & 0o777)==0o600
+        restart_server()
+        assert req('prepare',valid)[1]['id']==o['id'] and req('pay',payload)[1]['receipt']==result['receipt']
+        assert req('prepare',pending)[1]['id']==pending_order['id']
+        ppay={**pending,'id':pending_order['id'],'secret':pending_order['secret']}
+        code,paid_after=req('pay',ppay);assert code==200
+        assert req('pay',ppay)[1]['receipt']==paid_after['receipt']
+        # A failed durable write must not fabricate a successful ID/receipt.
+        failed={**valid,'intent':secrets.token_hex(24)}
+        backup=state_file.with_suffix('.bak');state_file.rename(backup);state_file.mkdir()
+        try:
+            assert req('prepare',failed)[0]==503
+        finally:
+            state_file.rmdir();backup.rename(state_file)
+        assert failed['intent'] not in [j['intent'] for _,j in json.loads(state_file.read_text())['records']]
+        code,fo=req('prepare',failed);assert code==201
+        fp={**failed,'id':fo['id'],'secret':fo['secret']}
+        state_file.rename(backup);state_file.mkdir()
+        try:
+            assert req('pay',fp)[0]==503
+        finally:
+            state_file.rmdir();backup.rename(state_file)
+        stored=dict(json.loads(state_file.read_text())['records'])[fo['id']]
+        assert stored['state']=='prepared' and 'receipt' not in stored
+        code,fr=req('pay',fp);assert code==200 and req('pay',fp)[1]['receipt']==fr['receipt']
+        assert req('prepare',{**valid,'intent':[valid['intent']]})[0]==400
+        assert not list(state_dir.glob('*.tmp'))
+        # A malformed state refuses startup without resetting existing records or serving checkout.
+        with tempfile.TemporaryDirectory() as broken:
+            (pathlib.Path(broken)/'office-test-orders-8791.json').write_text('{"mode":"TEST_ONLY","version":1,"records":[["invalid",{}]]}')
+            bad=subprocess.run(['node',str(ROOT/'office-proto/server.mjs')],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env={**os.environ,'OFFICE_QA_STATE_DIR':broken},timeout=10)
+            assert bad.returncode==2 and b'state invalid' in bad.stdout
+        print('PASS durable TEST orders, actual process restart, same receipt, failed writes fail closed, malformed persisted state refuses startup')
+
         with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
             p=fixtures(pathlib.Path(tmp)/'data');folder=pathlib.Path(tmp)/'downloads';folder.mkdir()
             browser=pw.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
@@ -672,15 +720,27 @@ def main():
                 page.route('**/api/pay',lost_pay);page.locator('#reviewed').check();page.locator('#pay').click()
                 expect(page.locator('#status')).to_have_text(re.compile(r'^TEST-заказ пока не подтверждён'),timeout=15000)
                 assert len(paid)==1 and page.locator('#download').is_disabled()
-                page.unroute('**/api/pay',lost_pay);page.locator('#pay').click()
+                page.unroute('**/api/pay',lost_pay);restart_server();page.locator('#pay').click()
                 expect(page.locator('#resultPanel')).to_be_visible(timeout=15000)
                 assert paid[0][:12] in page.locator('#receipt').inner_text()
                 out=save(page,folder);assert doc_content(out)==doc_content(p/'article.docx')
-                print('PASS lost successful TEST pay response, idempotent repeat same receipt, exact file',mobile)
+                print('PASS lost successful TEST pay response plus real server restart, idempotent repeat same receipt, exact file',mobile)
                 check_prepared(page,'word',[p/'article.docx']);confirm(page);page.locator('#files').set_input_files(str(p/'media.docx'))
                 assert page.locator('#resultPanel').is_hidden() and page.locator('#download').is_disabled()
                 page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
                 assert page.locator('#download').is_disabled();confirm(page);out=save(page,folder);assert doc_content(out)==doc_content(p/'media.docx')
+                # Separate tabs: a paid order for the second tab must not unlock an unreviewed first result.
+                check_prepared(page,'word',[p/'article.docx'])
+                page2=context.new_page();page2.goto(BASE)
+                check_prepared(page2,'word',[p/'media.docx']);confirm(page2)
+                second=page2.locator('#receipt').inner_text();out2=save(page2,folder)
+                assert doc_content(out2)==doc_content(p/'media.docx')
+                assert page.locator('#download').is_disabled() and page.locator('#resultPanel').is_hidden()
+                confirm(page);first=page.locator('#receipt').inner_text();out1=save(page,folder)
+                assert first!=second and doc_content(out1)==doc_content(p/'article.docx')
+                page2.close()
+                print('PASS two tabs isolated TEST orders, distinct receipts and exact downloads, no cross-unlock',mobile)
+
                 assert not external,external;assert not errors,errors;assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
                 print('PASS stale-result protection, no external requests, no pageerrors, layout',mobile)
                 context.close()
@@ -690,5 +750,5 @@ def main():
         server.terminate()
         try:server.wait(5)
         except subprocess.TimeoutExpired:server.kill()
-        print(server.stdout.read().decode(errors='replace')[-1000:])
+        print(server.stdout.read().decode(errors='replace')[-1000:]);state_tmp.cleanup()
 if __name__=='__main__':main()
