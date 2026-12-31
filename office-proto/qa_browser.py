@@ -87,8 +87,11 @@ def fixtures(p):
     field(d.sections[0].header.paragraphs[0],[' PA','GE '])
     d.save(p/'safe-link-page.docx')
     d=Document();d.add_paragraph('Текст');d.part.relate_to('https://example.invalid/image.png',WREL+'image',is_external=True);d.save(p/'unsafe-image.docx')
-    d=Document();d.add_paragraph('Текст');sp=d.settings.part;rid=sp.relate_to('https://example.invalid/template.dotx',WREL+'attachedTemplate',is_external=True)
-    tag=OxmlElement('w:attachedTemplate');tag.set('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id',rid);d.settings.element.append(tag);d.save(p/'unsafe-template.docx')
+    d=Document();d.add_paragraph('Текст');tag=OxmlElement('w:attachedTemplate');tag.set('{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id','rIdQA');d.settings.element.append(tag);d.save(p/'template-base.docx')
+    with zipfile.ZipFile(p/'template-base.docx') as a,zipfile.ZipFile(p/'unsafe-template.docx','w',zipfile.ZIP_DEFLATED) as b:
+        for n in a.namelist():b.writestr(n,a.read(n))
+        assert 'word/_rels/settings.xml.rels' not in a.namelist()
+        b.writestr('word/_rels/settings.xml.rels','<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rIdQA" Type="'+WREL+'attachedTemplate" Target="https://example.invalid/template.dotx" TargetMode="External"/></Relationships>')
     d=Document();d.add_paragraph('Текст');hyper(d,'javascript:demo');d.save(p/'unsafe-link.docx')
     d=Document();field(d.add_paragraph(),['INCLUDE','PICTURE https://example.invalid/a.png']);d.save(p/'unsafe-split-field.docx')
     d=Document();d.add_paragraph('Текст');field(d.sections[0].header.paragraphs[0],['DDE','AUTO DEMO']);d.save(p/'unsafe-header-field.docx')
