@@ -485,10 +485,10 @@ def main():
                 with zipfile.ZipFile(p/'safe-link-page.docx') as a,zipfile.ZipFile(out) as b:
                     assert a.read('word/_rels/document.xml.rels')==b.read('word/_rels/document.xml.rels')
                     assert a.read('word/header1.xml')==b.read('word/header1.xml')
-                for bad,why in [('unsafe-image.docx','Внешняя активная связь'),('unsafe-template.docx','Внешняя активная связь'),('unsafe-link.docx','Небезопасный адрес'),('unsafe-split-field.docx','инструкция поля'),('unsafe-header-field.docx','инструкция поля'),('unsafe-simple-field.docx','Поле Word не поддержано'),('unsafe-dtd.docx','DTD/ENTITY')]:
+                for bad,why in [('unsafe-image.docx','Внешняя активная связь'),('unsafe-template.docx','attachedTemplate'),('unsafe-link.docx','Небезопасный адрес'),('unsafe-split-field.docx','инструкция поля'),('unsafe-header-field.docx','инструкция поля'),('unsafe-simple-field.docx','Поле Word не поддержано'),('unsafe-dtd.docx','DTD/ENTITY')]:
                     refuse(page,'word',[p/bad],why)
                 page.locator('[data-kind=word]').click();page.locator('#profile').select_option('lunn-diagnostic');page.locator('#files').set_input_files(str(p/'unsafe-template.docx'));page.locator('#run').click()
-                expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*Внешняя активная связь'),timeout=45000)
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*attachedTemplate'),timeout=45000)
                 assert page.locator('#reviewPanel').is_hidden()
                 page.locator('#profile').select_option('vak')
                 print('PASS Word active relationship/field/DTD refusals, external HTTPS hyperlink and PAGE preserved, journal no bypass, no network',mobile)
