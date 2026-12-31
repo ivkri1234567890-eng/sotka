@@ -294,7 +294,7 @@ function literal(info,addr,allowBlank){
  assert(node,'Ячейка '+addr+' отсутствует в '+info.name+'.');
  for(const m of info.doc.getElementsByTagNameNS(SML,'mergeCell')){const range=XLSX.utils.decode_range(m.getAttribute('ref')),p=XLSX.utils.decode_cell(addr);assert(!(p.r>=range.s.r&&p.r<=range.e.r&&p.c>=range.s.c&&p.c<=range.e.c)||p.r===range.s.r&&p.c===range.s.c,'Ячейка '+addr+' не является началом объединённой области.')}
  const ks=elements(node);assert(!ks.some(x=>x.localName==='f'),'Ячейка '+addr+' — формула в '+info.name+'.');
- assert(Array.from(node.attributes).every(a=>!a.namespaceURI&&['r','s','t'].includes(a.localName)),'У ячейки '+addr+' есть дополнительные метаданные.');
+ assert(Array.from(node.attributes).every(a=>(!a.namespaceURI&&['r','s','t'].includes(a.localName))||(a.namespaceURI==='http://www.w3.org/2000/xmlns/'&&a.localName==='xmlns'&&a.value===SML)),'У ячейки '+addr+' есть дополнительные метаданные.');
  let t=node.getAttribute('t'),v;
  if(t==='inlineStr'){assert(ks.length===1&&ks[0].localName==='is','Неоднозначная строка '+addr+'.');v=simpleText(ks[0])}
  else if(t==='s'){assert(ks.length===1&&ks[0].localName==='v'&&/^\d+$/.test(ks[0].textContent),'Некорректная ссылка строки '+addr+'.');v=simpleText(info.shared[Number(ks[0].textContent)])}
