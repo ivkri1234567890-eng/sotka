@@ -826,7 +826,27 @@ function auditReport(files,settings){
  report.push('Всего замечаний: '+issues.length+'. В предпросмотре до 50; полный перечень в TXT и Excel.');
  return {bytes:new TextEncoder().encode(body),name:base+'.txt',mime:'text/plain;charset=utf-8',auditXlsxBytes,auditXlsxName:base+'.xlsx',freeAudit:true,preview:[{name:'Замечания (до 50; полное содержание в TXT и Excel)',rows:[headings,...details.slice(0,50)]}],report};
 }
-async function excelAudit(files,settings,signal){
+// Exact whole-row deduplication; no business-key matching and no discarded records.
+function deduplicateRows(files){
+ assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
+ const tabs=sheetsOf(files[0],0);assert(tabs.length===1,'Нужен один видимый лист.');
+ const t=tabs[0],headers=t.header.map(v=>v.v);
+ assert(!t.cols.includes(headerNorm('Первая строка группы')),'Зарезервированное имя колонки: Первая строка группы.');
+ assert(t.rows.every(r=>r.values.every(v=>!v||!v.z)),'Числа со специальными форматами и даты не поддерживаются: нужен General.');
+ const seen=new Map(),kept=[t.header.concat(str('Исходная строка'))],dups=[t.header.concat([str('Исходная строка'),str('Первая строка группы')])];
+ for(const r of t.rows){
+  const id=JSON.stringify(r.values),first=seen.get(id);
+  if(first!==undefined)dups.push(r.values.concat([num(r.row),num(first)]));
+  else{seen.set(id,r.row);kept.push(r.values.concat(num(r.row)));}
+ }
+ const blanks=[[str('Исходная строка')],...t.blank.map(n=>[num(n)])];
+ assert(kept.length-1+dups.length-1+blanks.length-1===t.rows.length+t.blank.length,'Контроль строк не совпал.');
+ const report=['Источник: '+t.source+'.','Строк с данными: '+t.rows.length+'. Оставлено: '+(kept.length-1)+'; точных дублей: '+(dups.length-1)+'; полностью пустых: '+t.blank.length+'.','Сравниваются все ячейки с точным типом и значением. Регистр, пробелы и ведущие нули значимы. Совпадение только артикула не означает дубликат.','Сохраняется первая строка, все повторные строки находятся на отдельном листе с координатами. Пустые строки также перечислены. Исходный файл не изменяется; оформление нового файла базовое.'];
+ const control=[[str('Показатель'),str('Значение')],[str('Источник'),str(t.source)],[str('Строк с данными'),num(t.rows.length)],[str('Оставлено'),num(kept.length-1)],[str('Точные дубли'),num(dups.length-1)],[str('Пустые строки'),num(t.blank.length)],[str('Всего учтено строк'),num(t.rows.length+t.blank.length)]];
+ const bytes=makeBook([{name:'Оставлено',rows:kept},{name:'Дубли',rows:dups},{name:'Пустые строки',rows:blanks},{name:'Контроль',rows:control}]);
+ return {bytes,name:'Без точных дублей — '+safeName(files[0].name.replace(/\.xlsx$/i,''))+'.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',freeDedup:true,report,preview:[{name:'Оставлено (до 25 строк)',rows:kept.slice(0,26).map(r=>r.map(v=>v?.v??''))},{name:'Дубли (до 25 строк)',rows:dups.slice(0,26).map(r=>r.map(v=>v?.v??''))}]};
+}
+async function excelAudit(files,settings,signal,kind='audit'){
  assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
  const z=await verifyXlsxInput(files[0],signal);
  assert(!Object.values(z.files).some(f=>!f.dir&&/^xl\/(?:externalLinks|drawings|charts|embeddings|activeX|pivotTables|vbaProject|tables)/i.test(f.name)),'Объекты, внешние ссылки, структурированные таблицы и сводные не поддерживаются.');
@@ -840,7 +860,7 @@ async function excelAudit(files,settings,signal){
  assert(![...d.getElementsByTagNameNS(S,'row'),...d.getElementsByTagNameNS(S,'col')].some(x=>['1','true'].includes(x.getAttribute('hidden'))),'Скрытые строки/столбцы не поддерживаются.');
  assert(!['f','mergeCells','hyperlinks','autoFilter','sheetProtection','conditionalFormatting'].some(k=>d.getElementsByTagNameNS(S,k).length),'Формулы, объединения, ссылки, фильтры, защита и условное оформление не поддерживаются.');
  checkAbort(signal);
- return workerJob('audit',files,settings,signal);
+ return workerJob(kind,files,settings,signal);
 }
 
 async function loadInput(input,signal,maxFiles=10){
@@ -879,7 +899,7 @@ async function process(kind,input,settings,signal){
  else if(kind==='pdfmerge'||kind==='pdfsplit')result=await pdfPages(kind,files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else if(kind==='pptx')result=await pptxFromTable(files,settings,signal);
- else if(kind==='audit')result=await excelAudit(files,settings,signal);
+ else if(kind==='audit'||kind==='dedup')result=await excelAudit(files,settings,signal,kind);
  else fail('Услуга ещё не включена.');
  checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);if(result.freeAudit){assert(result.auditXlsxBytes instanceof Uint8Array,'Excel-отчёт не сформирован.');result.auditXlsxHash=await hash(result.auditXlsxBytes);}checkAbort(signal);return result;
 }
@@ -899,6 +919,6 @@ function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(file
  out.sort((x,y)=>Number(y.likely)-Number(x.likely)||y.overlap-x.overlap||x.name.localeCompare(y.name,'ru'));
  return out;
 }
-function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit')return auditReport(files,settings);fail('Неизвестная табличная операция.');}
+function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit')return auditReport(files,settings);if(kind==='dedup')return deduplicateRows(files);fail('Неизвестная табличная операция.');}
 globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable};
 })();

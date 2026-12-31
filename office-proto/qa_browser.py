@@ -175,6 +175,8 @@ def fixtures(p):
     xlsx(p/'audit-clean.xlsx',[['Код','Количество','Согласовано'],['0001',0,False],['0002',2,True]])
     w=Workbook();s=w.active;s.title='Данные';s.append(['Код','Количество','Согласовано']);s.append(['=1+1',None,False]);s['A2'].data_type='s';s.append(['=1+1',0,False]);s['A3'].data_type='s';s.append(['+SUM(A1)',None,True]);s['A4'].data_type='s';s.append(['@test',0,None]);s['A5'].data_type='s';w.save(p/'audit-literal.xlsx')
     xlsx(p/'audit-many.xlsx',[['Код','Количество','Согласовано']]+[[f'{i:04}',None,False] for i in range(1,61)])
+    xlsx(p/'dedup-mixed.xlsx',[['Код','Количество','Готово'],['001',0,False],['001',0,False],['001',2,False],[1,0,False],['1',0,False],[None,None,None],['001 ',0,False],['001',0,False],['x',1,True],['x',1,True],['x',1,1]])
+    xlsx(p/'dedup-max.xlsx',[['Код','Количество']]+[[f'{i%100:04}',i%100] for i in range(500)])
     xlsx(p/'audit-oversize.xlsx',[['Код','Количество','Согласовано']]+[[f'{i:04}',1,False] for i in range(1,502)])
     w=load_workbook(p/'audit-clean.xlsx');w.active['A2'].number_format='0000';w.active['A2']=123;w.save(p/'audit-formatted-key.xlsx')
 
@@ -439,6 +441,7 @@ def main():
         assert req('prepare',valid,False)[0]==403
         assert req('prepare',{**valid,'price':0})[0]==400
         assert req('prepare',{**valid,'kind':'audit','price':0})[0]==400
+        assert req('prepare',{**valid,'kind':'dedup','price':0})[0]==400
         assert req('prepare',{**valid,'reviewed':False})[0]==400
         code,o=req('prepare',valid);assert code==201 and o['mode']=='TEST_ONLY'
         replay,dup=req('prepare',valid);assert replay==200 and dup['id']==o['id'] and dup['secret']==o['secret']
@@ -903,6 +906,57 @@ def main():
                 context.remove_listener('request',audit_track)
                 print('PASS Excel read-only pre-submission report audit, exact openpyxl-derived coordinates including skipped rows, clean/60-issue input, ten refusals, cancel/redo/stale, no API',mobile)
                 print('PASS XLSX audit export source row/key/value types, literal formula-like text, full detail and counts, no stale downloads',mobile)
+
+                # Independent exact whole-row deduplication with every source coordinate.
+                dedup_api=[]
+                def dedup_track(req):
+                    if '/api/' in req.url:dedup_api.append(req.url)
+                context.on('request',dedup_track)
+                for f in ['dedup-mixed.xlsx','dedup-max.xlsx','audit-clean.xlsx','audit-literal.xlsx']:
+                    src=p/f;before=hashlib.sha256(src.read_bytes()).hexdigest()
+                    data=list(load_workbook(src).active.values)
+                    seen={};unique=[];duplicate=[];blanks=[]
+                    for i,row in enumerate(data[1:],2):
+                        if all(v is None or v=='' for v in row):
+                            blanks.append((i,));continue
+                        ident=tuple((type(v),v) for v in row)
+                        if ident in seen:duplicate.append((*row,i,seen[ident]))
+                        else:unique.append((*row,i));seen[ident]=i
+                    set_inputs(page,'dedup',[src]);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                    assert page.locator('#dedupDownload').is_visible(),page.locator('#status').inner_text()
+                    assert page.locator('#checkoutControls').is_hidden()
+                    page.evaluate("document.querySelector('#reviewed').checked=true;document.querySelector('#pay').disabled=false;document.querySelector('#pay').click()")
+                    page.wait_for_timeout(50);assert not dedup_api,dedup_api
+                    with page.expect_download() as ev:page.locator('#dedupDownload').click()
+                    dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                    wb=load_workbook(dest)
+                    assert wb.sheetnames==['Оставлено','Дубли','Пустые строки','Контроль']
+                    def typed(rows):return [tuple((type(v),v) for v in row) for row in rows]
+                    assert typed(list(wb['Оставлено'].values)[1:])==typed(unique)
+                    assert typed(list(wb['Дубли'].values)[1:])==typed(duplicate)
+                    assert list(wb['Пустые строки'].values)[1:]==blanks
+                    count=dict(list(wb['Контроль'].values)[1:])
+                    assert count['Всего учтено строк']==len(data)-1
+                    assert count['Оставлено']==len(unique) and count['Точные дубли']==len(duplicate) and count['Пустые строки']==len(blanks)
+                    assert all(cell.data_type!='f' and cell.hyperlink is None for sh in wb for row in sh.iter_rows() for cell in row)
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==before
+                    page.locator('#files').set_input_files(str(p/'audit-clean.xlsx'))
+                    assert page.locator('#dedupDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
+                for f in ['audit-oversize.xlsx','audit-formatted-key.xlsx','slides-hidden-row.xlsx','slides-hidden-col.xlsx','formula.xlsx','multi.xlsx','hidden.xlsx']:
+                    set_inputs(page,'dedup',[p/f]);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#dedupDownload').is_hidden()
+                context.route('**/spreadsheet-worker.js',audit_slow)
+                set_inputs(page,'dedup',[p/'dedup-max.xlsx'])
+                with page.expect_event('worker',timeout=15000):page.locator('#run').click()
+                page.locator('#cancelRun').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'))
+                page.wait_for_timeout(2200);assert page.locator('#dedupDownload').is_hidden()
+                context.unroute('**/spreadsheet-worker.js',audit_slow)
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                assert page.locator('#dedupDownload').is_visible() and not dedup_api
+                context.remove_listener('request',dedup_track)
+                print('PASS whole row deduplication with exact types and all source rows retained, empty/maximum/literal fixtures, seven refusals, cancellation/retry/stale, no API',mobile)
 
                 # OCR is actual local Tesseract, not mocked. Recognized numeric identifiers and corrected output are independently reopened.
                 gold_ocr=json.loads((p/'ocr-truth.json').read_text(encoding='utf-8'))
