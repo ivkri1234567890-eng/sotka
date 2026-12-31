@@ -118,6 +118,7 @@ with sync_playwright() as p:
   archive=io.BytesIO()
   with zipfile.ZipFile(archive,'w') as z:
    z.writestr('Менеджер 3/Отчёт.xlsx',m3)
+   z.writestr('Повреждённый.xlsx',b'PK\x03\x04not a valid zip')
    z.writestr('Менеджер 4/Отчёт.xlsx',m4)
   pg.locator('#mgFiles').set_input_files({'name':'4 отчёта.zip','mimeType':'application/zip','buffer':archive.getvalue()})
   pg.wait_for_function("document.querySelectorAll('#mgList li').length===4 && !document.getElementById('mgRun').disabled",timeout=30000)
@@ -134,12 +135,15 @@ with sync_playwright() as p:
   rows=[row for title,rs in merged if not title.startswith('Сверка') for row in rs]
   for i in range(1,5):
    match=[row for row in rows if f'SAME-0{i}' in row]
-   assert len(match)==1 and i*11 in match[0] and names[i-1] in match[0], (i,match)
+   assert len(match)==1 and i*11 in match[0], (i,match)
+  checkrows=[row for title,rs in merged if title.startswith('Сверка') for row in rs]
+  for i,n in enumerate(names,1): assert any(row and row[0]==n and row[1]==1 and row[2]==i*11 for row in checkrows), (n,checkrows)
+  assert 'Частичный свод' in pg.locator('#mgSum').inner_text() and 'Повреждённый.xlsx' in pg.locator('#mgSum').inner_text()
   pg.locator('#mgList li').nth(1).get_by_role('button',name='Убрать файл').click()
   assert not pg.locator('#mgResult').is_visible()
   assert pg.locator('#mgList li b').all_text_contents()==[names[0],names[2],names[3]]
   assert len(errors)==0,errors
-  print(name,'4 identical basenames (2 uploads + 2 nested ZIP entries) preserved, XLSX values+source exact; removal invalidates output PASS',flush=True)
+  print(name,'4 identical basenames (2 uploads + 2 nested ZIP entries) preserved, XLSX values+verification labels exact; damaged ZIP member warned, later member retained; removal invalidates output PASS',flush=True)
   pg.close()
  browser.close()
 server.shutdown()
