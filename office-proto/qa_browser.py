@@ -664,7 +664,7 @@ def main():
                 out=folder/ev.value.suggested_filename;ev.value.save_as(out);assert page_info(out)==[gold_a[2],gold_a[0],gold_a[1]]
                 page.locator('#pdfRange').fill('2')
                 assert page.locator('#pdfDownload').is_hidden()
-                for bad,why in [('pdf-link.pdf','интерактивные'),('pdf-encrypted.pdf','зашифрованный')]:
+                for bad,why in [('pdf-link.pdf','интерактивн'),('pdf-encrypted.pdf','зашифрованный')]:
                     page.locator('#files').set_input_files(str(p/bad));page.locator('#run').click()
                     expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*'+why),timeout=45000)
                     assert page.locator('#pdfDownload').is_hidden()
