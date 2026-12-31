@@ -13,6 +13,7 @@ import xlsxwriter
 from xml.etree import ElementTree as ET
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from pypdf import PdfReader,PdfWriter
+from pptx import Presentation
 from PIL import Image,ImageDraw,ImageFont
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
@@ -153,6 +154,15 @@ def fixtures(p):
     xlsx(p/'blankkey.xlsx',[['Артикул','Количество','Комментарий'],[None,3,'x']])
     xlsx(p/'date.xlsx',[['Артикул','Дата'],['009',datetime(2026,1,2)],['010',datetime(2026,2,3)]])
     xlsx(p/'date2.xlsx',[['Дата','Артикул'],[datetime(2026,3,4),'011']])
+    # Simple editable PowerPoint tables: multiple slides, leading zero IDs, exact punctuation, negatives and booleans.
+    xlsx(p/'slides.xlsx',[['Артикул','Количество','Доля','Проверка','Примечание']]+[[f'{i:04}',i-6,12.5 if i%2 else 0, bool(i%2), 'A & B < C' if i==1 else f'Строка {i}'] for i in range(1,14)])
+    xlsx(p/'slides-max.xlsx',[['Код','Данные']]+[[f'{i:04}','Тест '+str(i)] for i in range(1,25)])
+    xlsx(p/'slides-long.xlsx',[['Код','Данные'],['0001','x'*33]])
+    xlsx(p/'slides-too-many.xlsx',[['Код','Данные']]+[[str(i),i] for i in range(1,26)])
+    w=load_workbook(p/'slides.xlsx');w.active.row_dimensions[2].hidden=True;w.save(p/'slides-hidden-row.xlsx')
+    w=load_workbook(p/'slides.xlsx');w.active.column_dimensions['C'].hidden=True;w.save(p/'slides-hidden-col.xlsx')
+    w=load_workbook(p/'slides.xlsx');w.active['B2'].number_format='0000';w.save(p/'slides-format.xlsx')
+
     # Synthetic UPD-like forms. Only three ordinary text addresses are authorized.
     (p/'batch').mkdir()
     def form(path,i=0,master=False,missing=False,formula_edit=False,multi=False):
@@ -735,6 +745,50 @@ def main():
                 assert hashlib.sha256(src_a.read_bytes()).hexdigest()==h_a and hashlib.sha256(src_b.read_bytes()).hexdigest()==h_b
                 print('PASS PDF merge in both orders, extract explicit page sequence, exact independent page geometry/text/render, encrypted/interactive/invalid range rejection, cancel/stale protection',mobile)
 
+
+                # PowerPoint: editable native tables, no external/API calls and explicit review before download.
+                ppt_api=[]
+                def ppt_track(r):
+                    if '/api/' in r.url:ppt_api.append(r.url)
+                context.on('request',ppt_track)
+                for fname in ['slides.xlsx','slides-max.xlsx']:
+                    src=p/fname;hsrc=hashlib.sha256(src.read_bytes()).hexdigest()
+                    xs=list(load_workbook(src).active.values)
+                    conv=lambda v: '' if v is None else 'TRUE' if v is True else 'FALSE' if v is False else str(v)
+                    hdr=[conv(v) for v in xs[0]]
+                    gold=[[hdr]+[[conv(v) for v in row] for row in xs[i:i+6]] for i in range(1,len(xs),6)]
+                    set_inputs(page,'pptx',[src])
+                    page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                    assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
+                    assert page.locator('#checkoutControls').is_hidden()
+                    assert page.locator('#pptxDownload').is_disabled()
+                    assert page.locator('#preview table').count()==len(gold)
+                    # Even a forced click cannot reach mock checkout.
+                    page.evaluate("document.querySelector('#reviewed').checked=true; document.querySelector('#pay').disabled=false; document.querySelector('#pay').click()")
+                    page.wait_for_timeout(100)
+                    assert not ppt_api,ppt_api
+                    page.locator('#pptxReviewed').check()
+                    with page.expect_download(timeout=15000) as ev:page.locator('#pptxDownload').click()
+                    out=folder/ev.value.suggested_filename;ev.value.save_as(out)
+                    prs=Presentation(out)
+                    assert len(prs.slides)==len(gold)
+                    for n,slide in enumerate(prs.slides):
+                        tables=[sh.table for sh in slide.shapes if sh.has_table]
+                        assert len(tables)==1
+                        tb=tables[0]
+                        actual=[[tb.cell(r,c).text for c in range(len(tb.columns))] for r in range(len(tb.rows))]
+                        assert actual==gold[n],(fname,n,actual,gold[n])
+                        for sh in slide.shapes:
+                            assert sh.left>=0 and sh.top>=0 and sh.left+sh.width<=prs.slide_width+100 and sh.top+sh.height<=prs.slide_height+100,(fname,n,sh.name)
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc
+                    page.locator('#files').set_input_files(str(p/'slides-long.xlsx'))
+                    assert page.locator('#pptxControls').is_hidden() and page.locator('#pptxDownload').is_disabled()
+                for bad in ['slides-long.xlsx','slides-too-many.xlsx','slides-hidden-row.xlsx','slides-hidden-col.xlsx','slides-format.xlsx','formula.xlsx','multi.xlsx','hidden.xlsx','date.xlsx']:
+                    refuse(page,'pptx',[p/bad]);assert page.locator('#pptxControls').is_hidden()
+                assert not ppt_api,ppt_api
+                context.remove_listener('request',ppt_track)
+                print('PASS Excel to native editable PowerPoint tables, exact independent python-pptx cells, 13/24 rows, 7 slides, bounds, nine refusals, review/stale, no API',mobile)
 
                 # OCR is actual local Tesseract, not mocked. Recognized numeric identifiers and corrected output are independently reopened.
                 gold_ocr=json.loads((p/'ocr-truth.json').read_text(encoding='utf-8'))

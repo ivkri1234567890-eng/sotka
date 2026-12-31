@@ -728,6 +728,52 @@ async function pdfPages(kind,files,settings,signal){
  return {bytes:r.bytes,name:kind==='pdfmerge'?'Объединённый PDF.pdf':'Извлечённые страницы.pdf',mime:'application/pdf',freePdf:true,report:['Страниц: '+r.plan.length+'. Порядок проверен.','Текст, геометрия и пиксели контрольного рендера совпали на всех выбранных страницах. Это не сравнение печати в полном разрешении.','Исходники не изменены. Только обычные статические PDF; интерактивные формы, подписи, оглавление, вложения, защищённые PDF не поддерживаются. Метаданные объединённого документа создаются заново.'],preview:[{name:'Порядок страниц результата',rows:[['Результат','Исходный файл','Страница'],...r.plan.map(([i,p],n)=>[n+1,files[i].name,p+1])]}]};
 }
 
+// Narrow data-to-slides utility: no charts, totals, invented conclusions or arbitrary Excel formatting.
+function pptTable(files){
+ assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
+ const tables=sheetsOf(files[0],0);assert(tables.length===1,'PowerPoint: нужен один видимый лист.');
+ const t=tables[0];assert(t.header.length>=2&&t.header.length<=5,'PowerPoint: от 2 до 5 столбцов.');
+ assert(t.rows.length>=1&&t.rows.length<=24&&!t.blank.length,'PowerPoint: от 1 до 24 строк данных, без пустых строк.');
+ const text=(c,header=false)=>{
+  if(c===null)return '';
+  assert(c&&!c.z,'Форматированные числа и даты не поддерживаются, чтобы не изменить отображение.');
+  assert(c.t==='s'||c.t==='n'||c.t==='b','Неподдерживаемая ячейка PowerPoint.');
+  if(c.t==='n')assert(Math.abs(c.v)<=1e12&&(c.v===0||Math.abs(c.v)>=1e-6),'Число вне поддерживаемого диапазона.');
+  const s=c.t==='b'?(c.v?'TRUE':'FALSE'):String(c.v);
+  assert(s===s.trim()&&s.length<=(header?26:32)&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(s),'PowerPoint: короткий однострочный текст без пробелов по краям (до 26/32 символов).');
+  return s;
+ };
+ const header=t.header.map(c=>text(c,true)),data=t.rows.map(r=>r.values.map(c=>text(c)));
+ const plan=[];for(let i=0;i<data.length;i+=6)plan.push({name:'Слайд '+(plan.length+1),rows:[header,...data.slice(i,i+6)]});
+ return plan;
+}
+async function pptxFromTable(files,settings,signal){
+ assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
+ const z=await verifyXlsxInput(files[0],signal);
+ assert(!Object.values(z.files).some(f=>!f.dir&&/^xl\/(?:externalLinks|drawings|charts|embeddings|activeX|pivotTables|vbaProject)/i.test(f.name)),'Внешние ссылки, объекты, диаграммы и сводные таблицы не поддерживаются.');
+ const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main',A='http://schemas.openxmlformats.org/drawingml/2006/main';
+ for(const f of Object.values(z.files).filter(f=>!f.dir&&/^xl\/worksheets\/[^/]+\.xml$/i.test(f.name))){
+  const d=xml(await f.async('string'),f.name);
+  const ref=d.getElementsByTagNameNS(S,'dimension')[0]?.getAttribute('ref');
+  assert(/^A1:[B-E](?:[2-9]|1[0-9]|2[0-5])$/.test(ref||''),'PowerPoint: сплошная таблица A1, от 2 до 5 столбцов и до 24 строк данных.');
+  assert(![...d.getElementsByTagNameNS(S,'row'),...d.getElementsByTagNameNS(S,'col')].some(x=>['1','true'].includes(x.getAttribute('hidden'))),'Скрытые строки/столбцы не поддерживаются.');
+  assert(!['f','mergeCells','hyperlinks','autoFilter','sheetProtection','conditionalFormatting'].some(k=>d.getElementsByTagNameNS(S,k).length),'Формулы, объединения, ссылки, фильтры, защита и условное оформление не поддерживаются.');
+ }
+ const plan=pptTable(files);checkAbort(signal);
+ const out=await workerJob('pptx',files,settings,signal);checkAbort(signal);
+ assert(same(out.plan,plan)&&out.bytes instanceof Uint8Array&&out.bytes.length>0&&out.bytes.length<=4*1024*1024,'Некорректный результат PowerPoint.');
+ await verifyActualZip(out.bytes,signal);const ppt=await JSZip.loadAsync(out.bytes,{checkCRC32:true});await verifyZipXml(ppt);
+ const names=Object.keys(ppt.files).filter(n=>/^ppt\/slides\/slide\d+\.xml$/.test(n)).sort((a,b)=>Number(a.match(/slide(\d+)/)[1])-Number(b.match(/slide(\d+)/)[1]));
+ assert(names.length===plan.length,'Количество слайдов не совпало.');
+ for(let i=0;i<names.length;i++){
+  const d=xml(await ppt.file(names[i]).async('string'),names[i]),tables=[...d.getElementsByTagNameNS(A,'tbl')];
+  assert(tables.length===1,'Ожидалась одна редактируемая таблица на слайде.');
+  const rows=[...tables[0].getElementsByTagNameNS(A,'tr')].map(tr=>[...tr.getElementsByTagNameNS(A,'tc')].map(tc=>[...tc.getElementsByTagNameNS(A,'t')].map(n=>n.textContent).join('')));
+  assert(same(rows,plan[i].rows),'Контрольное чтение таблицы PowerPoint не совпало.');
+ }
+ const count=plan.reduce((n,p)=>n+p.rows.length-1,0);
+ return {bytes:out.bytes,name:'Таблица — '+safeName(files[0].name.replace(/\.xlsx$/i,''))+'.pptx',mime:'application/vnd.openxmlformats-officedocument.presentationml.presentation',freePptx:true,preview:plan,report:['Перенесены '+count+' строк, '+plan[0].rows[0].length+' столбцов, '+plan.length+' слайдов.','Порядок данных, текст и ведущие нули сохранены; числа и логические значения перенесены как текст таблицы PowerPoint.','Заголовки повторяются на каждом слайде; итоги и выводы не создаются.','Проверьте читаемость слайдов в PowerPoint. Входной XLSX не изменён.']};
+}
 async function loadInput(input,signal,maxFiles=10){
  assert(Array.isArray(input)&&input.length>0&&input.length<=maxFiles,'Количество файлов превышает лимит '+maxFiles+'.');
  let total=0,files=[];for(const f of input){checkAbort(signal);assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())});checkAbort(signal)}return files;
@@ -741,7 +787,7 @@ function workerJob(kind,files,settings,signal){
   const finish=(fn,x)=>{if(done)return;done=true;clearTimeout(timer);signal?.removeEventListener('abort',cancel);if(w)w.terminate();fn(x)};
   const cancel=()=>finish(reject,signal?.reason instanceof Error?signal.reason:Error('Обработка отменена.'));
   try{
-   w=new Worker(kind==='pdfmerge'||kind==='pdfsplit'?'/pdf-page-worker.js':'/spreadsheet-worker.js');signal?.addEventListener('abort',cancel,{once:true});
+   w=new Worker(kind==='pptx'?'/pptx-worker.js':kind==='pdfmerge'||kind==='pdfsplit'?'/pdf-page-worker.js':'/spreadsheet-worker.js');signal?.addEventListener('abort',cancel,{once:true});
    timer=setTimeout(()=>finish(reject,Error('Табличная обработка превысила лимит времени.')),42000);
    w.onmessage=e=>{const d=e.data;if(!d||typeof d.ok!=='boolean')return finish(reject,Error('Некорректный ответ рабочего потока.'));if(d.ok)finish(resolve,d.result);else finish(reject,Error(d.error||'Ошибка обработки таблицы.'))};
    w.onerror=e=>{e.preventDefault();finish(reject,Error('Не удалось выполнить изолированную обработку таблиц.'))};
@@ -763,6 +809,7 @@ async function process(kind,input,settings,signal){
  else if(kind==='ocr')result=await ocr(files,settings,signal);
  else if(kind==='pdfmerge'||kind==='pdfsplit')result=await pdfPages(kind,files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
+ else if(kind==='pptx')result=await pptxFromTable(files,settings,signal);
  else fail('Услуга ещё не включена.');
  checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);checkAbort(signal);return result;
 }
@@ -783,5 +830,5 @@ function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(file
  return out;
 }
 function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);fail('Неизвестная табличная операция.');}
-globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook};
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable};
 })();
