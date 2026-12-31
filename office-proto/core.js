@@ -321,10 +321,16 @@ async function batchDoc(file,signal){
  const rx=await z.file(SHEET).async('string'),doc=xml(rx,SHEET);
  const name=sheets[0].getAttribute('name'),dimension=doc.getElementsByTagNameNS(SML,'dimension')[0]?.getAttribute('ref');
  const cells=new Map(Array.from(doc.getElementsByTagNameNS(SML,'c')).map(n=>[n.getAttribute('r'),n]));
- const sharedPart=z.file('xl/sharedStrings.xml'),shared=sharedPart?Array.from(xml(await sharedPart.async('string'),'shared strings').getElementsByTagNameNS(SML,'si')):[];
+ const sharedPart=z.file('xl/sharedStrings.xml'),sharedRaw=sharedPart?await sharedPart.async('string'):null,sharedDoc=sharedRaw?xml(sharedRaw,'shared strings'):null,shared=sharedDoc?Array.from(sharedDoc.getElementsByTagNameNS(SML,'si')):[];
+ const sharedCount=[...cells.values()].filter(n=>n.getAttribute('t')==='s').length;
+ if(sharedDoc){const root=sharedDoc.documentElement;assert(root.namespaceURI===SML&&root.localName==='sst'&&root.prefix===null,'Нестандартная таблица общих строк.');
+  for(const n of [...cells.values()].filter(n=>n.getAttribute('t')==='s')){const val=n.getElementsByTagNameNS(SML,'v')[0]?.textContent;assert(/^\d+$/.test(val||'')&&Number(val)<shared.length,'Невалидная ссылка на общую строку.')}
+  if(root.hasAttribute('count'))assert(Number(root.getAttribute('count'))===sharedCount,'Счётчик общих строк не совпадает с листом.');
+  if(root.hasAttribute('uniqueCount'))assert(Number(root.getAttribute('uniqueCount'))===shared.length,'Невалидный uniqueCount общих строк.');
+ }else assert(sharedCount===0,'Нет таблицы общих строк.');
  // A raw XML token match has to identify exactly one cell; namespaced or exotic encodings fail closed.
  assert(doc.documentElement.prefix===null,'Нестандартный префикс разметки листа.');
- return {file,name,dimension,z,rx,doc,cells,shared};
+ return {file,name,dimension,z,rx,doc,cells,shared,sharedRaw,sharedDoc,sharedCount};
 }
 function rawCell(rx,addr){
  const re=/<c(?=\s|>)[^>]*?(?:\/>|>[\s\S]*?<\/c\s*>)/g;
@@ -357,7 +363,7 @@ async function patchBatch(files,settings,signal){
    const copy=node.cloneNode(false);copy.setAttribute('t','inlineStr');
    const is=item.doc.createElementNS(SML,'is'),t=item.doc.createElementNS(SML,'t');t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=v;is.append(t);copy.append(is);
    const replacement=new XMLSerializer().serializeToString(copy);
-   edits.push({...token,addr,replacement});changed++;
+   edits.push({...token,addr,replacement,wasShared:node.getAttribute('t')==='s'});changed++;
   }
   let bytes=f.bytes;
   if(edits.length){
@@ -371,12 +377,23 @@ async function patchBatch(files,settings,signal){
    let undo=patched;for(const x of [...edits].reverse()){const token=rawCell(undo,x.addr);assert(token.raw===x.replacement,'Контроль XML ячейки '+x.addr+' не совпал.');undo=undo.slice(0,token.start)+x.raw+undo.slice(token.end);}
    assert(undo===item.rx,'Изменены данные вне разрешённых XML-ячеек.');
    const names=Object.values(item.z.files).filter(f=>!f.dir).map(f=>f.name).sort();
-   const originalParts=new Map();for(const n of names)if(n!==SHEET)originalParts.set(n,await hash(await item.z.file(n).async('uint8array')));
-   item.z.file(SHEET,patched);bytes=await item.z.generateAsync({type:'uint8array',compression:'DEFLATE'});
+   // Shared-string entries stay byte-identical; update only the optional occurrence count
+   // when selected text cells are converted to inline strings.
+   let sharedPatch=null;const converted=edits.filter(x=>x.wasShared).length;
+   if(converted&&item.sharedDoc?.documentElement.hasAttribute('count')){
+    const tag=/<sst(?=\s|>)[^>]*>/.exec(item.sharedRaw);assert(tag,'Не найден XML общей таблицы строк.');
+    const countRe=/\bcount\s*=\s*(['"])(\d+)\1/;const cm=countRe.exec(tag[0]);assert(cm&&Number(cm[2])===item.sharedCount,'Некорректный count таблицы строк.');
+    const newCount=item.sharedCount-converted,newTag=tag[0].replace(countRe,'count="'+newCount+'"');
+    sharedPatch=item.sharedRaw.slice(0,tag.index)+newTag+item.sharedRaw.slice(tag.index+tag[0].length);
+    assert(sharedPatch.slice(0,tag.index)+tag[0]+sharedPatch.slice(tag.index+newTag.length)===item.sharedRaw,'Изменились общие строки вне счётчика.');
+    assert(Number(xml(sharedPatch,'sharedStrings result').documentElement.getAttribute('count'))===newCount,'Счётчик общих строк не обновился.');
+   }
+   const originalParts=new Map();for(const n of names)if(n!==SHEET&&!(sharedPatch&&n==='xl/sharedStrings.xml'))originalParts.set(n,await hash(await item.z.file(n).async('uint8array')));
+   item.z.file(SHEET,patched,{createFolders:false});if(sharedPatch)item.z.file('xl/sharedStrings.xml',sharedPatch,{createFolders:false});bytes=await item.z.generateAsync({type:'uint8array',compression:'DEFLATE'});
    assert(bytes.length<=MAX,'Итоговая книга превышает лимит.');
    const reopened=await JSZip.loadAsync(bytes,{checkCRC32:true});assert(same(Object.values(reopened.files).filter(f=>!f.dir).map(f=>f.name).sort(),names),'Состав ZIP частей изменился.');
    for(const [n,h] of originalParts)assert(await hash(await reopened.file(n).async('uint8array'))===h,'Изменилась защищённая часть '+n+'.');
-   assert(await reopened.file(SHEET).async('string')===patched,'Повторное чтение листа не совпало.');
+   assert(await reopened.file(SHEET).async('string')===patched,'Повторное чтение листа не совпало.');if(sharedPatch)assert(await reopened.file('xl/sharedStrings.xml').async('string')===sharedPatch,'Таблица общих строк не совпала.');
    const wb=XLSX.read(bytes,{type:'array',cellFormula:true,cellNF:true,sheetStubs:true}),sheet=wb.Sheets[item.name];
    for(const addr of edit)assert(sheet?.[addr]?.v===wanted.get(addr)&&!sheet[addr].f,'Независимое чтение XLSX не совпало: '+addr+'.');
   }
@@ -388,7 +405,7 @@ async function patchBatch(files,settings,signal){
  const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'});
  const az=await JSZip.loadAsync(bytes,{checkCRC32:true});assert(Object.keys(az.files).length===files.length,'Неполный выходной ZIP.');
  for(const m of manifest)assert(await hash(await az.file(m.output).async('uint8array'))===m.shaAfter,'Хэш файла архива не совпал.');
- return {bytes,name:'Пакет по эталону — проверено.zip',mime:'application/zip',report:['Эталон: '+files[0].name+'. Обработано '+(files.length-1)+' файлов.','Изменено '+changed+' из '+total+' разрешённых ячеек; совпало '+(total-changed)+'.','Защищённые ячейки: '+protectedCells.join(', ')+'. Все прочие байты XML листа и ZIP-части сохранены.','Подтвердите каждый показанный текстовый diff. Пакет не делает выводов о назначении полей, не меняет числа и формулы; пересчёт формул в Excel не выполнялся.'],preview:[{name:'Все разрешённые изменения',rows:[['№','Файл','Ячейка','Было','Будет','Статус'],...diff]}],review:true};
+ return {bytes,name:'Пакет по эталону — проверено.zip',mime:'application/zip',report:['Эталон: '+files[0].name+'. Обработано '+(files.length-1)+' файлов.','Изменено '+changed+' из '+total+' разрешённых ячеек; совпало '+(total-changed)+'.','Защищённые ячейки: '+protectedCells.join(', ')+'. Все прочие байты XML листа и ZIP-части сохранены, кроме технического счётчика общих строк при необходимости.','Подтвердите каждый показанный текстовый diff. Пакет не делает выводов о назначении полей, не меняет числа и формулы; пересчёт формул в Excel не выполнялся.'],preview:[{name:'Все разрешённые изменения',rows:[['№','Файл','Ячейка','Было','Будет','Статус'],...diff]}],review:true};
 }
 
 async function loadInput(input,signal,maxFiles=10){

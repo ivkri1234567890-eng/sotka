@@ -8,6 +8,8 @@ from docx.enum.text import WD_COLOR_INDEX
 from docx.oxml import OxmlElement
 from openpyxl import Workbook,load_workbook
 from openpyxl.styles import PatternFill,Font
+import xlsxwriter
+from xml.etree import ElementTree as ET
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
@@ -76,7 +78,19 @@ def fixtures(p):
         if missing:del s['B6']
         if multi:w.create_sheet('Ещё')['A1']='Дополнительный лист'
         w.save(path)
+    def shared_form(path,i=0,master=False):
+        with xlsxwriter.Workbook(path) as w:
+            s=w.add_worksheet('Форма')
+            fmt=w.add_format({'bg_color':'#FFF0AA'});bold=w.add_format({'bold':True})
+            s.merge_range('A1:B1','Синтетический документ')
+            for r,label in [(2,'VIN'),(3,'Номер'),(4,'Сумма'),(5,'Подписант'),(6,'Должность'),(7,'Примечание'),(8,'Формула')]:s.write(f'A{r}',label)
+            s.write_string('B2',f'XTEST000000{i:06}');s.write_string('B3',f'{i:06}');s.write_number('B4',10000+i)
+            s.write_string('B5','Тестов Аркадий Примерович' if master else 'Старый подписант',fmt)
+            s.write_string('B6','Уполномоченное лицо' if master else 'Другая должность',bold)
+            s.write_string('B7','Без изменения');s.write_formula('B8','=B4*2',None,(10000+i)*2)
     form(p/'reference.xlsx',master=True)
+    shared_form(p/'shared-reference.xlsx',master=True)
+    shared_form(p/'shared-target1.xlsx',100);shared_form(p/'shared-target2.xlsx',101)
     for i in range(1,25):
         d=p/'batch'/f'{i:02}';d.mkdir();form(d/'одинаковый.xlsx',i)
     form(p/'missing-cell.xlsx',25,missing=True);form(p/'formula-edit.xlsx',26,formula_edit=True);form(p/'multi-form.xlsx',27,multi=True)
@@ -205,9 +219,15 @@ def verify_batch(out,targets,reference):
                     else:assert new[cell.coordinate].value==cell.value,(x,cell.coordinate)
                     assert new[cell.coordinate].style_id==cell.style_id,(x,cell.coordinate,'style')
             with zipfile.ZipFile(x) as before,zipfile.ZipFile(io.BytesIO(data)) as after:
-                assert set(before.namelist())==set(after.namelist())
+                assert set(before.namelist())==set(after.namelist()),(set(before.namelist())-set(after.namelist()),set(after.namelist())-set(before.namelist()))
                 for name in before.namelist():
-                    if name!='xl/worksheets/sheet1.xml':assert before.read(name)==after.read(name),(x,name)
+                    if name=='xl/sharedStrings.xml':
+                        b=before.read(name);a=after.read(name)
+                        if b!=a:
+                            br=ET.fromstring(b);ar=ET.fromstring(a);oldCount=int(br.attrib.pop('count'));newCount=int(ar.attrib.pop('count'))
+                            assert oldCount-newCount==m['changed']
+                            assert ET.tostring(br)==ET.tostring(ar),'Shared string content changed'
+                    elif name!='xl/worksheets/sheet1.xml':assert before.read(name)==after.read(name),(x,name)
             assert new['B8'].value=='=B4*2'
 def main():
     server=subprocess.Popen(['node',str(ROOT/'office-proto/server.mjs')],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
@@ -373,6 +393,12 @@ def main():
                 batch_refuse(page,p/'reference.xlsx',[targets[0],p/'formula-edit.xlsx'],reason='формула')
                 batch_refuse(page,p/'reference.xlsx',[targets[0],p/'multi-form.xlsx'],reason='один видимый лист')
                 print('PASS 24 XLSX by reference twice with unique IDs, same filenames, exact untouched ZIP parts/styles/formulas and six refusals',mobile)
+                shared_targets=[p/'shared-target1.xlsx',p/'shared-target2.xlsx']
+                set_batch(page,p/'shared-reference.xlsx',shared_targets);page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
+                confirm(page);out=save(page,folder);verify_batch(out,shared_targets,p/'shared-reference.xlsx')
+                print('PASS real shared-string XLSX from independent writer, exact text and count only update',mobile)
                 # Real dedicated worker under deterministic injected delay, explicitly terminate and repeat.
                 def slow_worker(route):
                     response=route.fetch()
