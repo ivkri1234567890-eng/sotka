@@ -14,7 +14,7 @@ import { Toaster, toast, Modal, Boundary } from './common';
 import { projectJson, safeName } from '../docs/bundle';
 import { thumb } from './offscreen';
 
-export const APP_VERSION = '1.2.2';
+export const APP_VERSION = '1.2.3';
 export type DiskState = 'idle' | 'saving' | 'error';
 const PIN_HASH = '3f83c39e586b757844029ad05bdde398b8df962206745d31450bb4cacee3fe1d';
 async function sha(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
@@ -37,7 +37,7 @@ function Lock({ onOk }: { onOk: () => void }) {
   </div></div>;
 }
 
-function Home({ open, create, projects, reload }: { open: (id: string) => void; create: (name: string, c: ProductConfig) => void; projects: Stored[]; reload: () => void }) {
+function Home({ open, create, projects, reload }: { open: (id: string) => void; create: (name: string, c: ProductConfig) => void; projects: Stored[]; reload: () => Promise<void> }) {
   const [cat, setCat] = useState<ProductConfig['category']>('nightstand');
   const [th, setTh] = useState<Record<string, string>>({});
   const [del, setDel] = useState<Stored | null>(null);
@@ -45,7 +45,7 @@ function Home({ open, create, projects, reload }: { open: (id: string) => void; 
   useEffect(() => { let alive = true; (async () => { for (const it of CATS.flatMap(x => x.items)) { if (!alive) return; await new Promise(r => setTimeout(r, 10)); try { const u = thumb(it.config, it.id); setTh(t => ({ ...t, [it.id]: u })); } catch { /* без превью */ } } })(); return () => { alive = false; }; }, []);
   const importJson = async () => {
     const f = await pickFile('application/json,.json'); if (!f) return;
-    try { const p = migrateProject(JSON.parse(await readText(f))); const s: Stored = { ...p, id: uid(), updated: new Date().toISOString(), draft: false }; await saveProject(s); reload(); toast('Проект открыт из файла'); open(s.id); }
+    try { const p = migrateProject(JSON.parse(await readText(f))); const s: Stored = { ...p, id: uid(), updated: new Date().toISOString(), draft: false }; await saveProject(s); await reload(); toast('Проект открыт из файла'); open(s.id); }
     catch (e: any) { toast(e instanceof SyntaxError ? 'Файл повреждён: это не JSON.' : e.message); }
   };
   const logout = () => { if (isNative()) location.reload(); else { try { sessionStorage.removeItem('sotka-gate'); } catch { /* */ } location.reload(); } };
@@ -89,6 +89,7 @@ export function App() {
   const [unlocked, setUnlocked] = useState(!isNative());
   const [route, setRoute] = useState<Route>(parseHash());
   const [projects, setProjects] = useState<Stored[]>([]);
+  const [projectsLoaded, setProjectsLoaded] = useState(false);
   const [cur, setCur] = useState<Stored | null>(null);
   const [leave, setLeave] = useState(false);
   const writes = useRef(new ProjectWrites());
@@ -97,7 +98,7 @@ export function App() {
   const diskRef = useRef<DiskState>('idle');
   const setDisk = (state: DiskState) => { diskRef.current = state; setDiskState(state); };
   const leaveBusy = useRef(false);
-  const reload = async () => setProjects(await listProjects());
+  const reload = async () => { setProjects(await listProjects()); setProjectsLoaded(true); };
   useEffect(() => { reload(); const f = () => { const r = parseHash(); setRoute(r); if (r.s === 'docs') window.scrollTo(0, 0); }; window.addEventListener('hashchange', f); return () => window.removeEventListener('hashchange', f); }, []);
   useEffect(() => { if (route.s !== 'home') { const p = projects.find(x => x.id === route.id); if (p && (!cur || cur.id !== p.id)) setCur(p); } }, [route, projects]);
   // системная кнопка «Назад» Android
@@ -168,8 +169,11 @@ export function App() {
   };
   if (!unlocked) return <><Lock onOk={() => setUnlocked(true)} /><Toaster /></>;
   let body: React.ReactNode;
-  if (route.s === 'home' || !cur || cur.id !== route.id) body = route.s !== 'home' && !projects.find(x => x.id === (route as any).id) && projects.length ? <div className="wrap"><p>Проект не найден.</p><button className="btn" onClick={() => go('/')}>На главную</button></div>
-    : route.s === 'home' ? <Home open={id => go('/p/' + id)} create={create} projects={projects} reload={reload} /> : <div className="wrap">Загрузка…</div>;
+  if (route.s === 'home') body = <Home open={id => go('/p/' + id)} create={create} projects={projects} reload={reload} />;
+  else if (projectsLoaded && !projects.some(x => x.id === route.id)) body = <div className="wrap"><div className="card" role="status" data-testid="missing-project">
+    <h2>Проект не найден на этом устройстве</h2><p>Возможно, он сохранён в другом браузере или уже удалён. Если у вас есть файл JSON, его можно открыть на главной странице.</p>
+    <button type="button" className="btn" onClick={() => go('/')}>На главную</button></div></div>;
+  else if (!cur || cur.id !== route.id) body = <div className="wrap">Загрузка…</div>;
   else if (route.s === 'edit') body = <Boundary what="Редактор" onBack={() => go('/')}><EditorWrap cur={cur} change={change} saveNow={saveNow} diskState={diskState} onDocs={() => go('/p/' + cur.id + '/docs')} onBack={requestLeave} /></Boundary>;
   else body = <Boundary what="Документы" onBack={() => go('/p/' + cur.id)}><Docs project={cur} onChange={change} onBack={() => history.length > 1 ? history.back() : go('/p/' + cur.id)} /></Boundary>;
   return <>{body}
