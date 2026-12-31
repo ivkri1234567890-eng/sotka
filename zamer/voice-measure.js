@@ -1,4 +1,4 @@
-/* 3.8.9-web-20261231.1 */
+/* 3.8.9-web-20270101.1 */
 /* One-shot, opt-in measurement dictation. Never saves or advances a survey. */
 (function(root){
   'use strict';
