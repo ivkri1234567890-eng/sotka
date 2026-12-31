@@ -9,10 +9,15 @@ async function boundedNavigation(request){
  if(!cached)return fetch(request); // No offline shell: do not fake a successful navigation.
  const controller=new AbortController();
  let timer;
- const network=fetch(request,{signal:controller.signal}).then(async r=>{
-  // A timeout must include the document body, not just response headers.
-  if(r.ok){const complete=r.clone();await complete.arrayBuffer();await cache.put(request,r.clone()).catch(()=>{});}
-  return r;
+ // Fetch the static same-origin document independently of the navigation's cancellation.
+ // Keep redirects and error statuses visible; never cache an unexpected document.
+ const network=fetch(request.url,{credentials:'same-origin',cache:'no-cache',signal:controller.signal,headers:{Accept:'text/html,application/xhtml+xml'}}).then(async r=>{
+  if(!r.ok||r.redirected||!(r.headers.get('content-type')||'').includes('text/html'))return r;
+  const bytes=await r.arrayBuffer();
+  const headers=new Headers(r.headers);headers.delete('content-encoding');headers.delete('content-length');
+  const complete=new Response(bytes,{status:r.status,statusText:r.statusText,headers});
+  if(!new URL(request.url).search)await cache.put(request,complete.clone()).catch(()=>{});
+  return complete;
  }).catch(()=>cached);
  const deadline=new Promise(resolve=>{timer=setTimeout(()=>{controller.abort();resolve(cached)},NAV_LIMIT)});
  try{return await Promise.race([network,deadline]);}finally{clearTimeout(timer);}

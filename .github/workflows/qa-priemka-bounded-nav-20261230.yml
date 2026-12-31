@@ -24,10 +24,6 @@ jobs:
       - if: always()
         run: python priemka/tests/fresh-20261230-ui.py
       - if: always()
-        run: PR_QA_BASELINE=1 python priemka/tests/owner-code-comparison-20261231.py
+        run: python priemka/tests/owner-code-independent-fetch-20261231.py
       - if: always()
-        run: python priemka/tests/owner-code-comparison-20261231.py
-      - if: always()
-        run: PR_QA_BASELINE=1 PR_QA_SETTLE=1 python priemka/tests/owner-code-comparison-20261231.py
-      - if: always()
-        run: PR_QA_SETTLE=1 python priemka/tests/owner-code-comparison-20261231.py
+        run: PR_QA_SETTLE=1 python priemka/tests/owner-code-independent-fetch-20261231.py
