@@ -168,6 +168,7 @@ async function verifyXlsxInput(file,signal){
    assert(p.r>=a.r&&p.r<=b.r&&p.c>=a.c&&p.c<=b.c,'В XML есть ячейка '+addr+' за пределами объявленного диапазона; неполная выгрузка запрещена.');
   }
  }
+ return z;
 }
 function sheetsOf(file,index){
  let base=(index+1)+': '+file.name;
@@ -271,8 +272,127 @@ async function pdf(files,signal){
   return {bytes,name:'PDF — таблицы.xlsx',mime:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',report:['Страниц '+pages.length+', ячеек '+cells+'.','Текстовый слой; выходные ячейки совпали с предпросмотром. Качество исходной таблицы не гарантируется.','Сверьте ВСЕ строки с исходным PDF перед тестовым подтверждением. OCR/изображения пока не поддержаны.'],preview:pages.map((p,i)=>({name:'Страница '+(i+1),rows:p.data})),review:true};
  }finally{signal?.removeEventListener('abort',cancel);await task.destroy().catch(()=>{})}
 }
-async function loadInput(input,signal){
- assert(Array.isArray(input)&&input.length>0&&input.length<=10,'Выберите от 1 до 10 файлов.');
+// Batch reference patch: strict single-sheet OOXML, explicitly agreed plain-text cells only.
+// Do not reserialize the workbook with SheetJS: all other ZIP parts and XML bytes are protected.
+const SML='http://schemas.openxmlformats.org/spreadsheetml/2006/main',RP='http://schemas.openxmlformats.org/package/2006/relationships',RD='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const SHEET='xl/worksheets/sheet1.xml';
+function addresses(s,label){
+ assert(typeof s==='string','Укажите '+label+'.');
+ const a=s.toUpperCase().trim().split(/[\s,;]+/).filter(Boolean);
+ assert(a.length>0&&a.length<=30&&new Set(a).size===a.length,'Укажите от 1 до 30 различных ячеек: '+label+'.');
+ for(const addr of a){const m=/^([A-Z]{1,3})([1-9][0-9]{0,6})$/.exec(addr);assert(m,'Некорректная ячейка '+addr+'.');
+ const col=[...m[1]].reduce((n,x)=>n*26+x.charCodeAt(0)-64,0);assert(col<=16384&&Number(m[2])<=1048576,'Ячейка вне диапазона Excel.')}
+ return a;
+}
+const elements=n=>Array.from(n.children||[]);
+function simpleText(n){
+ assert(n&&elements(n).length===1&&elements(n)[0].namespaceURI===SML&&elements(n)[0].localName==='t'&&elements(elements(n)[0]).length===0,'Расширенное форматирование текста ячейки не поддерживается.');
+ return elements(n)[0].textContent;
+}
+function literal(info,addr,allowBlank){
+ const node=info.cells.get(addr);
+ assert(node,'Ячейка '+addr+' отсутствует в '+info.name+'.');
+ for(const m of info.doc.getElementsByTagNameNS(SML,'mergeCell')){const range=XLSX.utils.decode_range(m.getAttribute('ref')),p=XLSX.utils.decode_cell(addr);assert(!(p.r>=range.s.r&&p.r<=range.e.r&&p.c>=range.s.c&&p.c<=range.e.c)||p.r===range.s.r&&p.c===range.s.c,'Ячейка '+addr+' не является началом объединённой области.')}
+ const ks=elements(node);assert(!ks.some(x=>x.localName==='f'),'Ячейка '+addr+' — формула в '+info.name+'.');
+ assert(Array.from(node.attributes).every(a=>!a.namespaceURI&&['r','s','t'].includes(a.localName)),'У ячейки '+addr+' есть дополнительные метаданные.');
+ let t=node.getAttribute('t'),v;
+ if(t==='inlineStr'){assert(ks.length===1&&ks[0].localName==='is','Неоднозначная строка '+addr+'.');v=simpleText(ks[0])}
+ else if(t==='s'){assert(ks.length===1&&ks[0].localName==='v'&&/^\d+$/.test(ks[0].textContent),'Некорректная ссылка строки '+addr+'.');v=simpleText(info.shared[Number(ks[0].textContent)])}
+ else if(allowBlank&&(!t||t==='n')&&!ks.length)v='';
+ else fail('Ячейка '+addr+' должна быть обычным текстом, число/формула не изменяются.');
+ assert(v.length<=32767&&!/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(v),'Недопустимый текст '+addr+'.');
+ assert((allowBlank&&!v.trim())||(/[A-Za-zА-Яа-яЁё]/.test(v)&&!/^\s*\d/.test(v)&&!/\b[A-Z0-9]{17}\b/i.test(v)),'Ячейка '+addr+' похожа на число или уникальный идентификатор; изменение остановлено.');
+ return {node,value:v};
+}
+async function batchDoc(file,signal){
+ assert(/\.xlsx$/i.test(file.name),'Пакет принимает только XLSX.');
+ const z=await verifyXlsxInput(file,signal);checkAbort(signal);
+ assert(!Object.keys(z.files).some(n=>/vbaProject|externalLinks|embeddings|_xmlsignatures|activeX|connections|pivot|customXml/i.test(n)),'Дополнительные активные/подписанные компоненты книги не поддерживаются.');
+ const wb=xml(await z.file('xl/workbook.xml').async('string'),'workbook');
+ const sheets=Array.from(wb.getElementsByTagNameNS(SML,'sheet'));
+ assert(sheets.length===1&&(!sheets[0].hasAttribute('state')||sheets[0].getAttribute('state')==='visible'),'Требуется один видимый лист.');
+ const rel=z.file('xl/_rels/workbook.xml.rels');assert(rel&&z.file(SHEET),'Не найден стандартный лист sheet1.xml.');
+ const rd=xml(await rel.async('string'),'workbook relationships');
+ const matches=Array.from(rd.getElementsByTagNameNS(RP,'Relationship')).filter(x=>x.getAttribute('Id')===sheets[0].getAttributeNS(RD,'id'));
+ assert(matches.length===1&&['worksheets/sheet1.xml','/xl/worksheets/sheet1.xml'].includes(matches[0].getAttribute('Target'))&&matches[0].getAttribute('Type').endsWith('/worksheet'),'Нестандартная связь листа.');
+ for(const f of Object.values(z.files).filter(f=>!f.dir&&/\.rels$/i.test(f.name))){
+  const d=xml(await f.async('string'),f.name);assert(!Array.from(d.getElementsByTagNameNS(RP,'Relationship')).some(x=>x.getAttribute('TargetMode')==='External'),'Внешние связи не поддерживаются.');
+ }
+ const rx=await z.file(SHEET).async('string'),doc=xml(rx,SHEET);
+ const name=sheets[0].getAttribute('name'),dimension=doc.getElementsByTagNameNS(SML,'dimension')[0]?.getAttribute('ref');
+ const cells=new Map(Array.from(doc.getElementsByTagNameNS(SML,'c')).map(n=>[n.getAttribute('r'),n]));
+ const sharedPart=z.file('xl/sharedStrings.xml'),shared=sharedPart?Array.from(xml(await sharedPart.async('string'),'shared strings').getElementsByTagNameNS(SML,'si')):[];
+ // A raw XML token match has to identify exactly one cell; namespaced or exotic encodings fail closed.
+ assert(doc.documentElement.prefix===null,'Нестандартный префикс разметки листа.');
+ return {file,name,dimension,z,rx,doc,cells,shared};
+}
+function rawCell(rx,addr){
+ const re=/<c(?=\s|>)[^>]*?(?:\/>|>[\s\S]*?<\/c\s*>)/g;
+ const a=[...rx.matchAll(re)].filter(x=>new RegExp("\\br\\s*=\\s*(['\"])"+addr+"\\1").test(x[0].slice(0,x[0].indexOf('>')+1)));
+ assert(a.length===1,'Ячейку '+addr+' невозможно однозначно найти в XML листа.');
+ return {start:a[0].index,end:a[0].index+a[0][0].length,raw:a[0][0]};
+}
+async function patchBatch(files,settings,signal){
+ assert(files.length>=2&&files.length<=25,'Нужен эталон и от 1 до 24 XLSX.');
+ assert(settings?.confirmed===true,'Подтвердите точный список ячеек.');
+ const edit=addresses(settings.edit,'изменяемые ячейки'),protectedCells=addresses(settings.protect,'защищённые ячейки');
+ assert(!edit.some(x=>protectedCells.includes(x)),'Изменяемые и защищённые ячейки пересекаются.');
+ assert(edit.length<=10,'В QA поддерживается не более 10 изменяемых ячеек.');
+ const master=await batchDoc(files[0],signal),wanted=new Map();
+ for(const addr of edit){const v=literal(master,addr,false).value;assert(v.trim(),'Эталонная ячейка '+addr+' пуста.');wanted.set(addr,v)}
+ for(const addr of protectedCells)assert(master.cells.has(addr),'Защищённая ячейка '+addr+' не найдена в эталоне.');
+ const archive=new JSZip(),diff=[],manifest=[];let changed=0,total=0,size=0;
+ for(let i=1;i<files.length;i++){
+  checkAbort(signal);
+  const f=files[i],item=await batchDoc(f,signal);
+  assert(item.name===master.name&&item.dimension===master.dimension,'Лист или диапазон не совпадает с эталоном: '+f.name+'.');
+  for(const addr of protectedCells)assert(item.cells.has(addr),'Защищённая ячейка '+addr+' отсутствует: '+f.name+'.');
+  const edits=[];
+  for(const addr of edit){
+   const {node,value}=literal(item,addr,true),v=wanted.get(addr);total++;
+   diff.push([String(i),f.name,addr,value,v,value===v?'Совпадает':'Изменено']);
+   if(value===v)continue;
+   const token=rawCell(item.rx,addr);
+   assert(!/<(?:!--|!\[CDATA\[|\?)/.test(token.raw),'Нестандартный XML в изменяемой ячейке.');
+   const copy=node.cloneNode(false);copy.setAttribute('t','inlineStr');
+   const is=item.doc.createElementNS(SML,'is'),t=item.doc.createElementNS(SML,'t');t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=v;is.append(t);copy.append(is);
+   const replacement=new XMLSerializer().serializeToString(copy);
+   edits.push({...token,addr,replacement});changed++;
+  }
+  let bytes=f.bytes;
+  if(edits.length){
+   edits.sort((a,b)=>b.start-a.start);let prev=item.rx.length,patched=item.rx;
+   for(const x of edits){assert(x.end<=prev,'Перекрытие изменяемых ячеек.');prev=x.start;patched=patched.slice(0,x.start)+x.replacement+patched.slice(x.end);}
+   const outDoc=xml(patched,SHEET);
+   const outputCells=new Map(Array.from(outDoc.getElementsByTagNameNS(SML,'c')).map(n=>[n.getAttribute('r'),n]));
+   const check={...item,doc:outDoc,cells:outputCells,rx:patched};
+   for(const addr of edit)assert(literal(check,addr,true).value===wanted.get(addr),'Проверка текста '+addr+' не пройдена.');
+   // Inverse raw patch must recreate the original worksheet byte-for-byte.
+   let undo=patched;for(const x of [...edits].reverse()){const token=rawCell(undo,x.addr);assert(token.raw===x.replacement,'Контроль XML ячейки '+x.addr+' не совпал.');undo=undo.slice(0,token.start)+x.raw+undo.slice(token.end);}
+   assert(undo===item.rx,'Изменены данные вне разрешённых XML-ячеек.');
+   const names=Object.values(item.z.files).filter(f=>!f.dir).map(f=>f.name).sort();
+   const originalParts=new Map();for(const n of names)if(n!==SHEET)originalParts.set(n,await hash(await item.z.file(n).async('uint8array')));
+   item.z.file(SHEET,patched);bytes=await item.z.generateAsync({type:'uint8array',compression:'DEFLATE'});
+   assert(bytes.length<=MAX,'Итоговая книга превышает лимит.');
+   const reopened=await JSZip.loadAsync(bytes,{checkCRC32:true});assert(same(Object.values(reopened.files).filter(f=>!f.dir).map(f=>f.name).sort(),names),'Состав ZIP частей изменился.');
+   for(const [n,h] of originalParts)assert(await hash(await reopened.file(n).async('uint8array'))===h,'Изменилась защищённая часть '+n+'.');
+   assert(await reopened.file(SHEET).async('string')===patched,'Повторное чтение листа не совпало.');
+   const wb=XLSX.read(bytes,{type:'array',cellFormula:true,cellNF:true,sheetStubs:true}),sheet=wb.Sheets[item.name];
+   for(const addr of edit)assert(sheet?.[addr]?.v===wanted.get(addr)&&!sheet[addr].f,'Независимое чтение XLSX не совпало: '+addr+'.');
+  }
+  const dest=String(i).padStart(2,'0')+'_'+safeName(f.name).replace(/\.xlsx$/i,'')+'.xlsx';
+  size+=bytes.length;assert(size<=30*1024*1024,'Итоговый ZIP слишком большой.');
+  archive.file(dest,bytes);manifest.push({file:f.name,output:dest,shaBefore:await hash(f.bytes),shaAfter:await hash(bytes),changed:edits.length,protected:protectedCells});checkAbort(signal);
+ }
+ archive.file('protocol.json',JSON.stringify({mode:'TEST_ONLY',reference:files[0].name,edit,protectedCells,changed,total,files:manifest,changes:diff},null,2));
+ const bytes=await archive.generateAsync({type:'uint8array',compression:'DEFLATE'});
+ const az=await JSZip.loadAsync(bytes,{checkCRC32:true});assert(Object.keys(az.files).length===files.length,'Неполный выходной ZIP.');
+ for(const m of manifest)assert(await hash(await az.file(m.output).async('uint8array'))===m.shaAfter,'Хэш файла архива не совпал.');
+ return {bytes,name:'Пакет по эталону — проверено.zip',mime:'application/zip',report:['Эталон: '+files[0].name+'. Обработано '+(files.length-1)+' файлов.','Изменено '+changed+' из '+total+' разрешённых ячеек; совпало '+(total-changed)+'.','Защищённые ячейки: '+protectedCells.join(', ')+'. Все прочие байты XML листа и ZIP-части сохранены.','Подтвердите каждый показанный текстовый diff. Пакет не делает выводов о назначении полей, не меняет числа и формулы; пересчёт формул в Excel не выполнялся.'],preview:[{name:'Все разрешённые изменения',rows:[['№','Файл','Ячейка','Было','Будет','Статус'],...diff]}],review:true};
+}
+
+async function loadInput(input,signal,maxFiles=10){
+ assert(Array.isArray(input)&&input.length>0&&input.length<=maxFiles,'Количество файлов превышает лимит '+maxFiles+'.');
  let total=0,files=[];for(const f of input){checkAbort(signal);assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())});checkAbort(signal)}return files;
 }
 // XLSX/CSV parsing, comparison, output generation and readback run in a dedicated
@@ -295,7 +415,7 @@ function workerJob(kind,files,settings,signal){
  });
 }
 async function process(kind,input,settings,signal){
- const files=await loadInput(input,signal);
+ const files=await loadInput(input,signal,kind==='batch'?25:10);
  const inputHash=await hash(new TextEncoder().encode(JSON.stringify([kind,settings,await Promise.all(files.map(async f=>[f.name,await hash(f.bytes)]))])));
  checkAbort(signal);let result;
  if(kind==='merge'||kind==='reconcile'){
@@ -303,6 +423,7 @@ async function process(kind,input,settings,signal){
   result=await workerJob(kind,files,settings,signal);
  }else if(kind==='word')result=await word(files,settings);
  else if(kind==='pdf')result=await pdf(files,signal);
+ else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else fail('Услуга ещё не включена.');
  checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);checkAbort(signal);return result;
 }

@@ -14,7 +14,7 @@ const staticFiles={
  '/vendor/pdf.worker.min.js':'pomoshnik/pdf.worker.min.js','/vendor/pdf-excel.js':'pomoshnik/pdf-excel.js',
  '/vendor/obrazec-read.js':'otchety/obrazec-read.js'
 };
-const kinds={word:299,merge:299,reconcile:299,pdf:0};
+const kinds={word:299,merge:299,reconcile:299,batch:299,pdf:0};
 const jobs=new Map(),intents=new Map(),sha=/^[a-f0-9]{64}$/,tokenPattern=/^[a-f0-9]{48}$/;const MAX_PENDING=32,MAX_TEST_RECORDS=1000;
 const token=()=>randomBytes(24).toString('hex');
 const eq=(a,b)=>typeof a==='string'&&typeof b==='string'&&tokenPattern.test(a)&&tokenPattern.test(b)&&timingSafeEqual(Buffer.from(a),Buffer.from(b));

@@ -7,6 +7,7 @@ from docx.shared import Inches,RGBColor
 from docx.enum.text import WD_COLOR_INDEX
 from docx.oxml import OxmlElement
 from openpyxl import Workbook,load_workbook
+from openpyxl.styles import PatternFill,Font
 from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
@@ -62,6 +63,23 @@ def fixtures(p):
     xlsx(p/'blankkey.xlsx',[['Артикул','Количество','Комментарий'],[None,3,'x']])
     xlsx(p/'date.xlsx',[['Артикул','Дата'],['009',datetime(2026,1,2)],['010',datetime(2026,2,3)]])
     xlsx(p/'date2.xlsx',[['Дата','Артикул'],[datetime(2026,3,4),'011']])
+    # Synthetic UPD-like forms. Only three ordinary text addresses are authorized.
+    (p/'batch').mkdir()
+    def form(path,i=0,master=False,missing=False,formula_edit=False,multi=False):
+        w=Workbook();s=w.active;s.title='Форма';s.merge_cells('A1:B1');s['A1']='Синтетический документ'
+        for r,label in [(2,'VIN'),(3,'Номер'),(4,'Сумма'),(5,'Подписант'),(6,'Должность'),(7,'Примечание'),(8,'Формула')]:s.cell(r,1,label)
+        s['B2']=f'XTEST000000{i:06}';s['B3']=f'{i:06}';s['B4']=10000+i
+        s['B5']='Тестов Аркадий Примерович' if master else '=SUM(B4)' if formula_edit else 'Старый подписант'
+        if not missing:s['B6']='Уполномоченное лицо' if master else 'Другая должность'
+        s['B7']='Без изменения' if master or i%2==0 else 'Старое примечание'
+        s['B8']='=B4*2';s['B5'].fill=PatternFill('solid',fgColor='FFF0AA');s['B6'].font=Font(bold=True)
+        if missing:del s['B6']
+        if multi:w.create_sheet('Ещё')['A1']='Дополнительный лист'
+        w.save(path)
+    form(p/'reference.xlsx',master=True)
+    for i in range(1,25):
+        d=p/'batch'/f'{i:02}';d.mkdir();form(d/'одинаковый.xlsx',i)
+    form(p/'missing-cell.xlsx',25,missing=True);form(p/'formula-edit.xlsx',26,formula_edit=True);form(p/'multi-form.xlsx',27,multi=True)
     # Two distinct Excel date systems; a 1904 serial must not silently become a 1900 date.
     w=Workbook();w.epoch=CALENDAR_MAC_1904;s=w.active;s.append(['Артикул','Дата']);s.append(['012',datetime(2026,4,5)]);w.save(p/'date1904.xlsx')
     # Wrong declared dimension: nonempty cells outside !ref must never be discarded.
@@ -160,6 +178,37 @@ def doc_content(p):
     return ([x.text for x in d.paragraphs],[[[c.text for c in r.cells] for r in t.rows] for t in d.tables])
 def vals(p,s):
     return list(load_workbook(p,data_only=False)[s].values)
+def set_batch(page,reference,paths,edit='B5, B6, B7',protect='B2 B3 B4 B8'):
+    page.locator('[data-kind=batch]').click();page.locator('#referenceFile').set_input_files(str(reference))
+    assert page.locator('#run').is_disabled()
+    page.locator('#targetFiles').set_input_files([str(x) for x in paths]);page.locator('#editCells').fill(edit);page.locator('#protectCells').fill(protect)
+    assert page.locator('#run').is_disabled()
+    page.locator('#batchConfirm').check()
+def batch_refuse(page,reference,paths,edit='B5 B6 B7',protect='B2 B3 B4 B8',reason=None):
+    set_batch(page,reference,paths,edit,protect);page.locator('#run').click()
+    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+    if reason:assert reason in page.locator('#status').inner_text(),page.locator('#status').inner_text()
+    assert page.locator('#reviewPanel').is_hidden() and page.locator('#download').is_disabled()
+def verify_batch(out,targets,reference):
+    master=load_workbook(reference).active;coords=['B5','B6','B7']
+    with zipfile.ZipFile(out) as z:
+        assert z.testzip() is None
+        proto=json.loads(z.read('protocol.json'));assert proto['total']==len(targets)*3 and len(proto['files'])==len(targets)
+        assert proto['changed']==sum(load_workbook(x).active[a].value!=master[a].value for x in targets for a in coords)
+        assert len(set(m['output'] for m in proto['files']))==len(targets)
+        for x,m in zip(targets,proto['files']):
+            old=load_workbook(x).active;data=z.read(m['output']);new=load_workbook(io.BytesIO(data)).active
+            assert new.title==old.title and new.merged_cells.ranges==old.merged_cells.ranges
+            for row in old:
+                for cell in row:
+                    if cell.coordinate in coords:assert new[cell.coordinate].value==master[cell.coordinate].value
+                    else:assert new[cell.coordinate].value==cell.value,(x,cell.coordinate)
+                    assert new[cell.coordinate].style_id==cell.style_id,(x,cell.coordinate,'style')
+            with zipfile.ZipFile(x) as before,zipfile.ZipFile(io.BytesIO(data)) as after:
+                assert set(before.namelist())==set(after.namelist())
+                for name in before.namelist():
+                    if name!='xl/worksheets/sheet1.xml':assert before.read(name)==after.read(name),(x,name)
+            assert new['B8'].value=='=B4*2'
 def main():
     server=subprocess.Popen(['node',str(ROOT/'office-proto/server.mjs')],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
     try:
@@ -306,6 +355,24 @@ def main():
                 refuse(page,'pdf',[p/'rot.pdf'])
                 refuse(page,'pdf',[p/'wrap.pdf'],'перенос')
                 print('PASS PDF real multipage extraction exact, scanned/rotated refusal',mobile)
+                # 24 form files with identical basenames and different identities, then repeat in reverse order.
+                targets=sorted((p/'batch').glob('*/*.xlsx'))
+                for pack in [targets,list(reversed(targets))]:
+                    set_batch(page,p/'reference.xlsx',pack);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                    assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
+                    assert 'Обработано 24 файлов' in page.locator('#report').inner_text()
+                    assert page.locator('#download').is_disabled()
+                    confirm(page);out=save(page,folder);verify_batch(out,pack,p/'reference.xlsx')
+                page.locator('#editCells').fill('B5')
+                assert page.locator('#resultPanel').is_hidden() and page.locator('#run').is_disabled()
+                batch_refuse(page,p/'reference.xlsx',[targets[0]],edit='B5 B2',protect='B2 B3 B4 B8',reason='пересекаются')
+                batch_refuse(page,p/'reference.xlsx',[targets[0]],edit='B2',protect='B3 B4 B8',reason='идентификатор')
+                batch_refuse(page,p/'reference.xlsx',[targets[0]],edit='B4',protect='B2 B3 B8',reason='обычным текстом')
+                batch_refuse(page,p/'reference.xlsx',[targets[0],p/'missing-cell.xlsx'],reason='отсутствует')
+                batch_refuse(page,p/'reference.xlsx',[targets[0],p/'formula-edit.xlsx'],reason='формула')
+                batch_refuse(page,p/'reference.xlsx',[targets[0],p/'multi-form.xlsx'],reason='один видимый лист')
+                print('PASS 24 XLSX by reference twice with unique IDs, same filenames, exact untouched ZIP parts/styles/formulas and six refusals',mobile)
                 # Real dedicated worker under deterministic injected delay, explicitly terminate and repeat.
                 def slow_worker(route):
                     response=route.fetch()
