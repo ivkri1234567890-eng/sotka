@@ -228,6 +228,17 @@ def main():
                 assert b.sections[0].header.paragraphs[0].text=='Не менять колонтитул'
                 print('PASS Word semantic highlighting, manual page break, page size and header/gutter',mobile)
                 refuse(page,'word',[p/'bad.docx'])
+                # Unsupported and missing IDs must not fall through to generic VAK.
+                for unsupported in ('nntu-ie','unknown-journal',''):
+                    page.locator('[data-kind=word]').click()
+                    page.locator('#profile').evaluate("(e,v)=>{ e.append(new Option('QA unsupported',v)); e.value=v; e.dispatchEvent(new Event('input',{bubbles:true})); }",unsupported)
+                    page.locator('#files').set_input_files(str(p/'article.docx'));page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Остановлено:|Результат подготовлен)'),timeout=45000)
+                    assert page.locator('#status').inner_text().startswith('Остановлено:'),('unsupported',repr(unsupported),page.locator('#status').inner_text())
+                    assert 'профиль' in page.locator('#status').inner_text().lower()
+                    assert page.locator('#reviewPanel').is_hidden() and page.locator('#download').is_disabled()
+                page.locator('#profile').select_option('vak')
+                print('PASS unknown, missing, unsupported Word profile fail closed before checkout',mobile)
                 print('PASS Word 3 real DOCX runs, text/table/math/media preserved, profiles and corrupt refusal',mobile)
                 out=run(page,'merge',[p/'dir1'/'одинаковый.xlsx',p/'dir2'/'одинаковый.xlsx',p/'multi.xlsx'],folder);rows=vals(out,'Свод')
                 assert rows[0][:3]==('Артикул','Количество','Комментарий')
