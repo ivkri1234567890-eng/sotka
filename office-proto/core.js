@@ -774,6 +774,59 @@ async function pptxFromTable(files,settings,signal){
  const count=plan.reduce((n,p)=>n+p.rows.length-1,0);
  return {bytes:out.bytes,name:'Таблица — '+safeName(files[0].name.replace(/\.xlsx$/i,''))+'.pptx',mime:'application/vnd.openxmlformats-officedocument.presentationml.presentation',freePptx:true,preview:plan,report:['Перенесены '+count+' строк, '+plan[0].rows[0].length+' столбцов, '+plan.length+' слайдов.','Порядок данных, текст и ведущие нули сохранены; числа и логические значения перенесены как текст таблицы PowerPoint.','Заголовки повторяются на каждом слайде; итоги и выводы не создаются.','Проверьте читаемость слайдов в PowerPoint. Входной XLSX не изменён.']};
 }
+// Read-only, bounded report audit. Key comparisons preserve type and exact value;
+ // no inferred business rule and no mutation of the original workbook.
+function auditReport(files,settings){
+ assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
+ const tabs=sheetsOf(files[0],0);assert(tabs.length===1,'Проверка отчёта: нужен один видимый лист.');
+ const t=tabs[0],headers=t.header.map(x=>x.v);
+ assert(headers.every(h=>h===h.trim()&&h.length<=80&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(h)),'Заголовки должны быть короткими однострочными без крайних пробелов.');
+ const key=settings?.key,required=settings?.required;
+ assert(typeof key==='string'&&headers.includes(key),'Указанного ключевого заголовка нет: проверьте точное написание.');
+ assert(Array.isArray(required)&&required.length>=1&&required.length<=9&&new Set(required).size===required.length&&required.every(h=>typeof h==='string'&&h!==key&&headers.includes(h)),'Обязательные поля должны быть разными точными заголовками, не включая ключ (от 1 до 9).');
+ const ki=headers.indexOf(key),ri=required.map(h=>headers.indexOf(h)),groups=new Map(),issues=[];
+ const missing=x=>x===null||(x.t==='s'&&!x.v.trim());
+ const loc=(row,col)=>XLSX.utils.encode_cell({r:row-1,c:col});
+ const add=(row,col,type,detail='')=>issues.push({row,col,coordinate:col===-1?String(row):loc(row,col),type,field:col===-1?'—':headers[col],detail});
+ for(const n of t.blank)add(n,-1,'Пустая строка');
+ for(const r of t.rows){
+  const k=r.values[ki];
+  if(missing(k))add(r.row,ki,'Пустой ключ');
+  else{
+   assert(!k.z&&['s','n'].includes(k.t),'Ключ должен быть текстом или числом General, без дат, специальных форматов и логических значений.');
+   const id=JSON.stringify([k.t,k.v]);
+   if(!groups.has(id))groups.set(id,[]);
+   groups.get(id).push(r.row);
+  }
+  for(const i of ri)if(missing(r.values[i]))add(r.row,i,'Пропуск обязательного поля');
+ }
+ for(const rows of groups.values())if(rows.length>1)for(const row of rows)add(row,ki,'Повтор ключа','Первая ячейка группы: '+loc(rows[0],ki)+'; записей '+rows.length);
+ issues.sort((a,b)=>a.row-b.row||a.col-b.col||a.type.localeCompare(b.type,'ru'));
+ const counts={blank:t.blank.length,empty:issues.filter(i=>i.type==='Пустой ключ').length,duplicate:issues.filter(i=>i.type==='Повтор ключа').length,required:issues.filter(i=>i.type==='Пропуск обязательного поля').length};
+ const report=['Источник: '+t.source+'.','Ключ: '+key+'. Обязательные поля: '+required.join(', ')+'.','Непустых строк данных: '+t.rows.length+'; полностью пустых строк внутри диапазона: '+counts.blank+'.','Пустых ключей: '+counts.empty+'; строк с повторяющимся ключом: '+counts.duplicate+'; пропусков обязательных полей: '+counts.required+'.','Проверено только заполнение и точное совпадение ключей (текст отличается от числа; регистр и непустые пробелы значимы). 0 и FALSE считаются заполненными значениями. Пустые строки отмечаются отдельно и не считаются записями.','Исходный XLSX не изменён. Проверка не подтверждает правильность сумм, расчётов или бизнес-данных.'];
+ const headings=['Ячейка / строка','Проблема','Столбец','Подробность'];
+ const details=issues.map(i=>[i.coordinate,i.type,i.field,i.detail]);
+ const body=report.join('\n')+'\n\n'+headings.join('\t')+'\n'+details.map(x=>x.join('\t')).join('\n')+'\n';
+ report.push('Всего замечаний: '+issues.length+'. В предпросмотре до 50; полный перечень в TXT.');
+ return {bytes:new TextEncoder().encode(body),name:'Проверка отчёта — '+safeName(files[0].name.replace(/\.xlsx$/i,''))+'.txt',mime:'text/plain;charset=utf-8',freeAudit:true,preview:[{name:'Замечания (до 50; полное содержание в TXT)',rows:[headings,...details.slice(0,50)]}],report};
+}
+async function excelAudit(files,settings,signal){
+ assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
+ const z=await verifyXlsxInput(files[0],signal);
+ assert(!Object.values(z.files).some(f=>!f.dir&&/^xl\/(?:externalLinks|drawings|charts|embeddings|activeX|pivotTables|vbaProject|tables)/i.test(f.name)),'Объекты, внешние ссылки, структурированные таблицы и сводные не поддерживаются.');
+ const S='http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+ const parts=Object.values(z.files).filter(f=>!f.dir&&/^xl\/worksheets\/[^/]+\.xml$/i.test(f.name));
+ assert(parts.length===1,'Проверка отчёта: нужен один видимый лист.');
+ const d=xml(await parts[0].async('string'),parts[0].name);
+ const ref=d.getElementsByTagNameNS(S,'dimension')[0]?.getAttribute('ref');
+ const m=/^A1:([B-J])([1-9][0-9]{0,2})$/.exec(ref||'');
+ assert(m&&Number(m[2])>=2&&Number(m[2])<=501,'Отчёт: таблица с A1, от 2 до 10 столбцов и не более 500 строк данных.');
+ assert(![...d.getElementsByTagNameNS(S,'row'),...d.getElementsByTagNameNS(S,'col')].some(x=>['1','true'].includes(x.getAttribute('hidden'))),'Скрытые строки/столбцы не поддерживаются.');
+ assert(!['f','mergeCells','hyperlinks','autoFilter','sheetProtection','conditionalFormatting'].some(k=>d.getElementsByTagNameNS(S,k).length),'Формулы, объединения, ссылки, фильтры, защита и условное оформление не поддерживаются.');
+ checkAbort(signal);
+ return workerJob('audit',files,settings,signal);
+}
+
 async function loadInput(input,signal,maxFiles=10){
  assert(Array.isArray(input)&&input.length>0&&input.length<=maxFiles,'Количество файлов превышает лимит '+maxFiles+'.');
  let total=0,files=[];for(const f of input){checkAbort(signal);assert(typeof f.name==='string'&&f.name.length<=250&&f.size>0&&f.size<=MAX,'Пустой или слишком большой файл (до 10 МБ).');total+=f.size;assert(total<=20*1024*1024,'Суммарно не более 20 МБ.');files.push({name:f.name,bytes:new Uint8Array(await f.arrayBuffer())});checkAbort(signal)}return files;
@@ -810,6 +863,7 @@ async function process(kind,input,settings,signal){
  else if(kind==='pdfmerge'||kind==='pdfsplit')result=await pdfPages(kind,files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else if(kind==='pptx')result=await pptxFromTable(files,settings,signal);
+ else if(kind==='audit')result=await excelAudit(files,settings,signal);
  else fail('Услуга ещё не включена.');
  checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);checkAbort(signal);return result;
 }
@@ -829,6 +883,6 @@ function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(file
  out.sort((x,y)=>Number(y.likely)-Number(x.likely)||y.overlap-x.overlap||x.name.localeCompare(y.name,'ru'));
  return out;
 }
-function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);fail('Неизвестная табличная операция.');}
+function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit')return auditReport(files,settings);fail('Неизвестная табличная операция.');}
 globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable};
 })();

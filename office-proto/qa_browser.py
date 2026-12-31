@@ -163,6 +163,20 @@ def fixtures(p):
     w=load_workbook(p/'slides.xlsx');w.active.column_dimensions['C'].hidden=True;w.save(p/'slides-hidden-col.xlsx')
     w=load_workbook(p/'slides.xlsx');w.active['B2'].number_format='0000';w.save(p/'slides-format.xlsx')
 
+
+    # Read-only report audit: zero/FALSE are present, exact text/numeric keys differ,
+    # blank physical rows keep their coordinates, and every repeated row is reported.
+    xlsx(p/'audit-mixed.xlsx',[
+        ['Код','Количество','Согласовано','Комментарий'],
+        ['0001',0,False,'нормально'],['0001',None,True,'повтор'],
+        ['   ',1,None,'нет ключа'],[None,None,None,None],
+        [1,-1,False,'число'],['1',0,False,'текст'],
+        ['0002',None,'  ','пусто'],['0003',1,True,'нормально']])
+    xlsx(p/'audit-clean.xlsx',[['Код','Количество','Согласовано'],['0001',0,False],['0002',2,True]])
+    xlsx(p/'audit-many.xlsx',[['Код','Количество','Согласовано']]+[[f'{i:04}',None,False] for i in range(1,61)])
+    xlsx(p/'audit-oversize.xlsx',[['Код','Количество','Согласовано']]+[[f'{i:04}',1,False] for i in range(1,502)])
+    w=load_workbook(p/'audit-clean.xlsx');w.active['A2'].number_format='0000';w.active['A2']=123;w.save(p/'audit-formatted-key.xlsx')
+
     # Synthetic UPD-like forms. Only three ordinary text addresses are authorized.
     (p/'batch').mkdir()
     def form(path,i=0,master=False,missing=False,formula_edit=False,multi=False):
@@ -423,6 +437,7 @@ def main():
         valid={'intent':secrets.token_hex(24),'kind':'word','inputHash':h,'outputHash':j,'price':299,'reviewed':True}
         assert req('prepare',valid,False)[0]==403
         assert req('prepare',{**valid,'price':0})[0]==400
+        assert req('prepare',{**valid,'kind':'audit','price':0})[0]==400
         assert req('prepare',{**valid,'reviewed':False})[0]==400
         code,o=req('prepare',valid);assert code==201 and o['mode']=='TEST_ONLY'
         replay,dup=req('prepare',valid);assert replay==200 and dup['id']==o['id'] and dup['secret']==o['secret']
@@ -789,6 +804,75 @@ def main():
                 assert not ppt_api,ppt_api
                 context.remove_listener('request',ppt_track)
                 print('PASS Excel to native editable PowerPoint tables, exact independent python-pptx cells, 13/24 rows, 7 slides, bounds, nine refusals, review/stale, no API',mobile)
+
+
+                # Independent openpyxl expected coordinates for all audit issues.
+                audit_api=[]
+                def audit_track(r):
+                    if '/api/' in r.url:audit_api.append(r.url)
+                context.on('request',audit_track)
+                def audit_setup(src,key='Код',required='Количество\nСогласовано'):
+                    set_inputs(page,'audit',[src]);assert page.locator('#run').is_disabled()
+                    page.locator('#auditKey').fill(key);assert page.locator('#run').is_disabled()
+                    page.locator('#auditRequired').fill(required)
+                def expected_audit(src):
+                    sheet=load_workbook(src).active; groups={};items=[]
+                    def missing(v):return v is None or isinstance(v,str) and not v.strip()
+                    for row in sheet.iter_rows(min_row=2):
+                        r=row[0].row
+                        if all(c.value is None or c.value=='' for c in row):
+                            items.append((r,-1,(str(r),'Пустая строка','—','')));continue
+                        k=row[0].value
+                        if missing(k):items.append((r,0,(row[0].coordinate,'Пустой ключ','Код','')))
+                        else:groups.setdefault((type(k),k),[]).append(row[0])
+                        for i in (1,2):
+                            if missing(row[i].value):
+                                items.append((r,i,(row[i].coordinate,'Пропуск обязательного поля',sheet.cell(1,i+1).value,'')))
+                    for cells in groups.values():
+                        if len(cells)>1:
+                            for c in cells:items.append((c.row,0,(c.coordinate,'Повтор ключа','Код',f'Первая ячейка группы: {cells[0].coordinate}; записей {len(cells)}')))
+                    return [x[2] for x in sorted(items,key=lambda x:(x[0],x[1]))]
+                for f in ['audit-mixed.xlsx','audit-clean.xlsx','audit-many.xlsx']:
+                    src=p/f;hsrc=hashlib.sha256(src.read_bytes()).hexdigest();gold=expected_audit(src)
+                    audit_setup(src);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^(Результат подготовлен|Остановлено:)'),timeout=45000)
+                    assert page.locator('#reviewPanel').is_visible(),page.locator('#status').inner_text()
+                    assert page.locator('#checkoutControls').is_hidden() and page.locator('#auditDownload').is_visible()
+                    assert page.locator('#preview tr').count()==min(50,len(gold))+1
+                    page.evaluate("document.querySelector('#reviewed').checked=true;document.querySelector('#pay').disabled=false;document.querySelector('#pay').click()")
+                    page.wait_for_timeout(100);assert not audit_api,audit_api
+                    with page.expect_download() as ev:page.locator('#auditDownload').click()
+                    out=folder/ev.value.suggested_filename;ev.value.save_as(out)
+                    lines=out.read_text(encoding='utf-8').splitlines()
+                    start=lines.index('Ячейка / строка\tПроблема\tСтолбец\tПодробность')+1
+                    actual=[tuple(x.split('\t')) for x in lines[start:] if x]
+                    assert actual==gold,(f,actual,gold)
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc
+                    page.locator('#auditRequired').fill('Количество')
+                    assert page.locator('#auditDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
+                for bad,key,required in [
+                    ('audit-clean.xlsx','Нет такого','Количество'),('audit-clean.xlsx','Код','Количество\nКоличество'),
+                    ('audit-clean.xlsx','Код','Код'),('audit-oversize.xlsx','Код','Количество'),
+                    ('audit-formatted-key.xlsx','Код','Количество'),('slides-hidden-row.xlsx','Артикул','Количество'),
+                    ('slides-hidden-col.xlsx','Артикул','Количество'),('formula.xlsx','Артикул','Количество'),
+                    ('multi.xlsx','Артикул','Количество'),('hidden.xlsx','Артикул','Количество')]:
+                    audit_setup(p/bad,key,required);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditDownload').is_hidden() and page.locator('#reviewPanel').is_hidden()
+                def audit_slow(route):
+                    response=route.fetch()
+                    route.fulfill(response=response,body=response.text()+"\nconst realAuditHandler=self.onmessage;self.onmessage=e=>setTimeout(()=>realAuditHandler(e),2000);")
+                context.route('**/spreadsheet-worker.js',audit_slow)
+                audit_setup(p/'audit-mixed.xlsx')
+                with page.expect_event('worker',timeout=15000) as ev:page.locator('#run').click()
+                assert ev.value.url.endswith('/spreadsheet-worker.js')
+                page.locator('#cancelRun').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Обработка отменена'))
+                page.wait_for_timeout(2200);assert page.locator('#auditDownload').is_hidden() and page.locator('#run').is_enabled()
+                context.unroute('**/spreadsheet-worker.js',audit_slow)
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                assert page.locator('#auditDownload').is_visible() and not audit_api,audit_api
+                context.remove_listener('request',audit_track)
+                print('PASS Excel read-only pre-submission report audit, exact openpyxl-derived coordinates including skipped rows, clean/60-issue input, ten refusals, cancel/redo/stale, no API',mobile)
 
                 # OCR is actual local Tesseract, not mocked. Recognized numeric identifiers and corrected output are independently reopened.
                 gold_ocr=json.loads((p/'ocr-truth.json').read_text(encoding='utf-8'))
