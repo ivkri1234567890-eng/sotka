@@ -247,7 +247,7 @@ async function formatDocx(bytes, s, { refLookup, onProgress } = {}) {
         return open2 + setProps(rp || '', 'w:rPr', RPR, ['w:rFonts', 'w:sz', 'w:szCs', 'w:color', 'w:kern', 'w:w', 'w:spacing', 'w:highlight'].concat(bold ? ['w:b', 'w:bCs'] : []), addR);
       });
       if (upper) inner = inner.replace(/(<w:t(?:\s[^>]*)?>)([^<]*)(<\/w:t>)/g, (m0, a, t, b) => a + esc(unxml(t).toUpperCase()) + b);
-      if (/^h\d|struct/.test(it.kind)) inner = inner.replace(/(<w:t(?:\s[^>]*)?>)([^<]*?)\.(<\/w:t>)(?![\s\S]*<w:t\b)/, '$1$2$3');   // без точки в конце заголовка
+      if (!s.preserveText && /^h\d|struct/.test(it.kind)) inner = inner.replace(/(<w:t(?:\s[^>]*)?>)([^<]*?)\.(<\/w:t>)(?![\s\S]*<w:t\b)/, '$1$2$3');   // без точки в конце заголовка
     }
     out += open + pPr + inner + '</w:p>';
   }

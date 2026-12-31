@@ -1,0 +1,29 @@
+name: Universal office prototype QA
+on:
+  push:
+    branches: [qa/office-prototype-20261231]
+    paths:
+      - 'office-proto/**'
+      - 'pomoshnik/format.js'
+      - '.github/workflows/office-prototype-qa-20261231.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install test dependencies
+        run: python -m pip install --disable-pip-version-check playwright==1.51.0 python-docx==1.1.2 openpyxl==3.1.5 reportlab==4.2.5
+      - name: Browser QA
+        run: |
+          node --version
+          google-chrome --version
+          python office-proto/qa_browser.py
