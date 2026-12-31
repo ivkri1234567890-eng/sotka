@@ -1,0 +1,30 @@
+name: Synthetic Tablextract comparison
+on:
+  push:
+    branches: [qa/pomoshnik-tablextract-benchmark-20261231]
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /pomoshnik/pdf-excel.js
+            /pomoshnik/pdf.min.js
+            /pomoshnik/pdf.worker.min.js
+            /pomoshnik/benchmark-tablextract/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python -m pip install --disable-pip-version-check reportlab==4.4.4
+      - working-directory: pomoshnik/benchmark-tablextract
+        run: |
+          test "$(npm view @context-dot-dev/tablextract@0.1.1 dist.integrity)" = "sha512-pUKztLpMeIoiI8wQAn+maJz1w9cWhMBNxk6ZtJLYcLlF8GtcUm8S40WiYu+ocujAeYTEhzu278K2pUkj1ddyzA=="
+          npm install --ignore-scripts --no-audit --no-fund --save-exact @context-dot-dev/tablextract@0.1.1 pdfjs-dist@5.4.296
+          python generate.py
+          node benchmark.mjs
