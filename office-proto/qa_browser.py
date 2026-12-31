@@ -1,11 +1,12 @@
 """Synthetic QA only. Downloads reopened independently using python-docx/openpyxl."""
-import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re
+import base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random
 from collections import Counter
 from datetime import datetime
 from docx import Document
 from docx.shared import Inches
 from docx.oxml import OxmlElement
 from openpyxl import Workbook,load_workbook
+from openpyxl.utils.datetime import CALENDAR_MAC_1904
 from reportlab.pdfgen import canvas
 from reportlab.lib.utils import ImageReader
 from playwright.sync_api import sync_playwright,expect
@@ -51,6 +52,44 @@ def fixtures(p):
     xlsx(p/'blankkey.xlsx',[['Артикул','Количество','Комментарий'],[None,3,'x']])
     xlsx(p/'date.xlsx',[['Артикул','Дата'],['009',datetime(2026,1,2)],['010',datetime(2026,2,3)]])
     xlsx(p/'date2.xlsx',[['Дата','Артикул'],[datetime(2026,3,4),'011']])
+    # Two distinct Excel date systems; a 1904 serial must not silently become a 1900 date.
+    w=Workbook();w.epoch=CALENDAR_MAC_1904;s=w.active;s.append(['Артикул','Дата']);s.append(['012',datetime(2026,4,5)]);w.save(p/'date1904.xlsx')
+    # Wrong declared dimension: nonempty cells outside !ref must never be discarded.
+    xlsx(p/'narrow-source.xlsx',[['Артикул','Количество','Комментарий'],['N1',1,'inside'],['N2',2,'outside']])
+    with zipfile.ZipFile(p/'narrow-source.xlsx') as a,zipfile.ZipFile(p/'narrow.xlsx','w',zipfile.ZIP_DEFLATED) as b:
+        for n in a.namelist():
+            d=a.read(n)
+            if n=='xl/worksheets/sheet1.xml':d=d.replace(b'<dimension ref="A1:C3"',b'<dimension ref="A1:C2"')
+            b.writestr(n,d)
+    # Corrupt only the stored checksum for a worksheet, not the content itself.
+    raw=bytearray((p/'old.xlsx').read_bytes());i=raw.find(b'PK\x01\x02')
+    while i>=0:
+        n,x,c=struct.unpack_from('<HHH',raw,i+28)
+        if raw[i+46:i+46+n]==b'xl/worksheets/sheet1.xml':
+            raw[i+16]^=0xff;break
+        i=i+46+n+x+c
+        if raw[i:i+4]!=b'PK\x01\x02':raise AssertionError('fixture central directory')
+    assert i>=0;(p/'badcrc.xlsx').write_bytes(raw)
+    (p/'oversize.csv').write_text('Артикул;Количество;Комментарий\nABC;0;'+('x'*32768),encoding='utf-8')
+    (p/'control.csv').write_text('Артикул;Количество;Комментарий\nABC;0;bad\x01text',encoding='utf-8')
+    # Reproducible but distinct workbooks; vary columns, row orders, types, dates, zeros and special text.
+    expected={}
+    for seed in (17,901):
+        rng=random.Random(seed);d=p/f'stress{seed}';d.mkdir();allrows=[]
+        for f in range(10):
+            w=Workbook();s=w.active;s.title=f'Лист {f+1}'
+            keys=['Артикул','Количество','Комментарий','Активен','Дата']
+            order=list(range(5))
+            if f:rng.shuffle(order)
+            s.append([keys[j] for j in order])
+            for n in range(200):
+                vals=[f'{n:05}',rng.choice([0,-5,1.25,12345]),rng.choice(['текст','A&B <C>', 'число 001', 'строка\n2',None]),bool(rng.getrandbits(1)),datetime(2026,1+n%12,1+n%27)]
+                s.append([vals[j] for j in order]);allrows.append(tuple(vals))
+                if n%49==0:s.append([None]*5)
+            if f%2:s.auto_filter.ref=s.dimensions;s.row_dimensions[3].hidden=True
+            w.save(d/f'пакет{f:02}.xlsx')
+        expected[seed]=allrows
+    (p/'stress.json').write_text(json.dumps(expected,default=str,ensure_ascii=False),encoding='utf-8')
     (p/'1.csv').write_text('Артикул;Количество;Комментарий\n0009;0;"строка; с разделителем"\n0010;=2+3;"две\nстроки"\n',encoding='utf-8')
     (p/'2.csv').write_text('Комментарий;Артикул;Количество\n"""кавычки""";0011;00\n',encoding='utf-8')
     (p/'broken.csv').write_text('Артикул;Количество;Комментарий\n008;2;"не закрыто',encoding='utf-8')
@@ -151,6 +190,20 @@ def main():
                 out=run(page,'merge',[p/'date.xlsx',p/'date2.xlsx'],folder);assert [r[1] for r in vals(out,'Свод')[1:]]==[datetime(2026,1,2),datetime(2026,2,3),datetime(2026,3,4)]
                 out=run(page,'merge',[p/f'pack{i}.xlsx' for i in range(10)],folder);rows=vals(out,'Свод');assert len(rows)==11 and sum(r[1] for r in rows[1:])==45
                 for bad,reason in [('incompatible.xlsx','Колонки'),('formula.xlsx','Формула'),('hidden.xlsx','Скрытый'),('broken.csv','кавычки'),('fake.xlsx',None)]:refuse(page,'merge',[p/'old.xlsx',p/bad],reason)
+                # Independent readout of both randomized batches, no totals-only assertion.
+                gold=json.loads((p/'stress.json').read_text())
+                for seed in (17,901):
+                    out=run(page,'merge',sorted((p/f'stress{seed}').glob('*.xlsx')),folder)
+                    rr=vals(out,'Свод');actual=[list(r[:4])+[str(r[4])] for r in rr[1:]]
+                    assert actual==gold[str(seed)],('stress',seed,len(actual))
+                    assert len(rr)==2001 and len({r[5] for r in rr[1:]})==10
+                print('PASS stress 2 x 10 files x 200 rows, exact typed values, filters/hidden rows, repeated execution',mobile)
+                refuse(page,'merge',[p/'date.xlsx',p/'date1904.xlsx'],'1904')
+                refuse(page,'merge',[p/'old.xlsx',p/'narrow.xlsx'],'диапазон')
+                refuse(page,'merge',[p/'old.xlsx',p/'badcrc.xlsx'])
+                refuse(page,'merge',[p/'old.xlsx',p/'oversize.csv'])
+                refuse(page,'merge',[p/'old.xlsx',p/'control.csv'])
+                print('PASS hostile inputs: date epoch, lying dimension, bad CRC, oversize text and XML control',mobile)
                 print('PASS merge: repeated file names, reordered columns, 2 sheets, blank rows, duplicates, CSV zero/text/multiline, dates, 10-file pack and 5 refusals',mobile)
                 out=run(page,'reconcile',[p/'old.xlsx',p/'new.xlsx'],folder)
                 counts=dict(vals(out,'Контроль')[1:]);assert counts=={'Добавлено':1,'Удалено':1,'Изменено':1,'Совпадает':1},counts
