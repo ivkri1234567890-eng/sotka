@@ -16,9 +16,13 @@ jobs:
       - name: Check public entries in fresh desktop/mobile browser
         run: |
           python3 - <<'PY'
-          import json, sys
+          import json, sys, hashlib, urllib.request
           from playwright.sync_api import sync_playwright
           base='https://ivkri1234567890-eng.github.io'
+          hub_bytes=urllib.request.urlopen(base+'/sotka/hub.js',timeout=25).read()
+          blob=hashlib.sha1(b'blob '+str(len(hub_bytes)).encode()+b'\x00'+hub_bytes).hexdigest()
+          print('LIVE HUB BLOB '+blob+' EXPECTED 49006cc670c5d16f0cd53067d373c8118250d906 2027-01-02')
+          assert blob=='49006cc670c5d16f0cd53067d373c8118250d906'
           apps={'hub':'/sotka/hub/','gandiva':'/sotka/gandiva/','ege':'/sotka/','otchety':'/sotka/otchety/','kit':'/sotka/harness-kit/','zamer':'/sotka/zamer/','priemka':'/sotka/priemka/','sarkoidoz':'/sotka/sarkoidoz/','scan':'/sotka/scan/','pomoshnik':'/sotka/pomoshnik/','forma':'/sotka/forma/','smu':'/smu-erp/'}
           private={'gandiva','kit','sarkoidoz','priemka'}
           results=[]
