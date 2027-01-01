@@ -173,6 +173,16 @@ def fixtures(p):
         ['   ',1,None,'нет ключа'],[None,None,None,None],
         [1,-1,False,'число'],['1',0,False,'текст'],
         ['0002',None,'  ','пусто'],['0003',1,True,'нормально']])
+    for tag, rows in [
+        ('ok',[['0001',0.1],['0002',0.2],['0003',-0.0001],['Итого',0.2999]]),
+        ('bad',[['A',12.3456],['B',-0.3456],['Итого',11.99]]),
+        ('text',[['A',12],['B','0'],['Итого',12]]),
+        ('duplicate',[['Итого',2],['B',1],['Итого',3]]),
+        ('nonlast',[['Итого',2],['B',1]]),
+        ('missing',[['A',2],['B',1]]),
+        ('blank',[['A',2],[None,None],['Итого',2]]),
+        ('many',[[str(i),0.0001] for i in range(499)]+[['Итого',0.0499]])]:
+        xlsx(p/('audit-total-'+tag+'.xlsx'),[['Код','Сумма']]+rows)
     xlsx(p/'audit-suggest.xlsx',[['Код','Кол-во','Цена за единицу','Сумма'],['0001',2,3,6],['0002',3,2.5,7.49],['0003','2',4,8],['0004',0,8,0],['0005',0.3333,3,1]])
     xlsx(p/'audit-ambiguous.xlsx',[['Код','Количество','Кол-во','Цена','Сумма'],['0001',1,2,3,6]])
     xlsx(p/'audit-duplicate-header.xlsx',[['Код','Количество','Цена','цена','Сумма'],['0001',1,2,3,6]])
@@ -1494,8 +1504,8 @@ def main():
                         fs.locator('select').select_option(typ)
                         fs.locator('[data-field=a]').fill(a)
                         if typ not in ('nonneg',):fs.locator('[data-field=b]').fill(b)
-                        if typ in ('mul','sum','sub','required_if'):fs.locator('[data-field=c]').fill(c)
-                        if typ in ('mul','sum','sub'):fs.locator('[data-field=tolerance]').fill(tol)
+                        if typ in ('mul','sum','sub','required_if','column_total'):fs.locator('[data-field=c]').fill(c)
+                        if typ in ('mul','sum','sub','column_total'):fs.locator('[data-field=tolerance]').fill(tol)
                 def independent_rules(src,rules):
                     sh=load_workbook(src).active;head=[c.value for c in sh[1]];expected=[];stats=[]
                     def number(cell):
@@ -1609,6 +1619,58 @@ def main():
                 assert not rule_api
                 context.remove_listener('request',rule_track)
                 print('PASS ambiguous, duplicate, missing and formula header suggestions refused, no duplicate rule, no API',mobile)
+
+                # Explicit last-row aggregate, independent Decimal/openpyxl, never treats text as zero.
+                context.on('request',rule_track)
+                def total_setup(tag,tol='0'):
+                    src=p/('audit-total-'+tag+'.xlsx')
+                    audit_setup(src,'Код','Сумма')
+                    page.locator('#rulesDetails summary').click()
+                    fs=page.locator('#auditRules fieldset').first
+                    fs.locator('select').select_option('column_total')
+                    for key,value in [('a','Код'),('b','Итого'),('c','Сумма'),('tolerance',tol)]:
+                        fs.locator('[data-field='+key+']').fill(value)
+                    return src,fs
+                for tag,tol in [('ok','0'),('bad','0'),('bad','0.01'),('text','0'),('many','0')]:
+                    src,fs=total_setup(tag,tol)
+                    hsrc=hashlib.sha256(src.read_bytes()).hexdigest()
+                    sh=load_workbook(src).active
+                    values=[r[1] for r in sh.iter_rows(min_row=2)]
+                    invalid=[v for v in values if type(v.value) not in (int,float)]
+                    if invalid:
+                        state=2;coordinate=invalid[0].coordinate
+                    else:
+                        expected=sum(Decimal(str(v.value)) for v in values[:-1])
+                        actual=Decimal(str(values[-1].value))
+                        state=int(abs(actual-expected)>Decimal(tol));coordinate=values[-1].coordinate
+                    page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                    with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                    dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                    wb=load_workbook(dest);control=dict(list(wb['Контроль'].values)[1:])
+                    counts=[0,0,0,0];counts[state]=1
+                    assert [control[k+' 1'] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==counts
+                    issues=[r for r in list(wb['Замечания'].values)[1:] if r[2] in ('Арифметическая ошибка','Правило не проверено')]
+                    if state:
+                        assert len(issues)==1 and issues[0][1]==coordinate and issues[0][2]==('Арифметическая ошибка' if state==1 else 'Правило не проверено')
+                        if state==1:assert 'разница -0.01' in issues[0][8],issues
+                    else:assert not issues,issues
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc
+                    assert page.locator('#checkoutControls').is_hidden()
+                    fs.locator('[data-field=b]').fill('Всего')
+                    assert page.locator('#auditDownload').is_hidden() and page.locator('#auditXlsxDownload').is_hidden()
+                print('PASS aggregate column total independent Decimal, 499 rows, negative and fractional values, tolerance, literal numeric text unverified, stale invalidation',mobile)
+                for tag in ('duplicate','nonlast','missing','blank'):
+                    total_setup(tag);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditDownload').is_hidden() and page.locator('#auditXlsxDownload').is_hidden()
+                src,fs=total_setup('ok')
+                fs.locator('[data-field=tolerance]').fill('-1')
+                page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS ambiguous or absent total label, internal blank, invalid tolerance refused, no API',mobile)
 
                 # Independent exact whole-row deduplication with every source coordinate.
                 dedup_api=[]
