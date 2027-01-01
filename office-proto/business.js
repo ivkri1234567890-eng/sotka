@@ -17,10 +17,10 @@ function addField(parent,key,label){
 }
 for(const side of ['seller','buyer'])for(const [k,label] of Object.entries(Q.businessFields))addField($(side+'Fields'),side+'.'+k,label);
 for(const [k,label] of Object.entries(Q.businessManual))addField($('manualFields'),k,label+' (если нужен в шаблоне)');
-let calculated=null,applied=null;
+let calculated=null,applied=null,appliedItems=false;
 function invoiceInvalidate(){
  if(applied){for(const key of ['net','vat','total'])if(fields.get(key).value===applied[key])fields.get(key).value='';applied=null;}
- calculated=null;$('invoiceCheck').hidden=true;$('invoiceConfirmed').checked=false;$('invoiceApply').disabled=true;
+ appliedItems=false;calculated=null;$('invoiceIncludeItems').checked=false;$('invoiceCheck').hidden=true;$('invoiceConfirmed').checked=false;$('invoiceApply').disabled=true;
  $('invoicePreview').replaceChildren();$('invoiceTotals').textContent='';$('invoiceCalcStatus').textContent='Расчёт не подтверждён.';
  clearResult();
 }
@@ -48,10 +48,14 @@ $('invoiceCompute').onclick=()=>{
  }catch(e){$('invoiceCalcStatus').textContent='Расчёт не выполнен: '+e.message;}
 };
 $('invoiceConfirmed').onchange=()=>{$('invoiceApply').disabled=!calculated||!$('invoiceConfirmed').checked;};
+$('invoiceIncludeItems').onchange=()=>{
+ if(applied){for(const key of ['net','vat','total'])if(fields.get(key).value===applied[key])fields.get(key).value='';applied=null;}
+ appliedItems=false;$('invoiceConfirmed').checked=false;$('invoiceApply').disabled=true;clearResult();
+};
 $('invoiceApply').onclick=()=>{
  if(!calculated||!$('invoiceConfirmed').checked||type!=='invoice')return;
- applied=calculated;for(const k of ['net','vat','total'])fields.get(k).value=applied[k];
- clearResult();$('invoiceCalcStatus').textContent='Итоги перенесены. Заполните шаблон и проверьте подстановки.';
+ applied=calculated;appliedItems=$('invoiceIncludeItems').checked;for(const k of ['net','vat','total'])fields.get(k).value=applied[k];
+ clearResult();$('invoiceCalcStatus').textContent=appliedItems?'Итоги и позиции подтверждены. Выберите XLSX с нужными маркерами.':'Итоги перенесены. Заполните шаблон и проверьте подстановки.';
 };
 function addMapping(){
  if($('businessMappings').children.length>=20)return;
@@ -100,7 +104,7 @@ $('businessBuild').onclick=async()=>{
   if(applied&&['net','vat','total'].some(k=>fields.get(k).value!==applied[k]))throw Error('Итоги изменены вручную после расчёта. Сбросьте расчёт или перенесите итоги заново.');
   const values=Object.fromEntries([...fields].map(([k,i])=>[k,i.value.trim()]));
   const assignments=$('businessMode').value==='cells'?[...$('businessMappings').children].map(row=>({addr:row.querySelector('[data-map-addr]').value.trim().toUpperCase(),key:row.querySelector('[data-map-key]').value})):null;
-  const r=await Q.businessPrepare($('businessTemplate').files[0],values,c.signal,assignments);
+  const r=await Q.businessPrepare($('businessTemplate').files[0],values,c.signal,assignments,appliedItems?applied:null);
   if(run!==seq||c.signal.aborted)return;
   result=r;const list=$('businessPreview');
   for(const e of r.edits){const li=document.createElement('li');li.textContent=e.location+' · {{'+e.token+'}} → '+e.value;list.append(li);}

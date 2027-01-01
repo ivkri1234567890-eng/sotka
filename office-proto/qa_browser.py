@@ -483,6 +483,22 @@ def business_fixtures(p):
     for i,key in enumerate(['net','vat','total'],1):
         s.cell(i,1,key);s.cell(i,2,'{{'+key+'}}')
     w.save(p/'calc-business.xlsx')
+    w=Workbook();s=w.active;s.title='Позиции'
+    keys=['name','qty','price','rate','net','vat','total']
+    for i in range(1,21):
+        s.cell(i,1,i)
+        for j,key in enumerate(keys,2):
+            c=s.cell(i,j,'{{item'+str(i)+'.'+key+'}}');c.fill=PatternFill('solid',fgColor='FFFF00');c.number_format='@'
+    s.column_dimensions['B'].width=40
+    for i,key in enumerate(['net','vat','total'],22):
+        s.cell(i,1,key);s.cell(i,2,'{{'+key+'}}')
+    s['A25']='Не менять';s['B25']=123
+    w.save(p/'items-business.xlsx')
+    s['H20']='Нет маркера';w.save(p/'items-missing.xlsx')
+    s['H20']='{{item20.total}}';s['H19']='{{item20.total}}';w.save(p/'items-duplicate.xlsx')
+    s['H19']='{{item19.total}}';s['C20'],s['D20']=s['D20'].value,s['C20'].value;w.save(p/'items-columns.xlsx')
+    s['C20'],s['D20']=s['D20'].value,s['C20'].value;s.row_dimensions[20].hidden=True;w.save(p/'items-hidden.xlsx')
+
 
 
 
@@ -641,6 +657,46 @@ def business_test(page,context,p,folder,mobile):
     assert [load_workbook(dest).active[f'B{i}'].value for i in range(1,4)]==totals
     assert [load_workbook(p/'calc-business.xlsx').active[f'B{i}'].value for i in range(1,4)]==['{{net}}','{{vat}}','{{total}}']
     print('PASS invoice 20 lines exact Python Decimal half-up net/VAT/total, explicit review, XLSX readback',mobile)
+    # Every calculated line is mapped by exact explicit marker, no inferred rows.
+    page.locator('#businessTemplate').set_input_files(str(p/'items-business.xlsx'))
+    page.locator('#businessBuild').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile('^Документ не создан:.*item1'),timeout=45000)
+    line(0,'name').fill('=1+1')
+    page.locator('#invoiceCompute').click()
+    page.locator('#invoiceIncludeItems').check()
+    assert page.locator('#invoiceApply').is_disabled()
+    page.locator('#invoiceConfirmed').check();page.locator('#invoiceApply').click()
+    page.locator('#businessBuild').click()
+    expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    assert page.locator('#businessPreview li').count()==143 and page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    dest=folder/('invoice-items-'+str(mobile)+'.xlsx');dl.value.save_as(str(dest))
+    original=load_workbook(p/'items-business.xlsx').active;out=load_workbook(dest).active
+    for i,(name,qty,price,rate) in enumerate(rows,1):
+        n,v,t=exp[i-1]
+        expected=['=1+1' if i==1 else name,qty.replace('.',','),money(Decimal(price)),rate.replace('.',','),money(n),money(v),money(t)]
+        assert [out.cell(i,j).value for j in range(2,9)]==expected
+        assert all(out.cell(i,j).style_id==original.cell(i,j).style_id and out.cell(i,j).data_type=='s' for j in range(2,9))
+        assert out.cell(i,1).value==i
+    assert [out.cell(i,2).value for i in range(22,25)]==totals
+    assert out['B25'].value==123 and out['A25'].value=='Не менять' and out.column_dimensions['B'].width==40
+    with zipfile.ZipFile(p/'items-business.xlsx') as a,zipfile.ZipFile(dest) as b:
+        for name in a.namelist():
+            if name!='xl/worksheets/sheet1.xml':assert a.read(name)==b.read(name)
+    print('PASS invoice 20 marked rows, 140 literal fields and three totals exact independently, styles and untouched ZIP preserved',mobile)
+    for bad in ['items-missing.xlsx','items-duplicate.xlsx','items-columns.xlsx','items-hidden.xlsx','contract-template.docx','calc-business.xlsx']:
+        page.locator('#businessTemplate').set_input_files(str(p/bad));page.locator('#businessBuild').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile('^Документ не создан:'),timeout=45000)
+        assert page.locator('#businessDownload').is_disabled()
+    page.locator('#businessTemplate').set_input_files(str(p/'items-business.xlsx'))
+    page.locator('#invoiceIncludeItems').uncheck();assert page.locator('#businessDownload').is_disabled() and page.locator('#invoiceApply').is_disabled()
+    page.locator('#invoiceConfirmed').check();page.locator('#invoiceApply').click()
+    page.locator('#businessBuild').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile('^Документ не создан:.*item1'),timeout=45000)
+    page.locator('#businessTemplate').set_input_files(str(p/'calc-business.xlsx'))
+    print('PASS invoice items unconfirmed, missing, duplicate, misaligned, hidden, unsupported DOCX and insufficient marker templates refused',mobile)
+
     line(0,'rate').fill('')
     assert page.locator('#businessDownload').is_disabled() and page.locator('#invoiceApply').is_disabled()
     assert [f(k).input_value() for k in ['net','vat','total']]==['','','']
