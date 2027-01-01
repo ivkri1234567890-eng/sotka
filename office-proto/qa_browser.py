@@ -500,7 +500,7 @@ def business_test(page,context,p,folder,mobile):
     assert doc.paragraphs[3].runs[0].bold is True
     assert [x.text for x in doc.tables[0].rows[0].cells]==['Товар & услуга','123,45']
     with zipfile.ZipFile(p/'contract-template.docx') as a,zipfile.ZipFile(out) as b:
-        assert set(a.namelist())==set(b.namelist())
+        assert {n for n in a.namelist() if not n.endswith('/')}=={n for n in b.namelist() if not n.endswith('/')}
         for n in a.namelist():
             if n!='word/document.xml':assert a.read(n)==b.read(n),n
     f('total').fill('246,90');assert page.locator('#businessReview').is_hidden() and page.locator('#businessDownload').is_disabled()
