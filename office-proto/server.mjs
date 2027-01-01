@@ -9,7 +9,8 @@ const ROOT=fileURLToPath(new URL('../',import.meta.url));
 const PORT=Number(process.env.PORT||8791);
 const URL_BASE='http://127.0.0.1:'+PORT;
 const staticFiles={
- '/':'office-proto/index.html','/style.css':'office-proto/style.css','/core.js':'office-proto/core.js','/app.js':'office-proto/app.js','/business.js':'office-proto/business.js','/spreadsheet-worker.js':'office-proto/spreadsheet-worker.js',
+ '/':'office-proto/index.html','/style.css':'office-proto/style.css','/core.js':'office-proto/core.js','/app.js':'office-proto/app.js','/business.js':'office-proto/business.js','/business-pdf.js':'office-proto/business-pdf.js',
+ '/vendor/fontkit.js':'office-proto/node_modules/@pdf-lib/fontkit/dist/fontkit.umd.min.js','/vendor/dejavu-sans.ttf':'office-proto/node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf','/vendor/dejavu-license.txt':'office-proto/node_modules/dejavu-fonts-ttf/LICENSE','/spreadsheet-worker.js':'office-proto/spreadsheet-worker.js',
  '/vendor/jszip.js':'otchety/jszip.min.js','/vendor/xlsx.js':'otchety/xlsx.full.min.js',
  '/vendor/format.js':'pomoshnik/format.js','/vendor/pdf.js':'pomoshnik/pdf.min.js',
  '/vendor/pdf.worker.min.js':'pomoshnik/pdf.worker.min.js','/vendor/pdf-excel.js':'pomoshnik/pdf-excel.js',
@@ -76,7 +77,7 @@ const s=http.createServer(async(req,res)=>{
  if(req.headers.host!==('127.0.0.1:'+PORT)&&req.headers.host!==('localhost:'+PORT))return send(res,403,{error:'Localhost only'});
  const u=new URL(req.url,URL_BASE);
  if(req.method==='GET'&&Object.hasOwn(staticFiles,u.pathname)&&!u.search){
-  try{let b=await readFile(path.join(ROOT,staticFiles[u.pathname]));let typ=u.pathname==='/'?'text/html; charset=utf-8':u.pathname.endsWith('.css')?'text/css; charset=utf-8':u.pathname.endsWith('.gz')?'application/gzip':'application/javascript; charset=utf-8';res.writeHead(200,{'Content-Type':typ,'Cache-Control':'no-store'});return res.end(b)}catch{return send(res,404,{error:'Файл не найден'})}
+  try{let b=await readFile(path.join(ROOT,staticFiles[u.pathname]));let typ=u.pathname==='/'?'text/html; charset=utf-8':u.pathname.endsWith('.css')?'text/css; charset=utf-8':u.pathname.endsWith('.gz')?'application/gzip':u.pathname.endsWith('.ttf')?'font/ttf':u.pathname.endsWith('.txt')?'text/plain; charset=utf-8':'application/javascript; charset=utf-8';res.writeHead(200,{'Content-Type':typ,'Cache-Control':'no-store'});return res.end(b)}catch{return send(res,404,{error:'Файл не найден'})}
  }
  if(req.method!=='POST'||!['/api/prepare','/api/pay','/api/cancel'].includes(u.pathname))return send(res,404,{error:'Нет такого маршрута'});
  if(!['http://127.0.0.1:'+PORT,'http://localhost:'+PORT].includes(req.headers.origin)||!String(req.headers['content-type']).startsWith('application/json'))return send(res,403,{error:'Только тестовая страница на localhost'});

@@ -2,12 +2,13 @@
 const $=id=>document.getElementById(id),Q=OfficeQA,fields=new Map();
 let type='contract',seq=0,controller=null,result=null;
 const msg=s=>$('businessStatus').textContent=s;
-function clearResult(){seq++;controller?.abort(Error('Ввод изменён.'));controller=null;result=null;$('businessReview').hidden=true;$('businessReviewed').checked=false;$('businessDownload').disabled=true;$('businessPreview').replaceChildren();controls();}
+function clearResult(){seq++;controller?.abort(Error('Ввод изменён.'));controller=null;result=null;$('businessPDFStatus').textContent='';$('businessReview').hidden=true;$('businessReviewed').checked=false;$('businessDownload').disabled=true;$('businessPreview').replaceChildren();controls();}
 function controls(){
  $('businessRead').disabled=!!controller||!$('sellerCard').files[0]||!$('buyerCard').files[0];
  $('businessBuild').disabled=!!controller||!$('businessTemplate').files[0];
  $('businessCancel').hidden=!controller;
  $('businessDownload').disabled=!result||!$('businessReviewed').checked;
+ $('businessPDF').disabled=!!controller||!result||!$('businessReviewed').checked;
 }
 function addField(parent,key,label){
  const el=document.createElement('label');el.textContent=label;
@@ -61,6 +62,17 @@ $('businessDownload').onclick=async()=>{
  const r=result,run=seq;if(!r||!$('businessReviewed').checked)return;
  if(await Q.hash(r.bytes)!==r.outputHash||run!==seq||r!==result||!$('businessReviewed').checked)return;
  const url=URL.createObjectURL(new Blob([r.bytes],{type:r.mime})),a=document.createElement('a');a.href=url;a.download=(type==='invoice'?'Счёт на оплату':'Договор')+'.'+r.ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+};
+$('businessPDF').onclick=async()=>{
+ const r=result,run=seq;if(controller||!r||!$('businessReviewed').checked)return;
+ const c=new AbortController();controller=c;controls();$('businessPDFStatus').textContent='Создаю и сверяю текстовую PDF-копию…';
+ try{
+  const p=await businessPdf(r,c.signal);
+  if(await Q.hash(p.bytes)!==p.outputHash||run!==seq||r!==result||!$('businessReviewed').checked||c.signal.aborted)return;
+  const url=URL.createObjectURL(new Blob([p.bytes],{type:'application/pdf'})),a=document.createElement('a');a.href=url;a.download=(type==='invoice'?'Счёт на оплату':'Договор')+' — текстовая копия.pdf';a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+  $('businessPDFStatus').textContent='Текст сверён, страниц: '+p.pages+'. Проверьте PDF визуально.';
+ }catch(e){if(run===seq)$('businessPDFStatus').textContent='PDF не создан: '+e.message;}
+ finally{if(run===seq){controller=null;controls();}}
 };
 $('businessReset').onclick=()=>{
  clearResult();for(const id of ['sellerCard','buyerCard','businessTemplate'])$(id).value='';

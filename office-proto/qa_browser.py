@@ -468,6 +468,10 @@ def business_fixtures(p):
     d=Document();d.add_paragraph('{{unknown}}');d.save(p/'unknown-business.docx')
     d=Document();d.add_paragraph('{{seller.name}}');d.sections[0].header.paragraphs[0].text='{{buyer.name}}';d.save(p/'header-business.docx')
     w=Workbook();s=w.active;s['A1']='{{seller.name}}';s['B1']='=1+1';w.save(p/'formula-invoice.xlsx')
+    d=Document();d.add_paragraph('Договор {{number}}')
+    for i in range(1,101):d.add_paragraph(f'Строка {i}: {{'+'{seller.name}}')
+    d.save(p/'long-business.docx')
+    d=Document();d.add_paragraph('{{seller.name}}');d.sections[0].header.paragraphs[0].text='Служебный колонтитул';d.save(p/'plain-header-business.docx')
 
 def business_test(page,context,p,folder,mobile):
     source={f:hashlib.sha256((p/f).read_bytes()).hexdigest() for f in ['seller-card.docx','buyer-card.pdf','buyer-card.xlsx','contract-template.docx','invoice-template.xlsx']}
@@ -503,6 +507,17 @@ def business_test(page,context,p,folder,mobile):
         assert {n for n in a.namelist() if not n.endswith('/')}=={n for n in b.namelist() if not n.endswith('/')}
         for n in a.namelist():
             if n!='word/document.xml':assert a.read(n)==b.read(n),n
+    def download_pdf(name,expected):
+        with page.expect_download(timeout=45000) as dl:page.locator('#businessPDF').click()
+        dest=folder/(name+str(mobile)+'.pdf');dl.value.save_as(str(dest))
+        pdf=PdfReader(dest)
+        assert all(abs(float(x.mediabox.width)-595.28)<0.01 and abs(float(x.mediabox.height)-841.89)<0.01 for x in pdf.pages)
+        lines=[line for x in pdf.pages for line in x.extract_text().splitlines() if line]
+        assert lines==['Текстовая копия заполненного документа']+expected,(lines,expected)
+        assert 'Bitstream Vera' in pdf.metadata.subject
+        return len(pdf.pages)
+    assert download_pdf('contract-copy-', ['Договор № TEST-001','Продавец: ООО Тест & Снабжение, ИНН 0123456789','Покупатель: ООО Покупатель <Тест>, ИНН 9876543210','Стороны сверяют условия самостоятельно.','Товар & услуга | 123,45'])==1
+    print('PASS business PDF contract Cyrillic exact 5 lines, geometry and license',mobile)
     f('total').fill('246,90');assert page.locator('#businessReview').is_hidden() and page.locator('#businessDownload').is_disabled()
     print('PASS business DOCX + Russian text PDF cards, exact text and protected ZIP, manual fields, review and stale guard',mobile)
     page.locator('a[data-business=invoice]').click()
@@ -526,6 +541,16 @@ def business_test(page,context,p,folder,mobile):
     with zipfile.ZipFile(p/'invoice-template.xlsx') as a,zipfile.ZipFile(out) as b:
         for n in a.namelist():
             if n!='xl/worksheets/sheet1.xml':assert a.read(n)==b.read(n),n
+    assert download_pdf('invoice-copy-', ['СЧЁТ № | TEST-001','Продавец | ООО Тест & Снабжение','ИНН | 0123456789','Расчётный счёт | 00001234567890123456','Покупатель | ООО Тестовый покупатель','ИНН | 9876543210','Товар | =1+1','Стоимость | 246,90','Не изменять | 7'])==1
+    page.locator('#businessTemplate').set_input_files(str(p/'long-business.docx'));page.locator('#businessBuild').click()
+    expect(page.locator('#businessReview')).to_be_visible(timeout=45000);page.locator('#businessReviewed').check()
+    assert download_pdf('long-copy-', ['Договор TEST-001']+[f'Строка {i}: ООО Тест & Снабжение' for i in range(1,101)])>=3
+    page.locator('#businessTemplate').set_input_files(str(p/'plain-header-business.docx'));page.locator('#businessBuild').click()
+    expect(page.locator('#businessReview')).to_be_visible(timeout=45000);page.locator('#businessReviewed').check();page.locator('#businessPDF').click()
+    expect(page.locator('#businessPDFStatus')).to_have_text(re.compile(r'^PDF не создан:'),timeout=45000)
+    assert page.locator('#businessDownload').is_enabled()
+    f('total').fill('246,91');assert page.locator('#businessPDF').is_disabled()
+    print('PASS business PDF invoice 20-digit identifier, multipage 101 lines, complex layout refusal keeps native and stale guard',mobile)
     for bad in ['split-business.docx','unknown-business.docx','header-business.docx','formula-invoice.xlsx']:
         page.locator('#businessTemplate').set_input_files(str(p/bad));page.locator('#businessBuild').click()
         print('business refusal fixture',bad,flush=True)
