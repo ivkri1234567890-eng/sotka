@@ -22,13 +22,15 @@ function inputFiles(){return kind==='pdfmerge'?[$('pdfFirst').files[0],$('pdfSec
 function both(){return !!($('oldFile').files[0]&&$('newFile').files[0])}
 function batchReady(){return !!($('referenceFile').files[0]&&$('targetFiles').files.length>0&&$('targetFiles').files.length<=24&&$('editCells').value.trim()&&$('protectCells').value.trim())}
 function canRun(){return !working&&(kind==='audit'?inputFiles().length===1&&!!$('auditKey').value.trim()&&!!$('auditRequired').value.trim():kind==='pdfmerge'?!!($('pdfFirst').files[0]&&$('pdfSecond').files[0]&&$('pdfOrder').checked):kind==='pdfsplit'?inputFiles().length===1&&!!$('pdfRange').value.trim():kind==='pdfrotate'?inputFiles().length===1&&!!$('pdfRange').value.trim()&&['90','180','270'].includes($('pdfAngle').value):kind==='batch'?batchReady()&&$('batchConfirm').checked:kind==='reconcile'?both()&&!!$('key').value.trim()&&$('keyConfirm').checked:inputFiles().length>0)}
-function controls(){const b=both();$('pdfOrder').disabled=!(kind==='pdfmerge'&&$('pdfFirst').files[0]&&$('pdfSecond').files[0])||working;$('batchConfirm').disabled=!batchReady()||working;$('keyConfirm').disabled=!b||!$('key').value.trim()||working;$('swap').disabled=!b||working;$('suggest').disabled=!b||working;$('run').disabled=!canRun();$('cancelRun').hidden=!(working&&activeController)}
-function discard(){$('dedupDownload').hidden=true;$('auditDownload').hidden=true;$('auditXlsxDownload').hidden=true;$('pptxControls').hidden=true;$('pptxReviewed').checked=false;$('pptxDownload').disabled=true;$('pdfDownload').hidden=true;ocrEditRev++;$('ocrControls').hidden=true;$('ocrReviewed').checked=false;$('ocrDownload').disabled=true;$('freeDiagnostic').hidden=true;$('checkoutControls').hidden=false;if(activeController){activeController.abort(Error('Обработка отменена.'));activeController=null}if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;orderIntent=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();controls()}
+function controls(){const b=both();$('suggestAudit').disabled=kind!=='audit'||inputFiles().length!==1||working;$('applyAuditSuggestion').disabled=working;$('pdfOrder').disabled=!(kind==='pdfmerge'&&$('pdfFirst').files[0]&&$('pdfSecond').files[0])||working;$('batchConfirm').disabled=!batchReady()||working;$('keyConfirm').disabled=!b||!$('key').value.trim()||working;$('swap').disabled=!b||working;$('suggest').disabled=!b||working;$('run').disabled=!canRun();$('cancelRun').hidden=!(working&&activeController)}
+function discard(){clearAuditSuggestion();$('dedupDownload').hidden=true;$('auditDownload').hidden=true;$('auditXlsxDownload').hidden=true;$('pptxControls').hidden=true;$('pptxReviewed').checked=false;$('pptxDownload').disabled=true;$('pdfDownload').hidden=true;ocrEditRev++;$('ocrControls').hidden=true;$('ocrReviewed').checked=false;$('ocrDownload').disabled=true;$('freeDiagnostic').hidden=true;$('checkoutControls').hidden=false;if(activeController){activeController.abort(Error('Обработка отменена.'));activeController=null}if(order){post('cancel',{id:order.id,secret:order.secret}).catch(()=>{})}order=null;orderIntent=null;result=null;receipt=null;rev++;working=false;$('reviewPanel').hidden=true;$('resultPanel').hidden=true;$('reviewed').checked=false;$('pay').disabled=true;$('download').disabled=true;$('reportDownload').disabled=true;$('preview').replaceChildren();$('report').replaceChildren();controls()}
+let auditCandidate=null;
+function clearAuditSuggestion(){auditCandidate=null;$('applyAuditSuggestion').hidden=true;$('auditSuggestion').textContent='Подсказка не запускает проверку.';}
 function clearCandidates(){$('candidatesBox').hidden=true;$('keyCandidates').replaceChildren(new Option('Выберите столбец',''));$('suggestion').textContent='Укажите столбец с уникальным кодом, например артикул или VIN.'}
 function updateList(){const items=kind==='pdfmerge'?[$('pdfFirst').files[0],$('pdfSecond').files[0]].map((f,i)=>[f,'PDF '+(i+1)+': ']).filter(([f])=>f):kind==='batch'?[[$('referenceFile').files[0],'Эталон: '],...[...$('targetFiles').files].map((f,i)=>[f,'Файл '+(i+1)+': '])].filter(([f])=>f):kind==='reconcile'?[$('oldFile').files[0],$('newFile').files[0]].map((f,i)=>[f,i===0?'Старый: ':'Новый: ']).filter(([f])=>f):inputFiles().map((f,i)=>[f,kind==='batch'?(i===0?'Эталон: ':'Файл '+i+': '):'']);$('list').replaceChildren(...items.map(([f,label])=>{let x=document.createElement('li');x.textContent=label+f.name+' ('+f.size+' Б)';return x}));controls()}
 function choose(k){if(!(k in ops))return;discard();kind=k;for(const id of ['files','oldFile','newFile','referenceFile','targetFiles','editCells','protectCells','pdfFirst','pdfSecond','pdfRange','pdfAngle','auditKey','auditRequired'])$(id).value='';resetAuditRules();$('pdfOrder').checked=false;$('key').value='';$('keyConfirm').checked=false;$('batchConfirm').checked=false;clearCandidates();$('files').accept=k==='word'?'.docx':k==='pdf'||k==='pdfsplit'||k==='pdfrotate'?'.pdf':k==='ocr'?'.pdf,.png,.jpg,.jpeg':k==='pptx'||k==='audit'||k==='dedup'?'.xlsx':'.xlsx,.csv';$('files').multiple=k==='merge';$('profileBox').hidden=k!=='word';$('genericFiles').hidden=k==='reconcile'||k==='batch'||k==='pdfmerge';$('pdfMergeBox').hidden=k!=='pdfmerge';$('pdfRangeBox').hidden=k!=='pdfsplit'&&k!=='pdfrotate';$('pdfRangeLabel').textContent=k==='pdfrotate'?'Какие страницы повернуть (порядок сохранится)':'Номера страниц в нужном порядке';$('pdfAngleBox').hidden=k!=='pdfrotate';$('auditBox').hidden=k!=='audit';$('compareInputs').hidden=k!=='reconcile';$('batchInputs').hidden=k!=='batch';$('scope').textContent=diagnosticMode()?'Бесплатная диагностика Вестника НГЛУ: проверяем наблюдаемые признаки, не меняем DOCX и не принимаем оплату.':k==='word'&&$('profile').value==='lunn-body'?lunnScope:ops[k].scope;document.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===k?'true':'false'));updateList();status(k==='reconcile'?'Загрузите старый и новый отчёты.':k==='batch'?'Загрузите эталон и пачку.':'Выберите файл.');}
 document.querySelectorAll('[data-kind]').forEach(b=>b.onclick=()=>choose(b.dataset.kind));
-$('files').onchange=()=>{discard();updateList();status(inputFiles().length?'Файлы выбраны. Проверьте результат до TEST-заказа.':'Выберите файл.')};
+$('files').onchange=()=>{discard();if(kind==='audit'){resetAuditRules();$('auditKey').value='';$('auditRequired').value='';}updateList();status(inputFiles().length?'Файлы выбраны. Проверьте результат до TEST-заказа.':'Выберите файл.')};
 function readAuditRules(){return [...$('auditRules').querySelectorAll('fieldset')].map(f=>({type:f.querySelector('select').value,a:f.querySelector('[data-field=a]').value.trim(),b:f.querySelector('[data-field=b]').value,c:f.querySelector('[data-field=c]').value.trim(),tolerance:f.querySelector('[data-field=tolerance]').value.trim()})).filter(r=>r.type).map(r=>({...r,b:r.type==='required_if'?r.b:r.b.trim()}))}
 function addAuditRule(){
  const box=$('auditRules');if(box.children.length>=5)return;
@@ -41,6 +43,34 @@ function addAuditRule(){
  f.querySelector('button').onclick=()=>{f.remove();$('addAuditRule').disabled=box.children.length>=5;discard();};
  box.append(f);refresh();$('addAuditRule').disabled=box.children.length>=5;
 }
+$('suggestAudit').onclick=async()=>{
+ if(working||kind!=='audit'||inputFiles().length!==1)return;
+ discard();const token=rev,files=inputFiles(),controller=new AbortController();activeController=controller;working=true;controls();
+ $('auditSuggestion').textContent='Проверяю заголовки…';
+ try{
+  const answer=await OfficeQA.suggestAuditRules(files,controller.signal);
+  if(rev!==token)return;
+  if(!answer.rule){$('auditSuggestion').textContent=answer.reason+' Укажите правило вручную.';return;}
+  auditCandidate=answer.rule;
+  const r=answer.rule;
+  $('auditSuggestion').textContent='Предложение: «'+r.a+'» × «'+r.b+'» = «'+r.c+'», точное сравнение (допуск 0). Проверьте смысл столбцов и при необходимости измените допуск. Это не гарантия правильности расчёта.';
+  $('applyAuditSuggestion').hidden=false;
+ }catch(e){if(rev===token)$('auditSuggestion').textContent='Подсказка недоступна: '+e.message;}
+ finally{if(rev===token){activeController=null;working=false;controls();}}
+};
+$('applyAuditSuggestion').onclick=()=>{
+ if(working||!auditCandidate||kind!=='audit')return;
+ const r=auditCandidate,box=$('auditRules');
+ if(readAuditRules().some(x=>x.type==='mul'&&x.a===r.a&&x.b===r.b&&x.c===r.c)){clearAuditSuggestion();$('auditSuggestion').textContent='Это правило уже добавлено.';return;}
+ let field=[...box.querySelectorAll('fieldset')].find(f=>!f.querySelector('select').value);
+ if(!field&&box.children.length<5){addAuditRule();field=box.lastElementChild;}
+ if(!field){clearAuditSuggestion();$('auditSuggestion').textContent='Достигнут предел пяти правил. Удалите ненужное правило и повторите подбор.';return;}
+ field.querySelector('select').value=r.type;
+ for(const k of ['a','b','c','tolerance'])field.querySelector('[data-field='+k+']').value=r[k];
+ field.querySelector('select').dispatchEvent(new Event('input',{bubbles:true}));
+ $('rulesDetails').open=true;
+ status('Правило добавлено по вашему подтверждению. Можно изменить его до запуска проверки.');
+};
 function resetAuditRules(){$('auditRules').replaceChildren();$('rulesDetails').open=false;addAuditRule();}
 $('addAuditRule').onclick=()=>{addAuditRule();discard();};
 for(const id of ['auditKey','auditRequired'])$(id).oninput=()=>{discard();status('Параметры изменены. Запустите проверку заново.');};

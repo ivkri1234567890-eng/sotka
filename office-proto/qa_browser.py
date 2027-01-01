@@ -173,6 +173,10 @@ def fixtures(p):
         ['   ',1,None,'нет ключа'],[None,None,None,None],
         [1,-1,False,'число'],['1',0,False,'текст'],
         ['0002',None,'  ','пусто'],['0003',1,True,'нормально']])
+    xlsx(p/'audit-suggest.xlsx',[['Код','Кол-во','Цена за единицу','Сумма'],['0001',2,3,6],['0002',3,2.5,7.49],['0003','2',4,8],['0004',0,8,0],['0005',0.3333,3,1]])
+    xlsx(p/'audit-ambiguous.xlsx',[['Код','Количество','Кол-во','Цена','Сумма'],['0001',1,2,3,6]])
+    xlsx(p/'audit-duplicate-header.xlsx',[['Код','Количество','Цена','цена','Сумма'],['0001',1,2,3,6]])
+    xlsx(p/'audit-unknown-header.xlsx',[['Код','Количество','Цена с НДС','Сумма'],['0001',1,2,3]])
     xlsx(p/'audit-clean.xlsx',[['Код','Количество','Согласовано'],['0001',0,False],['0002',2,True]])
     # Numeric and logical rule fixtures: exact decimal arithmetic, negative, overpaid,
     # unverified mixed types/missing/out-of-range and conditional true/false paths.
@@ -1344,6 +1348,50 @@ def main():
                 assert page.locator('#auditXlsxDownload').is_visible() and not rule_api
                 context.remove_listener('request',rule_track)
                 print('PASS arithmetic and logical explicit Excel rules, Python Decimal independent expected values and rule counts for 13+500 rows, all seven rule types, invalid rules, cancel/redo and stale, no API',mobile)
+
+                # Suggestions are opt-in, literal header aliases, never guessed or silently run.
+                context.on('request',rule_track)
+                src=p/'audit-suggest.xlsx';source_sha=hashlib.sha256(src.read_bytes()).hexdigest()
+                audit_setup(src,'Код','Кол-во')
+                page.locator('#rulesDetails summary').click()
+                page.locator('#suggestAudit').click()
+                expect(page.locator('#applyAuditSuggestion')).to_be_visible(timeout=45000)
+                assert page.locator('#auditRules select').first.input_value()==''
+                assert 'Цена за единицу' in page.locator('#auditSuggestion').inner_text()
+                page.locator('#applyAuditSuggestion').click()
+                field=page.locator('#auditRules fieldset').first
+                assert field.locator('select').input_value()=='mul'
+                assert [field.locator('[data-field='+x+']').input_value() for x in ('a','b','c','tolerance')]==['Кол-во','Цена за единицу','Сумма','0']
+                field.locator('[data-field=tolerance]').fill('0.01')
+                page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                wb=load_workbook(dest);expected,counts=independent_rules(src,[('mul','Кол-во','Цена за единицу','Сумма','0.01')])
+                got=Counter((r[1],r[2],1) for r in list(wb['Замечания'].values)[1:] if r[2] in ('Арифметическая ошибка','Правило не проверено'))
+                assert got==expected
+                control=dict(list(wb['Контроль'].values)[1:])
+                assert [control[k+' 1'] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==counts[0]
+                assert hashlib.sha256(src.read_bytes()).hexdigest()==source_sha
+                page.locator('#files').set_input_files(str(p/'audit-clean.xlsx'))
+                assert page.locator('#auditXlsxDownload').is_hidden() and page.locator('#auditRules select').first.input_value()=='' and page.locator('#applyAuditSuggestion').is_hidden()
+                print('PASS confirmed header-based arithmetic suggestion, editable tolerance, independent Decimal, replacement invalidates rules/results',mobile)
+                for f,reason in [('audit-ambiguous.xlsx','Несколько'),('audit-duplicate-header.xlsx','Повторяющиеся'),('audit-unknown-header.xlsx','Не все'),('audit-clean.xlsx','Не все'),('formula.xlsx','недоступна')]:
+                    audit_setup(p/f,'Код','Количество')
+                    page.locator('#rulesDetails summary').click()
+                    page.locator('#suggestAudit').click()
+                    expect(page.locator('#auditSuggestion')).to_have_text(re.compile(reason,re.I),timeout=45000)
+                    assert page.locator('#applyAuditSuggestion').is_hidden() and page.locator('#auditRules select').first.input_value()==''
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                audit_setup(src,'Код','Кол-во');page.locator('#rulesDetails summary').click()
+                page.locator('#suggestAudit').click();expect(page.locator('#applyAuditSuggestion')).to_be_visible(timeout=45000)
+                page.locator('#applyAuditSuggestion').click()
+                page.locator('#suggestAudit').click();expect(page.locator('#applyAuditSuggestion')).to_be_visible(timeout=45000)
+                page.locator('#applyAuditSuggestion').click()
+                assert page.locator('#auditRules fieldset').count()==1 and page.locator('#applyAuditSuggestion').is_hidden()
+                assert not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS ambiguous, duplicate, missing and formula header suggestions refused, no duplicate rule, no API',mobile)
 
                 # Independent exact whole-row deduplication with every source coordinate.
                 dedup_api=[]

@@ -838,6 +838,21 @@ function auditRules(t,headers,settings,add,missing){
  for(const r of rules)assert(r.ok+r.failed+r.unverified+r.skipped===t.rows.length,'Контроль полноты правил не совпал.');
  return rules;
 }
+// Exact header dictionary only. No rule is silently executed or inferred from values.
+function auditSuggestions(files){
+ assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
+ const tabs=sheetsOf(files[0],0);assert(tabs.length===1,'Нужен один видимый лист.');
+ const headers=tabs[0].header.map(x=>x.v);
+ assert(headers.every(h=>h===h.trim()&&h.length<=80&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(h)),'Неоднозначные заголовки.');
+ const aliases=[['количество','кол-во','qty','quantity'],['цена','цена за единицу','unit price'],['сумма','amount']];
+ const matches=aliases.map(g=>headers.filter(h=>g.includes(h.toLowerCase())));
+ if(matches.some(g=>g.length!==1))return {rule:null,reason:matches.some(g=>g.length>1)?'Несколько подходящих столбцов.':'Не все три однозначных заголовка найдены.'};
+ const [a,b,c]=matches.map(g=>g[0]);
+ return {rule:{type:'mul',a,b,c,tolerance:'0'}};
+}
+async function suggestAuditRules(input,signal){
+ return excelAudit(await loadInput(input,signal),{},signal,'audit-suggest');
+}
 function auditReport(files,settings){
  assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
  const tabs=sheetsOf(files[0],0);assert(tabs.length===1,'Проверка отчёта: нужен один видимый лист.');
@@ -984,7 +999,7 @@ function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(file
  out.sort((x,y)=>Number(y.likely)-Number(x.likely)||y.overlap-x.overlap||x.name.localeCompare(y.name,'ru'));
  return out;
 }
-function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit')return auditReport(files,settings);if(kind==='dedup')return deduplicateRows(files);fail('Неизвестная табличная операция.');}
+function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit-suggest')return auditSuggestions(files);if(kind==='audit')return auditReport(files,settings);if(kind==='dedup')return deduplicateRows(files);fail('Неизвестная табличная операция.');}
 // Business documents: only explicitly labelled source fields and explicit placeholder tokens.
 const BUSINESS_FIELDS={
  name:'Наименование',inn:'ИНН',kpp:'КПП',ogrn:'ОГРН / ОГРНИП',address:'Юридический адрес',
@@ -1213,5 +1228,5 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
  return {bytes,edits,ext,mime,outputHash:await hash(bytes)};
 }
 
-globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,suggestAuditRules,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
 })();

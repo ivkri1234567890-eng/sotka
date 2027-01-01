@@ -62,3 +62,6 @@ Up to 20 lines; quantity up to 1,000,000 with 3 decimals; net unit price up to 1
 
 ### QA 0.24 — explicit invoice lines in XLSX
 After calculating up to 20 lines, explicitly choose to transfer positions, confirm again, then use a one-sheet XLSX containing seven separate literal markers per position (item1.name/qty/price/rate/net/vat/total, item2 etc.). All seven markers for each item must be on one row, successive rows aligned in identical columns. Required single net/vat/total markers outside item rows. No inferred or inserted rows; no unknown/duplicate/hidden/merged/complex markers, formulas, or DOCX row transfer. Values are literal text. Independent openpyxl/Decimal verifies 140 line cells plus three totals, styling, unchanged package members, exact raw-cell reverse patch and refusal/stale guard. QA only, no legal tax validation or payment.
+
+### QA 0.25 — confirmed arithmetic suggestions
+One local XLSX, same strict preflight as report audit. Exact case-insensitive header aliases only for quantity, unit price, amount; ambiguous/missing columns produce no suggestion. The user must explicitly add the rule, may edit its tolerance or columns before running; selecting a different file clears audit rules and previous downloads. No other business logic is inferred; formulas remain unsupported. No paid API or commercial deployment.
