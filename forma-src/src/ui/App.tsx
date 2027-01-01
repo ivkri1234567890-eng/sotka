@@ -14,7 +14,7 @@ import { Toaster, toast, Modal, Boundary } from './common';
 import { projectJson, safeName } from '../docs/bundle';
 import { thumb } from './offscreen';
 
-export const APP_VERSION = '1.2.3';
+export const APP_VERSION = '1.2.4';
 export type DiskState = 'idle' | 'saving' | 'error';
 const PIN_HASH = '3f83c39e586b757844029ad05bdde398b8df962206745d31450bb4cacee3fe1d';
 async function sha(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
@@ -37,17 +37,26 @@ function Lock({ onOk }: { onOk: () => void }) {
   </div></div>;
 }
 
-function Home({ open, create, projects, reload }: { open: (id: string) => void; create: (name: string, c: ProductConfig) => void; projects: Stored[]; reload: () => Promise<void> }) {
+function Home({ open, create, projects, reload }: { open: (id: string) => void; create: (name: string, c: ProductConfig) => Promise<void>; projects: Stored[]; reload: () => Promise<void> }) {
   const [cat, setCat] = useState<ProductConfig['category']>('nightstand');
   const [th, setTh] = useState<Record<string, string>>({});
   const [del, setDel] = useState<Stored | null>(null);
+  const opening = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const runOpen = async (work: () => Promise<void>) => {
+    if (opening.current) return;
+    opening.current = true; setBusy(true);
+    try { await work(); }
+    catch (e: any) { toast(e instanceof SyntaxError ? 'Файл повреждён: это не JSON.' : 'Не удалось открыть проект: ' + (e?.message || 'Попробуйте снова.')); }
+    finally { opening.current = false; setBusy(false); }
+  };
+  const start = (name: string, config: ProductConfig) => void runOpen(() => create(name, config));
   const items: CatalogItem[] = CATS.find(x => x.id === cat)!.items;
   useEffect(() => { let alive = true; (async () => { for (const it of CATS.flatMap(x => x.items)) { if (!alive) return; await new Promise(r => setTimeout(r, 10)); try { const u = thumb(it.config, it.id); setTh(t => ({ ...t, [it.id]: u })); } catch { /* без превью */ } } })(); return () => { alive = false; }; }, []);
-  const importJson = async () => {
+  const importJson = () => void runOpen(async () => {
     const f = await pickFile('application/json,.json'); if (!f) return;
-    try { const p = migrateProject(JSON.parse(await readText(f))); const s: Stored = { ...p, id: uid(), updated: new Date().toISOString(), draft: false }; await saveProject(s); await reload(); toast('Проект открыт из файла'); open(s.id); }
-    catch (e: any) { toast(e instanceof SyntaxError ? 'Файл повреждён: это не JSON.' : e.message); }
-  };
+    const p = migrateProject(JSON.parse(await readText(f))); const s: Stored = { ...p, id: uid(), updated: new Date().toISOString(), draft: false }; await saveProject(s); await reload(); toast('Проект открыт из файла'); open(s.id);
+  });
   const logout = () => { if (isNative()) location.reload(); else { try { sessionStorage.removeItem('sotka-gate'); } catch { /* */ } location.reload(); } };
   return <>
     <div className="top"><h1>Форма — дизайнерская мебель</h1>
@@ -59,19 +68,20 @@ function Home({ open, create, projects, reload }: { open: (id: string) => void; 
         {CATS.map(k => <button key={k.id} className={'cat' + (cat === k.id ? ' on' : '')} onClick={() => setCat(k.id)} data-testid={'cat-' + k.id}><i>{k.icon}</i><div><b>{k.name}</b><span>{k.items.length} моделей</span></div></button>)}
       </div>
       <div className="grid">
-        {items.map(it => <button key={it.id} className="model" onClick={() => create(it.name, it.config)} data-testid={'m-' + it.id}>
+        {items.map(it => <button key={it.id} className="model" disabled={busy} onClick={() => start(it.name, it.config)} data-testid={'m-' + it.id}>
           {th[it.id] ? <img className="pv" src={th[it.id]} alt={'Превью ' + it.name} /> : <span className="pv" />}
           <span className="tx"><span className="st">{STYLE_NAMES[it.config.style]}</span><br /><b>{it.name}</b><p>{it.blurb}</p><p className="small">{it.config.size.width}×{it.config.size.height}×{it.config.size.depth} мм</p></span></button>)}
-        <button className="model new" onClick={() => create(({ nightstand: 'Моя тумба', wardrobe: 'Мой шкаф', dresser: 'Моё трюмо', bed: 'Моя кровать' } as const)[cat], blank(cat))} data-testid="m-new"><span className="pv">＋</span><span className="tx"><b>Создать свою модель</b><p>Пустой корпус — настройте всё сами.</p></span></button>
+        <button className="model new" disabled={busy} onClick={() => start(({ nightstand: 'Моя тумба', wardrobe: 'Мой шкаф', dresser: 'Моё трюмо', bed: 'Моя кровать' } as const)[cat], blank(cat))} data-testid="m-new"><span className="pv">＋</span><span className="tx"><b>Создать свою модель</b><p>Пустой корпус — настройте всё сами.</p></span></button>
       </div>
-      <div className="sec-h"><h3>Мои проекты</h3><button className="btn sm sec" onClick={importJson}>Открыть файл проекта</button></div>
+      <div className="sec-h"><h3>Мои проекты</h3><button className="btn sm sec" disabled={busy} onClick={importJson}>Открыть файл проекта</button></div>
+      {busy && <p className="hint" role="status" data-testid="opening-project">Открываем проект… Дождитесь завершения.</p>}
       {!projects.length ? <p className="muted">Пока пусто. Проект сохраняется автоматически, как только вы начнёте настройку.</p> :
         <div className="plist">{projects.map(p => <div className="prow" key={p.id}>
           {th['p:' + p.id] ? <img src={th['p:' + p.id]} alt="" /> : <ThumbP p={p} onReady={u => setTh(t => ({ ...t, ['p:' + p.id]: u }))} />}
           <div className="t"><b>{p.name}</b>{p.draft && <span className="badge rv" style={{ marginLeft: 6 }}>черновик</span>}<small>{({ nightstand: 'Тумба', wardrobe: 'Шкаф', dresser: 'Трюмо', bed: 'Кровать' } as const)[p.config.category]} · {p.config.size.width}×{p.config.size.height}×{p.config.size.depth} · изменён {new Date(p.updated).toLocaleString('ru-RU')}</small></div>
-          <button className="btn sm" onClick={() => open(p.id)}>Открыть</button>
+          <button className="btn sm" disabled={busy} onClick={() => open(p.id)}>Открыть</button>
           <button className="btn sm sec" aria-label="Сохранить файл проекта" onClick={() => saveFile(`${p.name}.forma.json`, new Blob([JSON.stringify({ ...p, draft: undefined }, null, 1)], { type: 'application/json' }))}>JSON</button>
-          <button className="btn sm ghost" aria-label="Удалить проект" onClick={() => setDel(p)}>🗑</button></div>)}</div>}
+          <button className="btn sm ghost" aria-label="Удалить проект" disabled={busy} onClick={() => setDel(p)}>🗑</button></div>)}</div>}
       <p className="small muted" style={{ marginTop: 28 }}>Форма {APP_VERSION}. Работает без интернета и без ИИ. Проекты хранятся на этом устройстве; для переноса сохраните файл JSON.</p>
     </div>
     {del && <Modal title="Удалить проект?" text={`«${del.name}» будет удалён с этого устройства. Отменить нельзя.`} actions={[{ label: 'Отмена', kind: 'sec', onClick: () => setDel(null) }, { label: 'Удалить', onClick: async () => { await deleteProject(del.id); setDel(null); reload(); } }]} />}

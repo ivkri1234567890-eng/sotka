@@ -1,0 +1,48 @@
+name: Forma 1.2.4 open guard QA
+on:
+  push:
+    branches: ['qa/forma-1.2.4-open-guard-20270101']
+    paths: ['forma-src/**', '.github/workflows/forma-qa-20270101.yml']
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: forma-src
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Locked build and unit tests
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npx vitest run --maxWorkers=1 --minWorkers=1
+          npx vite build --mode web
+          npx vite build
+          sha256sum dist-web/assets/*.js dist-web/index.html dist-web/sw.js
+      - name: Install isolated Playwright
+        run: |
+          npm install --prefix "$RUNNER_TEMP/forma-ui" --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.62.1
+          google-chrome --version
+      - name: Test desktop and mobile browser
+        run: |
+          set -euo pipefail
+          python3 -m http.server 4179 --bind 127.0.0.1 --directory dist > "$RUNNER_TEMP/forma-http.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:4179/ >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:4179/ > /dev/null
+          export NODE_PATH="$RUNNER_TEMP/forma-ui/node_modules"
+          export FORMA_TEST_URL=http://127.0.0.1:4179/
+          export FORMA_CHROME="$(command -v google-chrome)"
+          node tests/e2e-missing-project.cjs
+          node tests/e2e-open-guard.cjs
+          FORMA_SOFTWARE_GL=1 node tests/e2e-save-order.cjs
+          node tests/e2e-numeric-field.cjs
