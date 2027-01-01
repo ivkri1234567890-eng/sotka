@@ -486,6 +486,15 @@ def business_fixtures(p):
     t.cell(3,0).merge(t.cell(3,1));d.save(p/'merged-mapping.docx')
     d=Document(p/'plain-mapping.docx');d.tables[0].cell(1,1).add_table(rows=1,cols=1);d.save(p/'nested-mapping.docx')
     d=Document(p/'plain-mapping.docx');d.settings._element.append(OxmlElement('w:documentProtection'));d.save(p/'protected-mapping.docx')
+    d=Document()
+    d.add_paragraph('Продавец:').runs[0].bold=True
+    d.add_paragraph('Покупатель: уже заполнено')
+    d.add_paragraph()
+    d.add_paragraph('Расчётный счёт:').runs[0].italic=True
+    d.add_paragraph('Неизвестная метка:')
+    pp=d.add_paragraph();pp.add_run('ИН');pp.add_run('Н:')
+    d.add_paragraph('Условия неизменны.')
+    d.save(p/'paragraph-mapping.docx')
     w=Workbook();s=w.active;s.title='Счёт без меток'
     for i,label in enumerate(['Продавец','Расчётный счёт','Покупатель','Товар','Постоянный номер'],1):
         s.cell(i,1,label);s.cell(i,2).fill=PatternFill('solid',fgColor='FFFF00')
@@ -641,7 +650,7 @@ def business_test(page,context,p,folder,mobile):
     page.locator('#businessTemplate').set_input_files(str(source_doc))
     assert page.locator('#businessBuild').is_disabled()
     page.locator('#inspectWord').click()
-    expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Найдено простых пустых ячеек: 4'),timeout=45000)
+    expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Найдено подходящих полей: 4'),timeout=45000)
     assert page.locator('#wordMappingList li').count()==4
     assert 'Расчётный счёт' in page.locator('#wordMappingList li').nth(1).inner_text()
     targets=[('T1:R1:C2','seller.name'),('T1:R2:C2','seller.account'),('T1:R3:C2','buyer.name'),('T1:R4:C2','product')]
@@ -681,6 +690,40 @@ def business_test(page,context,p,folder,mobile):
         expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Шаблон не принят:'),timeout=45000)
         assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
     print('PASS ordinary DOCX mapping rejects occupied, absent, duplicate, merged, nested, protected, marked and XLSX, stale results disabled',mobile)
+    # Ordinary Word outside tables: only exact known label ending in colon or empty paragraph.
+    src=p/'paragraph-mapping.docx';before=src.read_bytes()
+    page.locator('#businessTemplate').set_input_files(str(src));page.locator('#inspectWord').click()
+    expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Найдено подходящих полей: 3'),timeout=45000)
+    options=page.locator('#wordMappingList li').all_inner_texts()
+    assert [x.split(' — ')[0] for x in options]==['P1','P3','P4']
+    assert 'Продавец:' in options[0] and 'уже заполнено' in options[1] and 'Расчётный счёт:' in options[2]
+    for j,(addr,key) in enumerate([('P1','seller.name'),('P3','buyer.name'),('P4','seller.account')]):
+        if j:page.locator('#businessAddMapping').click()
+        set_mapping(j,addr,key)
+    assert page.locator('#businessBuild').is_disabled();page.locator('#wordMappingConfirmed').check()
+    page.locator('#businessBuild').click();expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    dest=folder/('paragraph-mapped-'+str(mobile)+'.docx');dl.value.save_as(str(dest))
+    doc=Document(dest)
+    assert [x.text for x in doc.paragraphs]==['Продавец: ООО Тест & Снабжение','Покупатель: уже заполнено','ООО Тестовый покупатель','Расчётный счёт: 00001234567890123456','Неизвестная метка:','ИНН:','Условия неизменны.']
+    assert doc.paragraphs[0].runs[0].bold and doc.paragraphs[3].runs[0].italic
+    with zipfile.ZipFile(src) as a,zipfile.ZipFile(dest) as b:
+        for n in a.namelist():
+            if n!='word/document.xml':assert a.read(n)==b.read(n),n
+        old=ET.fromstring(a.read('word/document.xml'));new=ET.fromstring(b.read('word/document.xml'));ps=new.findall('./w:body/w:p',ns)
+        for j in (0,3):
+            rr=ps[j].find('w:r',ns);rr.remove(rr.findall('w:t',ns)[-1])
+        ps[2].remove(ps[2].find('w:r',ns))
+        assert ET.tostring(old)==ET.tostring(new)
+    assert before==src.read_bytes()
+    print('PASS Word plain paragraph mapping exact label append/empty paragraph, source ZIP and formatting preserved, independent python-docx and reversed XML',mobile)
+    for bad in ('P2','P5','P6','P99','P3'):
+        set_mapping(0,bad,'seller.name');assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
+        page.locator('#wordMappingConfirmed').check();page.locator('#businessBuild').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
+        assert page.locator('#businessReview').is_hidden()
+    print('PASS Word paragraph refusals occupied/unknown/split/absent/duplicate, confirmation reset and stale guard',mobile)
     page.locator('#businessReset').click()
     assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
     # Separate exact arithmetic preview and explicitly transferred totals.

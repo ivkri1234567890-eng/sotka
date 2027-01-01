@@ -61,8 +61,8 @@ $('invoiceApply').onclick=()=>{
 function addMapping(){
  if($('businessMappings').children.length>=20)return;
  const row=document.createElement('div');row.className='business-fields';
- const l=document.createElement('label');l.textContent='Адрес пустой ячейки';
- const addr=document.createElement('input');addr.placeholder=$('businessMode').value==='wordcells'?'T1:R2:C2':'B4';addr.maxLength=20;addr.dataset.mapAddr='';l.append(addr);
+ const l=document.createElement('label');l.textContent=$('businessMode').value==='wordcells'?'Адрес поля Word':'Адрес пустой ячейки';
+ const addr=document.createElement('input');addr.placeholder=$('businessMode').value==='wordcells'?'T1:R2:C2 или P3':'B4';addr.maxLength=20;addr.dataset.mapAddr='';l.append(addr);
  const k=document.createElement('label');k.textContent='Какое поле вставить';
  const select=document.createElement('select');select.dataset.mapKey='';
  for(const [key,i] of fields){const opt=document.createElement('option');opt.value=key;opt.textContent=(key.startsWith('seller.')?'Продавец · ':key.startsWith('buyer.')?'Покупатель · ':'')+i.parentElement.firstChild.textContent;select.append(opt);}
@@ -84,7 +84,7 @@ $('inspectWord').onclick=async()=>{
   const list=await Q.inspectWordCells($('businessTemplate').files[0],c.signal);if(run!==seq||c.signal.aborted)return;
   wordTargets=list;
   for(const t of list){const li=document.createElement('li');li.textContent=t.addr+' — '+t.context;$('wordMappingList').append(li);}
-  $('wordMappingStatus').textContent=list.length?'Найдено простых пустых ячеек: '+list.length+'.':'Нет подходящих пустых ячеек.';
+  $('wordMappingStatus').textContent=list.length?'Найдено подходящих полей: '+list.length+'.':'Нет подходящих незаполненных полей.';
  }catch(e){if(run===seq)$('wordMappingStatus').textContent='Шаблон не принят: '+e.message;}
  finally{if(run===seq){controller=null;controls();}}
 };
@@ -122,7 +122,7 @@ $('businessBuild').onclick=async()=>{
   if(applied&&['net','vat','total'].some(k=>fields.get(k).value!==applied[k]))throw Error('Итоги изменены вручную после расчёта. Сбросьте расчёт или перенесите итоги заново.');
   const values=Object.fromEntries([...fields].map(([k,i])=>[k,i.value.trim()]));
   const assignments=$('businessMode').value!=='markers'?[...$('businessMappings').children].map(row=>({addr:row.querySelector('[data-map-addr]').value.trim().toUpperCase(),key:row.querySelector('[data-map-key]').value})):null;
-  if($('businessMode').value==='wordcells'&&(!/\.docx$/i.test($('businessTemplate').files[0].name)||!assignments.every(a=>wordTargets.some(t=>t.addr===a.addr))))throw Error('Выбирайте только показанные пустые адреса Word.');
+  if($('businessMode').value==='wordcells'&&(!/\.docx$/i.test($('businessTemplate').files[0].name)||!assignments.every(a=>wordTargets.some(t=>t.addr===a.addr))))throw Error('Выбирайте только показанные адреса Word.');
   const r=await Q.businessPrepare($('businessTemplate').files[0],values,c.signal,assignments,appliedItems?applied:null);
   if(run!==seq||c.signal.aborted)return;
   result=r;const list=$('businessPreview');

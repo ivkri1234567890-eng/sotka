@@ -1116,12 +1116,12 @@ function businessReplace(s,values,edits,loc){
  });
  assert(!/\{\{|\}\}/.test(result),'Некорректный или разорванный маркер в '+loc+'.');return result;
 }
-// Bounded ordinary Word templates: only explicit addresses in simple top-level tables.
+// Bounded ordinary Word templates: explicit addresses in simple top-level tables and paragraphs.
 function wordCellTargets(doc){
  const body=doc.getElementsByTagNameNS(W,'body')[0];assert(body,'Нет основного текста Word.');
  const children=(el,tag)=>Array.from(el.children).filter(n=>n.namespaceURI===W&&n.localName===tag);
  const all=Array.from(doc.getElementsByTagNameNS(W,'tbl')),tables=children(body,'tbl');
- assert(tables.length>0&&tables.length<=20&&tables.length===all.length,'Нужны обычные таблицы основного текста без вложения (до 20).');
+ assert(tables.length<=20&&tables.length===all.length,'Нужны обычные таблицы основного текста без вложения (до 20).');
  assert(!['sdt','ins','del','moveFrom','moveTo','gridSpan','vMerge','hMerge','gridBefore','gridAfter','vanish','webHidden'].some(k=>doc.getElementsByTagNameNS(W,k).length),'Сложные, объединённые, скрытые или изменяемые таблицы не поддерживаются.');
  const out=new Map();let count=0;
  tables.forEach((table,ti)=>{
@@ -1145,6 +1145,25 @@ function wordCellTargets(doc){
    });
   });
  });
+ // Only an empty paragraph or one complete, whitelisted label followed by a colon.
+ // No inferred field assignment. Paragraph numbers include all direct body paragraphs.
+ const paragraphs=children(body,'p');assert(paragraphs.length<=300,'Шаблон: до 300 обычных абзацев.');
+ const labels=new Set([...businessLabels.keys(),'продавец','покупатель','номер договора','номер счета','дата','товар','услуга','стоимость','сумма','итого','количество','цена','ндс','без ндс','к оплате','предмет договора']);
+ const text=p=>p?Array.from(p.getElementsByTagNameNS(W,'t')).map(t=>t.textContent).join('').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,90):'';
+ paragraphs.forEach((p,pi)=>{
+  if(Array.from(p.children).some(n=>n.namespaceURI!==W||!['pPr','r'].includes(n.localName)))return;
+  const runs=children(p,'r');if(runs.length>1)return;
+  const run=runs[0]||null,ts=run?children(run,'t'):[];
+  if(run&&Array.from(run.children).some(n=>n.namespaceURI!==W||!['rPr','t'].includes(n.localName)))return;
+  let prefix='';
+  if(ts.length===1){
+   const v=ts[0].textContent;
+   if(v.length>80||v!==v.trim()||!v.endsWith(':')||!labels.has(businessNorm(v)))return;
+   prefix=' ';
+  }else if(ts.length!==0||p.textContent.trim())return;
+  const addr='P'+(pi+1),context=prefix?'Метка: '+text(p)+' [добавить значение]':'[пустой абзац] До: '+text(paragraphs[pi-1])+' | После: '+text(paragraphs[pi+1]);
+  out.set(addr,{addr,context,p,run,prefix});
+ });
  return out;
 }
 async function checkWordMapping(parsed){
@@ -1163,12 +1182,12 @@ function patchWordCells(doc,assignments,map,edits){
  assert(Array.isArray(assignments)&&assignments.length>=1&&assignments.length<=20,'Укажите от 1 до 20 соответствий Word.');
  const targets=wordCellTargets(doc),seen=new Set(),undo=[],serializer=new XMLSerializer(),before=serializer.serializeToString(doc);
  for(const {addr,key} of assignments){
-  assert(typeof addr==='string'&&/^T[1-9][0-9]*:R[1-9][0-9]*:C[1-9][0-9]*$/.test(addr)&&!seen.has(addr),'Неверный или повторный адрес Word: '+addr);
+  assert(typeof addr==='string'&&/^(?:T[1-9][0-9]*:R[1-9][0-9]*:C[1-9][0-9]*|P[1-9][0-9]*)$/.test(addr)&&!seen.has(addr),'Неверный или повторный адрес Word: '+addr);
   seen.add(addr);assert(Object.hasOwn(map,key),'Неизвестное поле.');
-  const target=targets.get(addr);assert(target,'Ячейка '+addr+' должна быть существующей простой пустой ячейкой Word.');
+  const target=targets.get(addr);assert(target,'Адрес '+addr+' должен быть показанной простой ячейкой, пустым абзацем или незаполненной меткой Word.');
   const value=businessReplace('{{'+key+'}}',map,edits,addr+' ('+target.context+')');
   const r=target.run||doc.createElementNS(W,'w:r'),t=doc.createElementNS(W,'w:t');
-  t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=value;r.append(t);
+  t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=(target.prefix||'')+value;r.append(t);
   if(!target.run)target.p.append(r);
   undo.push(target.run?t:r);
  }

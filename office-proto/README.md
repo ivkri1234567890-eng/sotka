@@ -68,3 +68,6 @@ One local XLSX, same strict preflight as report audit. Exact case-insensitive he
 
 ### QA 0.26 — ordinary DOCX table cell mapping
 The explicit Word mode lists simple existing empty table cells and neighboring row context. Choose addresses T1:R2:C2 and field mappings, explicitly confirm, then independently review the result. No filled cell, merged/nested/protected or complex target is replaced. Existing styles and other package parts preserved. No document layout guarantee, external API, real payment or deployment.
+
+### QA 0.27 — ordinary Word paragraph fields
+In the same explicit DOCX mode, P1 identifies the first direct body paragraph outside tables. Empty plain paragraphs and a limited exact dictionary of single-run labels ending in a colon are shown with context, never automatically assigned. For labels the value is appended with a space; occupied text, unknown/split labels, fields and duplicates are refused. Same confirmation and review, structural reverse test and unchanged other ZIP parts, no commercial deployment.
