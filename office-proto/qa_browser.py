@@ -479,6 +479,11 @@ def business_fixtures(p):
     w.save(p/'blank-business.xlsx')
     s.merge_cells('C1:D1');w.save(p/'merged-business.xlsx')
     s.unmerge_cells('C1:D1');s.row_dimensions[1].hidden=True;w.save(p/'hidden-business.xlsx')
+    w=Workbook();s=w.active
+    for i,key in enumerate(['net','vat','total'],1):
+        s.cell(i,1,key);s.cell(i,2,'{{'+key+'}}')
+    w.save(p/'calc-business.xlsx')
+
 
 
 def business_test(page,context,p,folder,mobile):
@@ -602,6 +607,57 @@ def business_test(page,context,p,folder,mobile):
     print('PASS business mapping occupied, absent, repeated, merged, hidden and DOCX targets refused; stale downloads disabled',mobile)
     page.locator('#businessReset').click()
     assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
+    # Separate exact arithmetic preview and explicitly transferred totals.
+    from decimal import Decimal, ROUND_HALF_UP
+    def money(n):return str(n.quantize(Decimal('0.01'),rounding=ROUND_HALF_UP)).replace('.',',')
+    rows=[('Товар 1','1.005','1.00','20'),('Товар 2','0.333','99.99','10.25'),('Товар 3','3','0.01','0')]
+    rows += [(f'Позиция {i}','0.5',str(i)+'.01',str(i%100)+'.50') for i in range(4,21)]
+    exp=[]
+    for name,qty,price,rate in rows:
+        n=(Decimal(qty)*Decimal(price)).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
+        v=(n*Decimal(rate)/100).quantize(Decimal('.01'),rounding=ROUND_HALF_UP)
+        exp.append((n,v,n+v))
+    totals=[money(sum(x[i] for x in exp)) for i in range(3)]
+    page.locator('#invoiceCalc summary').click()
+    def line(i,key):return page.locator('[data-invoice="'+key+'"]').nth(i)
+    for i,row in enumerate(rows):
+        if i:page.locator('#invoiceAdd').click()
+        for k,v in zip(['name','qty','price','rate'],row):line(i,k).fill(v)
+    page.locator('#invoiceAdd').click()
+    assert page.locator('[data-invoice="name"]').count()==20
+    page.locator('#invoiceCompute').click()
+    expect(page.locator('#invoiceCheck')).to_be_visible()
+    assert page.locator('#invoiceApply').is_disabled() and f('total').input_value()==''
+    for i,(n,v,t) in enumerate(exp):
+        assert page.locator('#invoicePreview li').nth(i).inner_text()==rows[i][0]+' · Без НДС '+money(n)+' · НДС '+money(v)+' · Итого '+money(t)
+    assert page.locator('#invoiceTotals').inner_text()=='Без НДС: '+totals[0]+' · НДС: '+totals[1]+' · К оплате: '+totals[2]
+    page.locator('#invoiceConfirmed').check();page.locator('#invoiceApply').click()
+    assert [f(k).input_value() for k in ['net','vat','total']]==totals
+    page.locator('#businessTemplate').set_input_files(str(p/'calc-business.xlsx'))
+    page.locator('#businessBuild').click();expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    dest=folder/('invoice-calc-'+str(mobile)+'.xlsx');dl.value.save_as(str(dest))
+    assert [load_workbook(dest).active[f'B{i}'].value for i in range(1,4)]==totals
+    assert [load_workbook(p/'calc-business.xlsx').active[f'B{i}'].value for i in range(1,4)]==['{{net}}','{{vat}}','{{total}}']
+    print('PASS invoice 20 lines exact Python Decimal half-up net/VAT/total, explicit review, XLSX readback',mobile)
+    line(0,'rate').fill('')
+    assert page.locator('#businessDownload').is_disabled() and page.locator('#invoiceApply').is_disabled()
+    assert [f(k).input_value() for k in ['net','vat','total']]==['','','']
+    for key,bad,restore in [('rate','','20'),('rate','101','20'),('price','1e3','1.00'),('qty','0','1.005'),('qty','1.0001','1.005'),('price','-1','1.00')]:
+        line(0,key).fill(bad);page.locator('#invoiceCompute').click()
+        expect(page.locator('#invoiceCalcStatus')).to_have_text(re.compile('^Расчёт не выполнен:'))
+        assert page.locator('#invoiceCheck').is_hidden()
+        line(0,key).fill(restore)
+    page.locator('#invoiceCompute').click();page.locator('#invoiceConfirmed').check();page.locator('#invoiceApply').click()
+    page.locator('#manualFields').locator('..').evaluate('(el)=>el.open=true')
+    f('total').fill('1')
+    page.locator('#businessBuild').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile('^Документ не создан: Итоги изменены'))
+    page.locator('#invoiceClear').click()
+    assert page.locator('[data-invoice="name"]').count()==1 and page.locator('#invoiceCheck').is_hidden()
+    page.locator('#businessReset').click()
+    print('PASS invoice empty/invalid rate, precision/sign/zero quantity refusal, edited total rejected, reset and stale output guard',mobile)
     assert all(hashlib.sha256((p/f).read_bytes()).hexdigest()==h for f,h in source.items())
     assert not api,api
     context.remove_listener('request',track)

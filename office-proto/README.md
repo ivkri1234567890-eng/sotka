@@ -55,3 +55,7 @@ Install `npm ci --prefix office-proto --ignore-scripts --no-audit --no-fund`. Pi
 
 ### QA 0.22 — explicit blank-cell mapping
 For ordinary single visible XLSX invoice templates, select existing styled empty cells by address and choose each partner/manual field. No guessing, overwriting, new cells or formula execution; no merged/hidden targets or complex/protected sheets. All filled values are literal text; review exact assignments before download. Native output retains all other XML bytes and ZIP parts. No real payments or production deployment.
+
+### QA 0.23 — invoice calculation preview
+
+Up to 20 lines; quantity up to 1,000,000 with 3 decimals; net unit price up to 1,000,000,000 with 2 decimals; explicitly entered rate 0–100% with 2 decimals. BigInt, rounded per line half-up to cents, then VAT on rounded net. No tax/legal interpretation or default rate. Review then transfer only net/VAT/gross aggregate text into respective optional fields; template markers/mapping still explicitly required (no automatic insertion of item rows). Any changed calculator input invalidates previous output and clears unchanged transferred totals; manually edited transferred totals fail before building. Reset allows manual input. Browser QA independent Python Decimal, 20 lines and XLSX verification; TEST-only, no network or real payments.

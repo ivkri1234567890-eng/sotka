@@ -17,6 +17,42 @@ function addField(parent,key,label){
 }
 for(const side of ['seller','buyer'])for(const [k,label] of Object.entries(Q.businessFields))addField($(side+'Fields'),side+'.'+k,label);
 for(const [k,label] of Object.entries(Q.businessManual))addField($('manualFields'),k,label+' (если нужен в шаблоне)');
+let calculated=null,applied=null;
+function invoiceInvalidate(){
+ if(applied){for(const key of ['net','vat','total'])if(fields.get(key).value===applied[key])fields.get(key).value='';applied=null;}
+ calculated=null;$('invoiceCheck').hidden=true;$('invoiceConfirmed').checked=false;$('invoiceApply').disabled=true;
+ $('invoicePreview').replaceChildren();$('invoiceTotals').textContent='';$('invoiceCalcStatus').textContent='Расчёт не подтверждён.';
+ clearResult();
+}
+function addInvoiceRow(){
+ if($('invoiceRows').children.length>=20)return;
+ const row=document.createElement('div');row.className='business-fields';
+ for(const [key,label,hint] of [['name','Товар / услуга','Название'],['qty','Количество','1,5'],['price','Цена без НДС за единицу','100,00'],['rate','Ставка НДС, %','Укажите сами']]){
+  const l=document.createElement('label');l.textContent=label;
+  const i=document.createElement('input');i.dataset.invoice=key;i.placeholder=hint;i.maxLength=key==='name'?200:16;i.autocomplete='off';if(key!=='name')i.inputMode='decimal';
+  i.addEventListener('input',invoiceInvalidate);l.append(i);row.append(l);
+ }
+ const del=document.createElement('button');del.type='button';del.className='secondary';del.textContent='Убрать позицию';del.onclick=()=>{if($('invoiceRows').children.length>1){row.remove();invoiceInvalidate();}};
+ row.append(del);$('invoiceRows').append(row);invoiceInvalidate();
+}
+function resetInvoice(){invoiceInvalidate();$('invoiceRows').replaceChildren();addInvoiceRow();}
+$('invoiceAdd').onclick=addInvoiceRow;
+$('invoiceClear').onclick=resetInvoice;
+$('invoiceCompute').onclick=()=>{
+ invoiceInvalidate();
+ try{
+  calculated=Q.invoiceCalculate([...$('invoiceRows').children].map(row=>Object.fromEntries([...row.querySelectorAll('[data-invoice]')].map(i=>[i.dataset.invoice,i.value.trim()]))));
+  for(const l of calculated.lines){const li=document.createElement('li');li.textContent=l.name+' · Без НДС '+l.net+' · НДС '+l.vat+' · Итого '+l.total;$('invoicePreview').append(li);}
+  $('invoiceTotals').textContent='Без НДС: '+calculated.net+' · НДС: '+calculated.vat+' · К оплате: '+calculated.total;
+  $('invoiceCheck').hidden=false;$('invoiceCalcStatus').textContent='Сверьте рассчитанные суммы.';
+ }catch(e){$('invoiceCalcStatus').textContent='Расчёт не выполнен: '+e.message;}
+};
+$('invoiceConfirmed').onchange=()=>{$('invoiceApply').disabled=!calculated||!$('invoiceConfirmed').checked;};
+$('invoiceApply').onclick=()=>{
+ if(!calculated||!$('invoiceConfirmed').checked||type!=='invoice')return;
+ applied=calculated;for(const k of ['net','vat','total'])fields.get(k).value=applied[k];
+ clearResult();$('invoiceCalcStatus').textContent='Итоги перенесены. Заполните шаблон и проверьте подстановки.';
+};
 function addMapping(){
  if($('businessMappings').children.length>=20)return;
  const row=document.createElement('div');row.className='business-fields';
@@ -32,7 +68,7 @@ function addMapping(){
 $('businessMode').onchange=()=>{clearResult();$('businessMapping').hidden=$('businessMode').value!=='cells';if(!$('businessMapping').hidden&&!$('businessMappings').children.length)addMapping();};
 $('businessAddMapping').onclick=addMapping;
 function choose(kind){
- clearResult();type=kind;$('businessTitle').textContent=kind==='invoice'?'Счёт на оплату':'Заполнение договора';
+ if(kind!==type){resetInvoice();$('invoiceCalc').hidden=kind!=='invoice';}clearResult();type=kind;$('businessTitle').textContent=kind==='invoice'?'Счёт на оплату':'Заполнение договора';
  $('businessType').value=kind;msg('Загрузите карточки и шаблон. Реквизиты можно исправить вручную.');
 }
 document.querySelectorAll('[data-business]').forEach(a=>a.addEventListener('click',()=>choose(a.dataset.business)));
@@ -61,6 +97,7 @@ $('businessBuild').onclick=async()=>{
  if(controller||!$('businessTemplate').files[0])return;
  clearResult();const c=new AbortController();controller=c;const run=seq;controls();msg('Проверяю шаблон и заполняю маркеры…');
  try{
+  if(applied&&['net','vat','total'].some(k=>fields.get(k).value!==applied[k]))throw Error('Итоги изменены вручную после расчёта. Сбросьте расчёт или перенесите итоги заново.');
   const values=Object.fromEntries([...fields].map(([k,i])=>[k,i.value.trim()]));
   const assignments=$('businessMode').value==='cells'?[...$('businessMappings').children].map(row=>({addr:row.querySelector('[data-map-addr]').value.trim().toUpperCase(),key:row.querySelector('[data-map-key]').value})):null;
   const r=await Q.businessPrepare($('businessTemplate').files[0],values,c.signal,assignments);
@@ -90,8 +127,8 @@ $('businessPDF').onclick=async()=>{
  finally{if(run===seq){controller=null;controls();}}
 };
 $('businessReset').onclick=()=>{
- clearResult();$('businessMode').value='markers';$('businessMapping').hidden=true;$('businessMappings').replaceChildren();for(const id of ['sellerCard','buyerCard','businessTemplate'])$(id).value='';
+ resetInvoice();clearResult();$('businessMode').value='markers';$('businessMapping').hidden=true;$('businessMappings').replaceChildren();for(const id of ['sellerCard','buyerCard','businessTemplate'])$(id).value='';
  for(const i of fields.values())i.value='';$('sellerNotice').textContent='';$('buyerNotice').textContent='';controls();msg('Начните новую операцию.');
 };
-controls();
+addInvoiceRow();controls();
 })();

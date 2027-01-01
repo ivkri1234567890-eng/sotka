@@ -997,7 +997,30 @@ const BUSINESS_LABELS={
  corr:['корреспондентский счет','корр. счет','к/с','кс','к.с.'],director:['руководитель','генеральный директор','директор','фио руководителя'],
  phone:['телефон','тел.'],email:['электронная почта','email','e-mail','почта']
 };
-const BUSINESS_MANUAL={number:'Номер документа',date:'Дата документа',product:'Товар / услуга',qty:'Количество',price:'Цена',total:'Стоимость / сумма',vat:'НДС (как в шаблоне)'};
+const BUSINESS_MANUAL={number:'Номер документа',date:'Дата документа',product:'Товар / услуга',qty:'Количество',price:'Цена',net:'Сумма без НДС',total:'Стоимость / сумма',vat:'НДС (как в шаблоне)'};
+// Invoice preview: explicit net unit price, fractional quantity and per-line VAT.
+function invoiceCalculate(rows){
+ assert(Array.isArray(rows)&&rows.length>=1&&rows.length<=20,'Введите от 1 до 20 позиций.');
+ const fixed=(v,scale,max,label,positive=false)=>{
+  assert(typeof v==='string'&&new RegExp('^\\d{1,10}(?:[.,]\\d{1,'+scale+'})?$').test(v),label+': введите число без пробелов и знаков, до '+scale+' дробных цифр.');
+  const [a,b='']=v.replace(',','.').split('.'),n=BigInt(a)*10n**BigInt(scale)+BigInt(b.padEnd(scale,'0'));
+  assert(n<=max&&(!positive||n>0n),label+': число вне допустимого диапазона.');return n;
+ };
+ const round=(n,d)=>(n+d/2n)/d;
+ const money=n=>String(n/100n)+','+String(n%100n).padStart(2,'0');
+ let net=0n,vat=0n;
+ const lines=rows.map((r,i)=>{
+  const label='Позиция '+(i+1);
+  assert(r&&typeof r.name==='string'&&r.name.trim()&&businessSafeValue(r.name)&&r.name.length<=200,label+': укажите название.');
+  const qty=fixed(r.qty,3,1000000000n,label+' количество',true);
+  const price=fixed(r.price,2,100000000000n,label+' цена без НДС');
+  const rate=fixed(r.rate,2,10000n,label+' ставка НДС');
+  const n=round(qty*price,1000n),v=round(n*rate,10000n);
+  net+=n;vat+=v;
+  return {name:r.name.trim(),net:money(n),vat:money(v),total:money(n+v)};
+ });
+ return {lines,net:money(net),vat:money(vat),total:money(net+vat)};
+}
 const businessNorm=s=>headerNorm(s).replace(/ё/g,'е').replace(/\s+/g,' ').replace(/[:：]$/,'').trim();
 const businessLabels=new Map(Object.entries(BUSINESS_LABELS).flatMap(([k,ls])=>ls.map(l=>[businessNorm(l),k])));
 const businessToken=/\{\{([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)?)\}\}/g;
@@ -1159,5 +1182,5 @@ async function businessPrepare(template,values,signal,assignments=null){
  return {bytes,edits,ext,mime,outputHash:await hash(bytes)};
 }
 
-globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL};
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
 })();
