@@ -1,4 +1,4 @@
-/* 3.8.9-web-20270101.1 */
+/* 3.8.9-web-20270102.1 */
 'use strict';
 const FingerSketch = (() => {
   const MIN_POINT_DISTANCE = 9;
@@ -128,7 +128,7 @@ const FingerSketch = (() => {
       return navigation().view === 'room' && mode.get(project()) === 'finger' && r && !r.walls.length ? r : null;
     };
     function draft(r) {
-      if (!drafts.has(r)) drafts.set(r, {points: [], closed: false, values: [], unit: 'mm', error: ''});
+      if (!drafts.has(r)) drafts.set(r, {points: [], closed: false, values: [], unit: 'mm', selected: -1, error: ''});
       return drafts.get(r);
     }
 
@@ -148,8 +148,16 @@ const FingerSketch = (() => {
       for (let i = 0; i < points.length - (s.closed ? 0 : 1); i++) {
         const a = points[i], b = points[(i + 1) % points.length];
         const x = (a[0] + b[0]) / 2, y = (a[1] + b[1]) / 2;
-        walls += '<circle cx="' + x + '" cy="' + y + '" r="9" fill="var(--surface)"/>' +
-          '<text x="' + x + '" y="' + y + '" dy=".34em" text-anchor="middle" font-size="11" fill="var(--ink)">' + (i + 1) + '</text>';
+        if (s.closed) {
+          walls += '<g data-finger-wall="' + i + '" role="button" tabindex="0" aria-label="Ввести длину стены ' + (i + 1) +
+            '" aria-pressed="' + (s.selected === i) + '"><line class="finger-highlight" x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] +
+            '"/><line class="finger-wall-hit" x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '"/>' +
+            '<circle class="finger-wall-number" cx="' + x + '" cy="' + y + '" r="15"/>' +
+            '<text x="' + x + '" y="' + y + '" dy=".34em" text-anchor="middle" font-size="13" fill="var(--ink)" pointer-events="none">' + (i + 1) + '</text></g>';
+        } else {
+          walls += '<circle cx="' + x + '" cy="' + y + '" r="9" fill="var(--surface)"/>' +
+            '<text x="' + x + '" y="' + y + '" dy=".34em" text-anchor="middle" font-size="11" fill="var(--ink)">' + (i + 1) + '</text>';
+        }
       }
       for (const [i, [x, y]] of points.entries()) {
         const endpoint = i === 0 || (!s.closed && i === points.length - 1);
@@ -180,7 +188,7 @@ const FingerSketch = (() => {
         '<button type="button" class="chip" data-finger-action="clear"' + (s.points.length ? '' : ' disabled') + '>Очистить</button>' +
         '<button type="button" class="chip" data-finger-action="close"' + (s.closed || s.points.length < 3 ? ' disabled' : '') + '>Контур замкнут</button></div>' +
         (s.closed ? '<form data-finger-form><label class="f">Единицы длины стен<select data-finger-unit aria-label="Единицы длины стен"><option value="mm"' + (s.unit === 'mm' ? ' selected' : '') + '>Миллиметры (мм)</option><option value="m"' + (s.unit === 'm' ? ' selected' : '') + '>Метры (м)</option></select></label>' +
-          '<p class="small muted">Укажите длину каждой стены, например ' + (s.unit === 'mm' ? '3245 мм' : '3,245 м') + '. При переключении единиц введённые размеры пересчитываются. Углы приблизительные, их можно уточнить диагоналями.</p>' +
+          '<p class="small muted">Нажмите на стену или её номер на эскизе, чтобы перейти к нужному полю. Укажите длину каждой стены, например ' + (s.unit === 'mm' ? '3245 мм' : '3,245 м') + '. При переключении единиц введённые размеры пересчитываются. Углы приблизительные, их можно уточнить диагоналями.</p>' +
           '<div class="grid2">' + s.points.map((_, i) => '<label class="f">Стена ' + (i + 1) + ', ' + (s.unit === 'mm' ? 'мм' : 'м') + '<input data-finger-length="' + i +
             '" inputmode="' + (s.unit === 'mm' ? 'numeric' : 'decimal') + '" maxlength="9" autocomplete="off" value="' + escape(s.values[i] || '') + '"></label>').join('') + '</div>' +
           '<p class="small muted" data-finger-preview role="status" aria-live="polite">' + escape(previewText(r, s)) + '</p>' +
@@ -249,7 +257,36 @@ const FingerSketch = (() => {
       redraw();
     });
 
+    function selectWall(r, index, focusField = false) {
+      const s = draft(r);
+      if (!s.closed || !Number.isInteger(index) || index < 0 || index >= s.points.length) return;
+      const field = app.querySelector('[data-finger-length="' + index + '"]');
+      if (!field) return;
+      s.selected = index;
+      app.querySelectorAll('[data-finger-wall]').forEach(wall => wall.setAttribute('aria-pressed', String(Number(wall.dataset.fingerWall) === index)));
+      if (focusField) {
+        field.focus();
+        field.scrollIntoView({block: 'nearest', inline: 'nearest'});
+      }
+    }
+
+    app.addEventListener('focusin', event => {
+      const r = active(), index = event.target.dataset?.fingerLength;
+      if (r && index != null) selectWall(r, Number(index));
+    });
+    app.addEventListener('keydown', event => {
+      const r = active(), wall = event.target.closest('[data-finger-wall]');
+      if (!r || !wall || !['Enter', ' '].includes(event.key)) return;
+      event.preventDefault();
+      selectWall(r, Number(wall.dataset.fingerWall), true);
+    });
+
     app.addEventListener('click', event => {
+      const r0 = active(), wall = event.target.closest('[data-finger-wall]');
+      if (r0 && wall) {
+        selectWall(r0, Number(wall.dataset.fingerWall), true);
+        return;
+      }
       const choice = event.target.closest('[data-finger-mode]');
       const p = project();
       if (choice && p && navigation().view === 'project' && navigation().tab === 'rooms') {
@@ -267,7 +304,7 @@ const FingerSketch = (() => {
         drafts.delete(r);
       }
       if (action === 'undo') {
-        if (s.closed) s.closed = false;
+        if (s.closed) { s.closed = false; s.selected = -1; }
         else {
           s.points.pop();
           s.values.length = Math.min(s.values.length, Math.max(0, s.points.length - 1));
