@@ -108,5 +108,83 @@ async function businessPdf(r,signal){
  }finally{signal?.removeEventListener('abort',stop);await task.destroy().catch(()=>{})}
  return {bytes,outputHash:await OfficeQA.hash(bytes),pages:pages.length};
 }
+// Restricted fillable AcroForm PDF, never overlays ordinary documents or signed forms.
+async function inspectFormPdf(bytes,signal){
+ abort(signal);
+ pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdf.worker.min.js';
+ const task=pdfjsLib.getDocument({data:bytes.slice(),isEvalSupported:false,disableAutoFetch:true,disableFontFace:true,useSystemFonts:true,maxImageSize:20000000});let render=null;
+ const stop=()=>{try{render?.cancel()}catch{};task.destroy().catch(()=>{})};task.onPassword=stop;signal?.addEventListener('abort',stop,{once:true});
+ try{
+  const pdf=await task.promise;guard(pdf.numPages>=1&&pdf.numPages<=5,'Форма PDF: не более 5 страниц.');
+  const pages=[],fields=new Map();
+  for(let i=1;i<=pdf.numPages;i++){
+   abort(signal);const p=await pdf.getPage(i);let canvas;
+   try{
+    const v=p.getViewport({scale:1});guard(p.rotate===0&&v.width>=50&&v.height>=50&&v.width<=1500&&v.height<=1500,'PDF: нестандартная геометрия страницы.');
+    const ann=await p.getAnnotations({intent:'display'});guard(ann.length<=20,'PDF: слишком много полей.');
+    const boxes=[];
+    for(const a of ann){
+     guard(a.subtype==='Widget'&&a.fieldType==='Tx'&&typeof a.fieldName==='string'&&!fields.has(a.fieldName),'PDF: только простые уникальные текстовые поля.');
+     const r=a.rect;guard(Array.isArray(r)&&r.length===4&&r.every(Number.isFinite)&&r[0]>=p.view[0]&&r[1]>=p.view[1]&&r[2]<=p.view[2]&&r[3]<=p.view[3]&&r[2]>r[0]&&r[3]>r[1],'PDF: поле вне страницы.');
+     guard(!boxes.some(b=>!(r[2]<=b[0]||b[2]<=r[0]||r[3]<=b[1]||b[3]<=r[1])),'PDF: поля пересекаются.');boxes.push(r);
+     guard(typeof a.fieldValue==='string'||a.fieldValue==null,'PDF: неожиданный тип поля.');
+     fields.set(a.fieldName,{page:i,rect:r,value:a.fieldValue??''});
+    }
+    const tc=await p.getTextContent({disableCombineTextItems:true});
+    const scale=Math.min(1,720/v.width,1024/v.height),vp=p.getViewport({scale});
+    canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.floor(vp.width));canvas.height=Math.max(1,Math.floor(vp.height));
+    const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
+    render=p.render({canvasContext:ctx,viewport:vp,annotationMode:0,background:'rgb(255,255,255)'});await render.promise;render=null;abort(signal);
+    pages.push({view:p.view,geometry:[v.width,v.height],text:await OfficeQA.hash(new TextEncoder().encode(JSON.stringify(tc.items.map(t=>[t.str,t.transform,t.width,t.height])))),pixels:await OfficeQA.hash(new Uint8Array(ctx.getImageData(0,0,canvas.width,canvas.height).data.buffer))});
+   }finally{render=null;if(canvas)canvas.width=canvas.height=1;p.cleanup()}
+  }
+  return {pages,fields};
+ }finally{signal?.removeEventListener('abort',stop);await task.destroy().catch(()=>{})}
+}
+async function fillBusinessPdf(f,map,replace,signal){
+ guard(new TextDecoder().decode(f.bytes.slice(0,5))==='%PDF-','Неверная сигнатура PDF.');
+ abort(signal);const L=PDFLib,doc=await L.PDFDocument.load(f.bytes,{updateMetadata:false,ignoreEncryption:false,throwOnInvalidObject:true});
+ const N=L.PDFName.of;
+ guard(!doc.isEncrypted&&doc.catalog.has(N('AcroForm')),'PDF: нужен незашифрованный интерактивный шаблон AcroForm.');
+ const deny=new Set(['/AA','/OpenAction','/JavaScript','/JS','/XFA','/EmbeddedFiles','/EmbeddedFile','/RichMedia','/Launch','/Perms','/ByteRange','/Sig','/SigFlags','/A','/URI','/SubmitForm','/ImportData','/RichValue','/RV','/CO']);
+ const visited=new Set();
+ const inspect=o=>{
+  if(!o||visited.has(o))return;visited.add(o);
+  if(o instanceof L.PDFDict){for(const [k,v] of o.entries()){guard(!deny.has(k.toString()),'PDF: подписи, действия, вложения или сложная форма не поддерживаются.');inspect(v)}}
+  else if(o instanceof L.PDFArray){for(let j=0;j<o.size();j++)inspect(o.get(j))}
+  else if(o instanceof L.PDFRawStream)inspect(o.dict);
+ };
+ for(const [,o] of doc.context.enumerateIndirectObjects())inspect(o);
+ const form=doc.getForm();guard(!form.hasXFA(),'PDF: XFA не поддерживается.');const fields=form.getFields();
+ guard(fields.length>=1&&fields.length<=20,'PDF: от 1 до 20 пустых именованных полей.');
+ const original=await inspectFormPdf(f.bytes,signal);
+ guard(original.fields.size===fields.length,'PDF: скрытое, повторное или неполное поле.');
+ const fontRes=await fetch('/vendor/dejavu-sans.ttf',{signal});guard(fontRes.ok,'Не удалось загрузить локальный шрифт.');
+ const fontBytes=new Uint8Array(await fontRes.arrayBuffer());guard(await OfficeQA.hash(fontBytes)==='7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954','Шрифт не прошёл проверку.');
+ doc.registerFontkit(fontkit);const font=await doc.embedFont(fontBytes,{subset:false}),glyphs=new Set(font.getCharacterSet()),edits=[],expected=new Map();
+ for(const field of fields){
+  abort(signal);const key=field.getName(),old=original.fields.get(key);
+  guard(field instanceof L.PDFTextField&&field.acroField.getFlags()===0&&old&&old.value===''&&(field.getText()??'')==='','PDF: только пустые обычные поля без специальных флагов.');
+  guard(Object.hasOwn(map,key)&&!expected.has(key),'PDF: неизвестное или повторное имя поля '+key+'.');
+  const widgets=field.acroField.getWidgets();guard(widgets.length===1,'PDF: одно видимое поле на имя.');
+  const w=widgets[0],flags=w.getFlags(),rect=w.getRectangle(),rotation=w.getAppearanceCharacteristics()?.getRotation()??0;
+  guard((flags===0||flags===4)&&rotation===0&&rect.width>=30&&rect.height>=20,'PDF: скрытое, повернутое или слишком маленькое поле.');
+  const value=textOK(replace('{{'+key+'}}',map,edits,'PDF, страница '+old.page+', '+key));
+  guard([...value].every(c=>glyphs.has(c.codePointAt(0)))&&font.widthOfTextAtSize(value,10)<=rect.width-12&&(field.getMaxLength()==null||value.length<=field.getMaxLength()),'PDF: значение не помещается или символ не поддерживается: '+key+'.');
+  field.setText(value);field.setFontSize(10);field.updateAppearances(font);expected.set(key,value);
+ }
+ abort(signal);const bytes=await doc.save({useObjectStreams:false,updateFieldAppearances:false,addDefaultPage:false});
+ guard(bytes.length<=10*1024*1024,'PDF: результат превышает лимит.');
+ const reopened=await L.PDFDocument.load(bytes,{updateMetadata:false,throwOnInvalidObject:true});
+ const outputFields=reopened.getForm().getFields();guard(outputFields.length===expected.size&&outputFields.every(t=>t instanceof L.PDFTextField&&expected.get(t.getName())===t.getText()),'PDF: повторное чтение формы не совпало.');
+ const output=await inspectFormPdf(bytes,signal);
+ guard(JSON.stringify(original.pages)===JSON.stringify(output.pages)&&output.fields.size===expected.size,'PDF: фон, текст или размеры страниц изменились.');
+ for(const [key,old] of original.fields){
+  const newField=output.fields.get(key);guard(newField&&newField.value===expected.get(key)&&newField.page===old.page&&JSON.stringify(newField.rect)===JSON.stringify(old.rect),'PDF: независимая проверка поля не совпала: '+key+'.');
+ }
+ return {bytes,edits,ext:'pdf',mime:'application/pdf',outputHash:await OfficeQA.hash(bytes)};
+}
+globalThis.fillBusinessPdf=fillBusinessPdf;
+
 globalThis.businessPdf=businessPdf;
 })();

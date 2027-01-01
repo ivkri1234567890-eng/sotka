@@ -823,6 +823,73 @@ def business_test(page,context,p,folder,mobile):
     print('PASS business XLSX card conflict explicit manual correction, invoice exact 9 values and style, literal formula text, unknown/split/header markers and formula template refused, no API, source SHA',mobile)
 
 
+def business_invalid_card_test(page,p,mobile):
+    d=Document();t=d.add_table(rows=0,cols=2)
+    for label,value in [('Наименование','ООО Тест'),('ИНН','0123456789'),('ИНН','987 654 3210'),('Расчетный счет','00001234567890123456'),('Расчетный счет','0000123456789012345')]:
+        cells=t.add_row().cells;cells[0].text=label;cells[1].text=value
+    word=p/'invalid-competing.docx';d.save(word)
+    b=Workbook();w=b.active
+    for row in [('Наименование','ООО Тест'),('ИНН','0123456789'),('ИНН',9876543210),('Расчетный счет','00001234567890123456'),('Расчетный счет',12345678901234567890)]:w.append(row)
+    excel=p/'invalid-competing.xlsx';b.save(excel)
+    page.locator('a[data-business=contract]').click()
+    page.locator('#buyerCard').set_input_files(str(p/'buyer-card.pdf'))
+    for path in (word,excel):
+        page.locator('#sellerCard').set_input_files(str(path));page.locator('#businessRead').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Реквизиты предложены'),timeout=45000)
+        expect(page.locator('[data-business-field="seller.name"]')).to_have_value('ООО Тест')
+        expect(page.locator('[data-business-field="seller.inn"]')).to_have_value('')
+        expect(page.locator('[data-business-field="seller.account"]')).to_have_value('')
+        notices=page.locator('#sellerNotice').inner_text()
+        assert 'ИНН' in notices and 'Поле оставлено пустым' in notices and 'запись' in notices
+    page.locator('#businessReset').click()
+    print('PASS conflicting malformed and numeric XLSX/DOCX requisites stay empty; unrelated name preserved',mobile)
+
+
+def business_form_pdf_test(page,context,p,folder,mobile):
+    # Independent ReportLab fixtures and pypdf verification after browser download.
+    def form(name,fields):
+        path=p/name;c=canvas.Canvas(str(path))
+        c.drawString(50,770,'Existing contract heading - unchanged')
+        for i,(key,value,width) in enumerate(fields):
+            y=710-i*50;c.drawString(50,y+25,key)
+            c.acroForm.textfield(name=key,value=value,x=50,y=y,width=width,height=25,borderWidth=1,fontSize=10,fieldFlags='')
+        c.showPage();c.save();return path
+    good=form('form-ok.pdf',[('number','',250),('product','',250),('seller.inn','',250)])
+    unknown=form('form-unknown.pdf',[('no_such_field','',250)])
+    occupied=form('form-occupied.pdf',[('number','OLD',250)])
+    small=form('form-small.pdf',[('product','',35)])
+    source_sha=hashlib.sha256(good.read_bytes()).hexdigest()
+    page.locator('a[data-business=contract]').click()
+    page.locator('#businessReset').click()
+    page.locator('#manualFields').locator('..').evaluate('(el)=>el.open=true')
+    def f(k):
+        return page.locator('[data-business-field="'+k+'"]')
+    f('number').fill('DOC-001');f('product').fill('Товар и услуга');f('seller.inn').fill('0123456789')
+    page.locator('#businessTemplate').set_input_files(str(good));page.locator('#businessBuild').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^(Заполнено полей:|Документ не создан:)'),timeout=45000)
+    assert page.locator('#businessReview').is_visible(),page.locator('#businessStatus').inner_text()
+    assert page.locator('#businessPreview li').count()==3 and page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReviewed').check();assert page.locator('#businessPDF').is_disabled()
+    with page.expect_download(timeout=45000) as dl:page.locator('#businessDownload').click()
+    out=folder/('filled-form-'+str(mobile)+'.pdf');dl.value.save_as(str(out))
+    old,new=PdfReader(good),PdfReader(out)
+    assert len(new.pages)==len(old.pages)==1
+    assert new.pages[0].extract_text()==old.pages[0].extract_text()
+    assert new.pages[0].get_contents().get_data()==old.pages[0].get_contents().get_data()
+    assert list(new.pages[0].mediabox)==list(old.pages[0].mediabox)
+    assert {k:v.get('/V') for k,v in new.get_fields().items()}=={'number':'DOC-001','product':'Товар и услуга','seller.inn':'0123456789'}
+    assert all(v.get('/V','')=='' for v in old.get_fields().values())
+    assert hashlib.sha256(good.read_bytes()).hexdigest()==source_sha
+    print('PASS PDF AcroForm Cyrillic and leading zero fields, unaltered background and exact independent pypdf values',mobile)
+    f('number').fill('DOC-002');assert page.locator('#businessDownload').is_disabled()
+    for path in (unknown,occupied,small,p/'buyer-card.pdf'):
+        page.locator('#businessTemplate').set_input_files(str(path));page.locator('#businessBuild').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
+        assert page.locator('#businessReview').is_hidden() and page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReset').click()
+    print('PASS PDF AcroForm unknown/occupied/overflow/static refused, review and stale guards',mobile)
+
+
 def main():
     state_tmp=tempfile.TemporaryDirectory()
     state_dir=pathlib.Path(state_tmp.name)
@@ -922,6 +989,10 @@ def main():
                 page.goto(BASE)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
                 business_test(page,context,p,folder,mobile)
+                page.goto(BASE)
+                business_invalid_card_test(page,p,mobile)
+                page.goto(BASE)
+                business_form_pdf_test(page,context,p,folder,mobile)
                 page.goto(BASE)
                 for src in ['article.docx','media.docx']:
                     out=run(page,'word',[p/src],folder)

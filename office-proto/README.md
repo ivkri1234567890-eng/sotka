@@ -71,3 +71,8 @@ The explicit Word mode lists simple existing empty table cells and neighboring r
 
 ### QA 0.27 — ordinary Word paragraph fields
 In the same explicit DOCX mode, P1 identifies the first direct body paragraph outside tables. Empty plain paragraphs and a limited exact dictionary of single-run labels ending in a colon are shown with context, never automatically assigned. For labels the value is appended with a space; occupied text, unknown/split labels, fields and duplicates are refused. Same confirmation and review, structural reverse test and unchanged other ZIP parts, no commercial deployment.
+
+### QA 0.28 — fillable PDF forms
+Only ordinary empty PDF AcroForm text fields whose exact names match known partner/manual keys, at most 20 fields in five pages. No overwrite, active actions, hidden/overlapping fields, signatures, static PDF, XFA, scans, or inferred placement. Cyrillic with pinned local DejaVu font and bounded field width. Readback verifies field values and widgets with both PDF-lib and PDF.js; static text, geometry and bounded rendering without widgets must remain identical. Review all mappings and visually inspect the final native PDF. No arbitrary layout guarantee, production release or real payment.
+
+If a recognized card requisite has a conflicting invalid text value or a nontext XLSX cell, the corresponding field remains blank and a source-record warning is shown; no numeric-to-text repair is guessed.

@@ -1091,18 +1091,25 @@ async function businessRead(input,signal){
  else if(/\.xlsx$/i.test(f.name)){
   const info=await batchDoc(f,signal);assert(!info.doc.getElementsByTagNameNS(SML,'f').length,'Формулы в карточке не поддерживаются.');const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],r=XLSX.utils.decode_range(sh['!ref']);
   assert(r.e.r-r.s.r<200&&r.e.c-r.s.c<10,'Карточка XLSX: до 200 строк и 10 столбцов.');
-  for(let i=r.s.r;i<=r.e.r;i++){let row=[];for(let j=r.s.c;j<=r.e.c;j++){const c=sh[XLSX.utils.encode_cell({r:i,c:j})];assert(!c?.f,'Формулы в карточке не поддерживаются.');row.push(c?.t==='s'?String(c.v):null)}rows.push(row)}
+  for(let i=r.s.r;i<=r.e.r;i++){let row=[];for(let j=r.s.c;j<=r.e.c;j++){const c=sh[XLSX.utils.encode_cell({r:i,c:j})];assert(!c?.f,'Формулы в карточке не поддерживаются.');row.push(c?.t==='s'?String(c.v):c&&c.v!==undefined&&c.v!==null&&c.v!==''?{nonText:true}:null)}rows.push(row)}
  }else if(/\.pdf$/i.test(f.name))rows=await businessRowsPdf(f,signal);else fail('Карточка: DOCX, XLSX или текстовый PDF.');
  const candidates=Object.fromEntries(Object.keys(BUSINESS_FIELDS).map(k=>[k,new Set()]));
- const notices=[];for(const raw of rows){
-  const row=raw.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim());if(!row.length)continue;
+ const notices=[],invalid=new Set();
+ const reject=(k,i,why)=>{invalid.add(k);notices.push(BUSINESS_FIELDS[k]+' (запись '+(i+1)+'): '+why+' Поле оставлено пустым — проверьте вручную.');};
+ for(const [i,raw] of rows.entries()){
+  const present=raw.filter(v=>typeof v==='string'?v.trim():v?.nonText);
+  const row=present.filter(v=>typeof v==='string').map(v=>v.trim());if(!row.length)continue;
   let k=null,v=null;
+  if(typeof present[0]==='string'&&present.some(v=>typeof v!=='string')){
+   k=businessLabels.get(businessNorm(present[0]));
+   if(k){reject(k,i,'Нет точного текстового значения в XLSX.');continue;}
+  }
   if(row.length===2&&businessLabels.has(businessNorm(row[0]))){k=businessLabels.get(businessNorm(row[0]));v=row[1]}
   else{const line=row.join(' ');const m=/^([^:：]{1,60})[:：]\s*(.+)$/.exec(line);if(m){k=businessLabels.get(businessNorm(m[1]));v=m[2].trim()}}
-  if(k&&v){if(businessSafeValue(v)&&businessFormat(k,v))candidates[k].add(v);else notices.push(BUSINESS_FIELDS[k]+': значение не принято автоматически, проверьте вручную.')}
+  if(k&&v){if(businessSafeValue(v)&&businessFormat(k,v))candidates[k].add(v);else reject(k,i,'Значение не принято автоматически.');}
  }
  const fields={}, conflicts=[];
- for(const [k,set] of Object.entries(candidates)){if(set.size===1)fields[k]=[...set][0];else if(set.size>1)conflicts.push(BUSINESS_FIELDS[k]);}
+ for(const [k,set] of Object.entries(candidates)){if(set.size===1&&!invalid.has(k))fields[k]=[...set][0];else if(set.size>1)conflicts.push(BUSINESS_FIELDS[k]);}
  if(!Object.keys(fields).length)notices.push('Однозначные реквизиты не найдены. Заполните поля вручную по оригиналу.');
  if(conflicts.length)notices.push('Два разных значения: '+conflicts.join(', ')+'. Поля оставлены пустыми.');
  checkAbort(signal);return {fields,notices};
@@ -1210,6 +1217,10 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
   invoice.lines.forEach((line,i)=>{for(const k of itemKeys){assert(businessSafeValue(line[k])&&line[k].trim(),'Пустое поле позиции.');map['item'+(i+1)+'.'+k]=line[k]}});
  }
 
+ if(/\.pdf$/i.test(f.name)){
+  assert(assignments===null&&invoice===null,'PDF: только именованные текстовые поля, без ручной карты и товарных строк.');
+  return await globalThis.fillBusinessPdf(f,map,businessReplace,signal);
+ }
  let z,edits=[],changed=new Set(),expected=null,ext,mime;
  if(/\.docx$/i.test(f.name)){
   ext='docx';mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -1297,7 +1308,7 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
    const pattern=/\bcount\s*=\s*(['"])(\d+)\1/;const cm=pattern.exec(tag[0]);assert(cm&&Number(cm[2])===info.sharedCount,'Некорректный счётчик общих строк.');
    z.file('xl/sharedStrings.xml',info.sharedRaw.slice(0,tag.index)+tag[0].replace(pattern,'count="'+(info.sharedCount-converted)+'"')+info.sharedRaw.slice(tag.index+tag[0].length));changed.add('xl/sharedStrings.xml');
   }
- }else fail('Шаблон должен быть DOCX или XLSX.');
+ }else fail('Шаблон должен быть DOCX, XLSX или поддерживаемой PDF-формой.');
  assert(edits.length>0&&edits.length<=300,'Нужен шаблон с 1–300 явными маркерами вида {{seller.name}} или ручными соответствиями.');
  const bytes=await z.generateAsync({type:'uint8array',compression:'DEFLATE'});await verifyActualZip(bytes,signal);
  const out=await JSZip.loadAsync(bytes,{checkCRC32:true});const original=await JSZip.loadAsync(f.bytes,{checkCRC32:true});

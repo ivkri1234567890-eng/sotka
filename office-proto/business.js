@@ -9,7 +9,7 @@ function controls(){
  $('inspectWord').disabled=!!controller||!$('businessTemplate').files[0];
  $('businessCancel').hidden=!controller;
  $('businessDownload').disabled=!result||!$('businessReviewed').checked;
- $('businessPDF').disabled=!!controller||!result||!$('businessReviewed').checked;
+ $('businessPDF').disabled=!!controller||!result||result.ext==='pdf'||!$('businessReviewed').checked;
 }
 function addField(parent,key,label){
  const el=document.createElement('label');el.textContent=label;
@@ -139,7 +139,7 @@ $('businessDownload').onclick=async()=>{
  const url=URL.createObjectURL(new Blob([r.bytes],{type:r.mime})),a=document.createElement('a');a.href=url;a.download=(type==='invoice'?'Счёт на оплату':'Договор')+'.'+r.ext;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
 };
 $('businessPDF').onclick=async()=>{
- const r=result,run=seq;if(controller||!r||!$('businessReviewed').checked)return;
+ const r=result,run=seq;if(controller||!r||r.ext==='pdf'||!$('businessReviewed').checked)return;
  const c=new AbortController();controller=c;controls();$('businessPDFStatus').textContent='Создаю и сверяю текстовую PDF-копию…';
  try{
   const p=await businessPdf(r,c.signal);
