@@ -889,6 +889,53 @@ def business_form_pdf_test(page,context,p,folder,mobile):
     page.locator('#businessReset').click()
     print('PASS PDF AcroForm unknown/occupied/overflow/static refused, review and stale guards',mobile)
 
+    # Existing customer's arbitrary names must not be inferred or silently omitted.
+    generic=form('form-generic.pdf',[('Field_01','',250),('OrderRef','',250),('PaymentText','',250)])
+    src=hashlib.sha256(generic.read_bytes()).hexdigest()
+    page.locator('#manualFields').locator('..').evaluate('(el)=>el.open=true')
+    f('number').fill('ORDER-2027');f('product').fill('Оплата товара');f('seller.inn').fill('0123456789')
+    page.locator('#businessMode').select_option('pdfcells')
+    page.locator('#businessTemplate').set_input_files(str(generic))
+    assert page.locator('#businessBuild').is_disabled()
+    page.locator('#inspectWord').click()
+    expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Найдено подходящих полей: 3'),timeout=45000)
+    rows=page.locator('#businessMappings > div')
+    assert rows.count()==3 and page.locator('#businessAddMapping').is_hidden()
+    names=page.locator('#wordMappingList li').all_inner_texts()
+    assert all(any(name in x for x in names) for name in ['Field_01','OrderRef','PaymentText'])
+    assert all('Стр. 1' in x for x in names)
+    page.locator('#wordMappingConfirmed').check()
+    assert page.locator('#businessBuild').is_disabled()
+    selections=['seller.inn','number','product']
+    for i,key in enumerate(selections):
+        expect(rows.nth(i).locator('[data-map-addr]')).to_have_value('F'+str(i+1))
+        rows.nth(i).locator('[data-map-key]').select_option(key)
+    assert not page.locator('#wordMappingConfirmed').is_checked()
+    assert page.locator('#businessBuild').is_disabled()
+    page.locator('#wordMappingConfirmed').check();page.locator('#businessBuild').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^(Заполнено полей:|Документ не создан:)'),timeout=45000)
+    assert page.locator('#businessReview').is_visible(),page.locator('#businessStatus').inner_text()
+    assert page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReviewed').check()
+    with page.expect_download(timeout=45000) as dl:page.locator('#businessDownload').click()
+    out=folder/('mapped-form-'+str(mobile)+'.pdf');dl.value.save_as(str(out))
+    old,new=PdfReader(generic),PdfReader(out)
+    assert {k:v.get('/V') for k,v in new.get_fields().items()}=={'Field_01':'0123456789','OrderRef':'ORDER-2027','PaymentText':'Оплата товара'}
+    assert old.pages[0].get_contents().get_data()==new.pages[0].get_contents().get_data()
+    assert hashlib.sha256(generic.read_bytes()).hexdigest()==src
+    rows.nth(0).locator('[data-map-key]').select_option('buyer.inn')
+    assert page.locator('#businessDownload').is_disabled() and page.locator('#businessBuild').is_disabled()
+    page.locator('#wordMappingConfirmed').check();page.locator('#businessBuild').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
+    assert page.locator('#businessDownload').is_disabled()
+    page.locator('#businessTemplate').set_input_files(str(occupied))
+    assert rows.count()==0 and page.locator('#businessBuild').is_disabled()
+    page.locator('#inspectWord').click()
+    expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Шаблон не принят:'),timeout=45000)
+    assert rows.count()==0 and page.locator('#businessBuild').is_disabled()
+    page.locator('#businessReset').click()
+    print('PASS ordinary PDF field names explicit complete mapping, preserved background and exact values, rejected missing value/occupied and stale mappings',mobile)
+
 
 def main():
     state_tmp=tempfile.TemporaryDirectory()

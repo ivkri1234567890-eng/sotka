@@ -141,7 +141,7 @@ async function inspectFormPdf(bytes,signal){
   return {pages,fields};
  }finally{signal?.removeEventListener('abort',stop);await task.destroy().catch(()=>{})}
 }
-async function fillBusinessPdf(f,map,replace,signal){
+async function loadBusinessForm(f,signal){
  guard(new TextDecoder().decode(f.bytes.slice(0,5))==='%PDF-','Неверная сигнатура PDF.');
  abort(signal);const L=PDFLib,doc=await L.PDFDocument.load(f.bytes,{updateMetadata:false,ignoreEncryption:false,throwOnInvalidObject:true});
  const N=L.PDFName.of;
@@ -159,19 +159,43 @@ async function fillBusinessPdf(f,map,replace,signal){
  guard(fields.length>=1&&fields.length<=20,'PDF: от 1 до 20 пустых именованных полей.');
  const original=await inspectFormPdf(f.bytes,signal);
  guard(original.fields.size===fields.length,'PDF: скрытое, повторное или неполное поле.');
- const fontRes=await fetch('/vendor/dejavu-sans.ttf',{signal});guard(fontRes.ok,'Не удалось загрузить локальный шрифт.');
- const fontBytes=new Uint8Array(await fontRes.arrayBuffer());guard(await OfficeQA.hash(fontBytes)==='7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954','Шрифт не прошёл проверку.');
- doc.registerFontkit(fontkit);const font=await doc.embedFont(fontBytes,{subset:false}),glyphs=new Set(font.getCharacterSet()),edits=[],expected=new Map();
- for(const field of fields){
-  abort(signal);const key=field.getName(),old=original.fields.get(key);
+ const targets=[];
+ for(const [i,field] of fields.entries()){
+  abort(signal);const name=field.getName(),old=original.fields.get(name);
+  guard(typeof name==='string'&&name.length>=1&&name.length<=120&&name===name.trim()&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069{}]/u.test(name),'PDF: небезопасное или слишком длинное имя поля.');
   guard(field instanceof L.PDFTextField&&field.acroField.getFlags()===0&&old&&old.value===''&&(field.getText()??'')==='','PDF: только пустые обычные поля без специальных флагов.');
-  guard(Object.hasOwn(map,key)&&!expected.has(key),'PDF: неизвестное или повторное имя поля '+key+'.');
   const widgets=field.acroField.getWidgets();guard(widgets.length===1,'PDF: одно видимое поле на имя.');
   const w=widgets[0],flags=w.getFlags(),rect=w.getRectangle(),rotation=w.getAppearanceCharacteristics()?.getRotation()??0;
   guard((flags===0||flags===4)&&rotation===0&&rect.width>=30&&rect.height>=20,'PDF: скрытое, повернутое или слишком маленькое поле.');
-  const value=textOK(replace('{{'+key+'}}',map,edits,'PDF, страница '+old.page+', '+key));
+  targets.push({addr:'F'+(i+1),name,old,rect,field});
+ }
+ return {doc,fields,original,targets};
+}
+async function inspectBusinessPdf(file,signal){
+ guard(file&&typeof file.name==='string'&&/\.pdf$/i.test(file.name)&&file.size>0&&file.size<=10*1024*1024,'Выберите PDF размером до 10 МБ.');
+ const f={name:file.name,bytes:new Uint8Array(await file.arrayBuffer())};abort(signal);
+ const {targets}=await loadBusinessForm(f,signal);
+ return targets.map(t=>({addr:t.addr,context:'Стр. '+t.old.page+' · '+t.name+' · x '+Math.round(t.rect.x)+', y '+Math.round(t.rect.y)+' (от левого нижнего угла, pt)'}));
+}
+async function fillBusinessPdf(f,map,replace,signal,assignments=null){
+ const L=PDFLib,{doc,fields,original,targets}=await loadBusinessForm(f,signal);
+ const links=new Map();
+ if(assignments!==null){
+  guard(Array.isArray(assignments)&&assignments.length===targets.length,'PDF: сопоставьте все показанные поля.');
+  for(const a of assignments){
+   guard(a&&typeof a.addr==='string'&&targets.some(t=>t.addr===a.addr)&&!links.has(a.addr)&&typeof a.key==='string'&&Object.hasOwn(map,a.key),'PDF: неизвестный, повторный или незаполненный адрес.');
+   links.set(a.addr,a.key);
+  }
+ }
+ const fontRes=await fetch('/vendor/dejavu-sans.ttf',{signal});guard(fontRes.ok,'Не удалось загрузить локальный шрифт.');
+ const fontBytes=new Uint8Array(await fontRes.arrayBuffer());guard(await OfficeQA.hash(fontBytes)==='7da195a74c55bef988d0d48f9508bd5d849425c1770dba5d7bfc6ce9ed848954','Шрифт не прошёл проверку.');
+ doc.registerFontkit(fontkit);const font=await doc.embedFont(fontBytes,{subset:false}),glyphs=new Set(font.getCharacterSet()),edits=[],expected=new Map();
+ for(const {field,name,addr,old,rect} of targets){
+  abort(signal);const key=assignments===null?name:links.get(addr);
+  guard(Object.hasOwn(map,key)&&!expected.has(name),'PDF: неизвестное или повторное имя поля '+name+'.');
+  const value=textOK(replace('{{'+key+'}}',map,edits,'PDF, страница '+old.page+', '+addr+' — '+name));
   guard([...value].every(c=>glyphs.has(c.codePointAt(0)))&&font.widthOfTextAtSize(value,10)<=rect.width-12&&(field.getMaxLength()==null||value.length<=field.getMaxLength()),'PDF: значение не помещается или символ не поддерживается: '+key+'.');
-  field.setText(value);field.setFontSize(10);field.updateAppearances(font);expected.set(key,value);
+  field.setText(value);field.setFontSize(10);field.updateAppearances(font);expected.set(name,value);
  }
  abort(signal);const bytes=await doc.save({useObjectStreams:false,updateFieldAppearances:false,addDefaultPage:false});
  guard(bytes.length<=10*1024*1024,'PDF: результат превышает лимит.');
@@ -185,6 +209,7 @@ async function fillBusinessPdf(f,map,replace,signal){
  return {bytes,edits,ext:'pdf',mime:'application/pdf',outputHash:await OfficeQA.hash(bytes)};
 }
 globalThis.fillBusinessPdf=fillBusinessPdf;
+globalThis.inspectBusinessPdf=inspectBusinessPdf;
 
 globalThis.businessPdf=businessPdf;
 })();

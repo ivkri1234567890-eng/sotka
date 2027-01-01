@@ -1218,8 +1218,8 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
  }
 
  if(/\.pdf$/i.test(f.name)){
-  assert(assignments===null&&invoice===null,'PDF: только именованные текстовые поля, без ручной карты и товарных строк.');
-  return await globalThis.fillBusinessPdf(f,map,businessReplace,signal);
+  assert(invoice===null,'PDF: товарные строки не поддерживаются.');
+  return await globalThis.fillBusinessPdf(f,map,businessReplace,signal,assignments);
  }
  let z,edits=[],changed=new Set(),expected=null,ext,mime;
  if(/\.docx$/i.test(f.name)){
