@@ -65,3 +65,6 @@ After calculating up to 20 lines, explicitly choose to transfer positions, confi
 
 ### QA 0.25 — confirmed arithmetic suggestions
 One local XLSX, same strict preflight as report audit. Exact case-insensitive header aliases only for quantity, unit price, amount; ambiguous/missing columns produce no suggestion. The user must explicitly add the rule, may edit its tolerance or columns before running; selecting a different file clears audit rules and previous downloads. No other business logic is inferred; formulas remain unsupported. No paid API or commercial deployment.
+
+### QA 0.26 — ordinary DOCX table cell mapping
+The explicit Word mode lists simple existing empty table cells and neighboring row context. Choose addresses T1:R2:C2 and field mappings, explicitly confirm, then independently review the result. No filled cell, merged/nested/protected or complex target is replaced. Existing styles and other package parts preserved. No document layout guarantee, external API, real payment or deployment.

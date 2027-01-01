@@ -1116,6 +1116,69 @@ function businessReplace(s,values,edits,loc){
  });
  assert(!/\{\{|\}\}/.test(result),'Некорректный или разорванный маркер в '+loc+'.');return result;
 }
+// Bounded ordinary Word templates: only explicit addresses in simple top-level tables.
+function wordCellTargets(doc){
+ const body=doc.getElementsByTagNameNS(W,'body')[0];assert(body,'Нет основного текста Word.');
+ const children=(el,tag)=>Array.from(el.children).filter(n=>n.namespaceURI===W&&n.localName===tag);
+ const all=Array.from(doc.getElementsByTagNameNS(W,'tbl')),tables=children(body,'tbl');
+ assert(tables.length>0&&tables.length<=20&&tables.length===all.length,'Нужны обычные таблицы основного текста без вложения (до 20).');
+ assert(!['sdt','ins','del','moveFrom','moveTo','gridSpan','vMerge','hMerge','gridBefore','gridAfter','vanish','webHidden'].some(k=>doc.getElementsByTagNameNS(W,k).length),'Сложные, объединённые, скрытые или изменяемые таблицы не поддерживаются.');
+ const out=new Map();let count=0;
+ tables.forEach((table,ti)=>{
+  const rows=children(table,'tr');assert(rows.length>0&&rows.length<=100,'Таблица: до 100 строк.');
+  const grid=children(table,'tblGrid')[0],width=grid?children(grid,'gridCol').length:0;
+  assert(width>0&&width<=20,'Таблица: до 20 столбцов.');
+  rows.forEach((row,ri)=>{
+   const cells=children(row,'tc');assert(cells.length===width,'Неровная структура таблицы.');
+   count+=cells.length;assert(count<=2000,'Шаблон: до 2000 ячеек.');
+   cells.forEach((cell,ci)=>{
+    const p=children(cell,'p')[0];
+    if(!p||Array.from(cell.children).some(n=>n!==p&&!(n.namespaceURI===W&&n.localName==='tcPr')))return;
+    if(Array.from(p.children).some(n=>n.namespaceURI!==W||!['pPr','r'].includes(n.localName)))return;
+    const runs=children(p,'r');if(runs.length>1)return;
+    const run=runs[0]||null;
+    if(run&&Array.from(run.children).some(n=>n.namespaceURI!==W||n.localName!=='rPr'))return;
+    if(cell.textContent.trim())return;
+    const addr='T'+(ti+1)+':R'+(ri+1)+':C'+(ci+1);
+    const context=cells.map((x,j)=>j===ci?'[пусто]':Array.from(x.getElementsByTagNameNS(W,'t')).map(t=>t.textContent).join('').replace(/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/g,' ').slice(0,80)).join(' | ').slice(0,220);
+    out.set(addr,{addr,context,p,run});
+   });
+  });
+ });
+ return out;
+}
+async function checkWordMapping(parsed){
+ const settings=parsed.z.file('word/settings.xml');
+ if(settings){const d=xml(await settings.async('string'),'word/settings.xml');assert(!d.getElementsByTagNameNS(W,'documentProtection').length,'Защищённый документ Word пока не поддерживается.');}
+ const d=xml(parsed.raw,'word/document.xml');
+ assert(!/\{\{|\}\}/.test(Array.from(d.getElementsByTagNameNS(W,'t')).map(t=>t.textContent).join('')),'Выберите режим маркеров для размеченного документа.');
+ return d;
+}
+async function inspectWordCells(input,signal){
+ const [f]=await loadInput([input],signal,1);assert(/\.docx$/i.test(f.name),'Выберите DOCX без маркеров.');
+ const d=await checkWordMapping(await businessDocx(f,signal));checkAbort(signal);
+ return Array.from(wordCellTargets(d).values()).map(({addr,context})=>({addr,context}));
+}
+function patchWordCells(doc,assignments,map,edits){
+ assert(Array.isArray(assignments)&&assignments.length>=1&&assignments.length<=20,'Укажите от 1 до 20 соответствий Word.');
+ const targets=wordCellTargets(doc),seen=new Set(),undo=[],serializer=new XMLSerializer(),before=serializer.serializeToString(doc);
+ for(const {addr,key} of assignments){
+  assert(typeof addr==='string'&&/^T[1-9][0-9]*:R[1-9][0-9]*:C[1-9][0-9]*$/.test(addr)&&!seen.has(addr),'Неверный или повторный адрес Word: '+addr);
+  seen.add(addr);assert(Object.hasOwn(map,key),'Неизвестное поле.');
+  const target=targets.get(addr);assert(target,'Ячейка '+addr+' должна быть существующей простой пустой ячейкой Word.');
+  const value=businessReplace('{{'+key+'}}',map,edits,addr+' ('+target.context+')');
+  const r=target.run||doc.createElementNS(W,'w:r'),t=doc.createElementNS(W,'w:t');
+  t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=value;r.append(t);
+  if(!target.run)target.p.append(r);
+  undo.push(target.run?t:r);
+ }
+ const output=serializer.serializeToString(doc),expected=Array.from(doc.getElementsByTagNameNS(W,'t')).map(t=>t.textContent);
+ for(const node of undo)node.remove();
+ assert(serializer.serializeToString(doc)===before,'Изменены посторонние узлы Word.');
+ const verified=xml(output,'Word mapping output');
+ assert(same(expected,Array.from(verified.getElementsByTagNameNS(W,'t')).map(t=>t.textContent)),'Контроль текста Word не совпал.');
+ return {output,expected};
+}
 async function businessPrepare(template,values,signal,assignments=null,invoice=null){
  const [f]=await loadInput([template],signal,1);
  const map={};for(const side of ['seller','buyer'])for(const k of Object.keys(BUSINESS_FIELDS))map[side+'.'+k]=values[side+'.'+k]??'';
@@ -1130,13 +1193,16 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
 
  let z,edits=[],changed=new Set(),expected=null,ext,mime;
  if(/\.docx$/i.test(f.name)){
-  assert(assignments===null,'Ручное соответствие пока доступно только в XLSX.');
   ext='docx';mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   const parsed=await businessDocx(f,signal);z=parsed.z;const doc=xml(parsed.raw,'word/document.xml');
   for(const part of Object.values(z.files).filter(x=>!x.dir&&/^word\/.*\.xml$/i.test(x.name)&&x.name!=='word/document.xml')){
    const d=xml(await part.async('string'),part.name);const txt=Array.from(d.getElementsByTagNameNS(W,'t')).map(n=>n.textContent).join('');
    assert(!/\{\{|\}\}/.test(txt),'Маркеры вне основного текста (колонтитулы и др.) пока не поддерживаются.');
   }
+  if(assignments!==null){
+   const d=await checkWordMapping(parsed),patch=patchWordCells(d,assignments,map,edits);
+   expected=patch.expected;z.file('word/document.xml',patch.output);changed.add('word/document.xml');
+  }else{
   for(const [i,p] of Array.from(doc.getElementsByTagNameNS(W,'p')).entries()){
    const ts=Array.from(p.getElementsByTagNameNS(W,'t'));
    const before=ts.map(t=>t.textContent).join('');if(!/\{\{|\}\}/.test(before))continue;
@@ -1150,6 +1216,7 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
   }
   expected=Array.from(doc.getElementsByTagNameNS(W,'t')).map(t=>t.textContent);
   z.file('word/document.xml',new XMLSerializer().serializeToString(doc));changed.add('word/document.xml');
+  }
  }else if(/\.xlsx$/i.test(f.name)){
   ext='xlsx';mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const info=await batchDoc(f,signal);assert(!info.doc.getElementsByTagNameNS(SML,'f').length,'Формулы в шаблоне счёта пока не поддерживаются.');z=info.z;const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],patches=[];expected=[];
@@ -1228,5 +1295,5 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
  return {bytes,edits,ext,mime,outputHash:await hash(bytes)};
 }
 
-globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,suggestAuditRules,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,suggestAuditRules,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,inspectWordCells,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
 })();

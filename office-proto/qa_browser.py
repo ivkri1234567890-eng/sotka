@@ -476,6 +476,16 @@ def business_fixtures(p):
     for i in range(1,101):d.add_paragraph(f'Строка {i}: {{'+'{seller.name}}')
     d.save(p/'long-business.docx')
     d=Document();d.add_paragraph('{{seller.name}}');d.sections[0].header.paragraphs[0].text='Служебный колонтитул';d.save(p/'plain-header-business.docx')
+    d=Document();d.add_paragraph('Договор без маркеров').runs[0].bold=True
+    t=d.add_table(rows=5,cols=2);t.style='Table Grid'
+    for i,label in enumerate(['Продавец','Расчётный счёт','Покупатель','Товар','Занято']):
+        t.cell(i,0).text=label
+    r=t.cell(0,1).paragraphs[0].add_run();r.bold=True
+    t.cell(4,1).text='Не менять'
+    d.save(p/'plain-mapping.docx')
+    t.cell(3,0).merge(t.cell(3,1));d.save(p/'merged-mapping.docx')
+    d=Document(p/'plain-mapping.docx');d.tables[0].cell(1,1).add_table(rows=1,cols=1);d.save(p/'nested-mapping.docx')
+    d=Document(p/'plain-mapping.docx');d.settings._element.append(OxmlElement('w:documentProtection'));d.save(p/'protected-mapping.docx')
     w=Workbook();s=w.active;s.title='Счёт без меток'
     for i,label in enumerate(['Продавец','Расчётный счёт','Покупатель','Товар','Постоянный номер'],1):
         s.cell(i,1,label);s.cell(i,2).fill=PatternFill('solid',fgColor='FFFF00')
@@ -625,6 +635,52 @@ def business_test(page,context,p,folder,mobile):
         page.locator('#businessBuild').click()
         expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
     print('PASS business mapping occupied, absent, repeated, merged, hidden and DOCX targets refused; stale downloads disabled',mobile)
+    # Ordinary DOCX: explicit existing empty table addresses, neighboring context, confirmation.
+    source_doc=p/'plain-mapping.docx';source_bytes=source_doc.read_bytes()
+    page.locator('#businessMode').select_option('wordcells')
+    page.locator('#businessTemplate').set_input_files(str(source_doc))
+    assert page.locator('#businessBuild').is_disabled()
+    page.locator('#inspectWord').click()
+    expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Найдено простых пустых ячеек: 4'),timeout=45000)
+    assert page.locator('#wordMappingList li').count()==4
+    assert 'Расчётный счёт' in page.locator('#wordMappingList li').nth(1).inner_text()
+    targets=[('T1:R1:C2','seller.name'),('T1:R2:C2','seller.account'),('T1:R3:C2','buyer.name'),('T1:R4:C2','product')]
+    for i,(addr,key) in enumerate(targets):
+        if i:page.locator('#businessAddMapping').click()
+        set_mapping(i,addr,key)
+    assert page.locator('#businessBuild').is_disabled()
+    page.locator('#wordMappingConfirmed').check();page.locator('#businessBuild').click()
+    expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    assert page.locator('#businessDownload').is_disabled() and page.locator('#businessPreview li').count()==4
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    dest=folder/('word-mapped-'+str(mobile)+'.docx');dl.value.save_as(str(dest))
+    doc=Document(dest);assert [c.cells[1].text for c in doc.tables[0].rows]==vals[:4]+['Не менять']
+    assert doc.tables[0].style.name=='Table Grid' and doc.paragraphs[0].runs[0].bold and doc.tables[0].cell(0,1).paragraphs[0].runs[0].bold
+    ns={'w':'http://schemas.openxmlformats.org/wordprocessingml/2006/main'}
+    with zipfile.ZipFile(source_doc) as a,zipfile.ZipFile(dest) as b:
+        for n in a.namelist():
+            if n!='word/document.xml':assert a.read(n)==b.read(n),n
+        old=ET.fromstring(a.read('word/document.xml'));new=ET.fromstring(b.read('word/document.xml'))
+        rows=new.findall('./w:body/w:tbl/w:tr',ns)
+        for j in range(4):
+            pp=rows[j].findall('w:tc',ns)[1].find('w:p',ns);rr=pp.find('w:r',ns)
+            if j==0:rr.remove(rr.find('w:t',ns))
+            else:pp.remove(rr)
+        assert ET.tostring(old)==ET.tostring(new)
+    assert source_bytes==source_doc.read_bytes()
+    print('PASS ordinary DOCX explicit empty table cells, context and confirmation, python-docx exact values and styles, reverse XML and unchanged source',mobile)
+    for addr in ['T1:R5:C2','T1:R99:C2','T1:R2:C2']:
+        set_mapping(0,addr,'seller.name')
+        assert page.locator('#businessDownload').is_disabled() and page.locator('#businessBuild').is_disabled()
+        page.locator('#wordMappingConfirmed').check();page.locator('#businessBuild').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
+        assert page.locator('#businessReview').is_hidden()
+    for bad in ['merged-mapping.docx','nested-mapping.docx','protected-mapping.docx','contract-template.docx','blank-business.xlsx']:
+        page.locator('#businessTemplate').set_input_files(str(p/bad));page.locator('#inspectWord').click()
+        expect(page.locator('#wordMappingStatus')).to_have_text(re.compile(r'^Шаблон не принят:'),timeout=45000)
+        assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
+    print('PASS ordinary DOCX mapping rejects occupied, absent, duplicate, merged, nested, protected, marked and XLSX, stale results disabled',mobile)
     page.locator('#businessReset').click()
     assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
     # Separate exact arithmetic preview and explicitly transferred totals.
