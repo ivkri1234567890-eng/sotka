@@ -472,6 +472,14 @@ def business_fixtures(p):
     for i in range(1,101):d.add_paragraph(f'Строка {i}: {{'+'{seller.name}}')
     d.save(p/'long-business.docx')
     d=Document();d.add_paragraph('{{seller.name}}');d.sections[0].header.paragraphs[0].text='Служебный колонтитул';d.save(p/'plain-header-business.docx')
+    w=Workbook();s=w.active;s.title='Счёт без меток'
+    for i,label in enumerate(['Продавец','Расчётный счёт','Покупатель','Товар','Постоянный номер'],1):
+        s.cell(i,1,label);s.cell(i,2).fill=PatternFill('solid',fgColor='FFFF00')
+    s['B5']=7;s['B5'].fill=PatternFill('solid',fgColor='FFFF00');s.column_dimensions['B'].width=48
+    w.save(p/'blank-business.xlsx')
+    s.merge_cells('C1:D1');w.save(p/'merged-business.xlsx')
+    s.unmerge_cells('C1:D1');s.row_dimensions[1].hidden=True;w.save(p/'hidden-business.xlsx')
+
 
 def business_test(page,context,p,folder,mobile):
     source={f:hashlib.sha256((p/f).read_bytes()).hexdigest() for f in ['seller-card.docx','buyer-card.pdf','buyer-card.xlsx','contract-template.docx','invoice-template.xlsx']}
@@ -556,6 +564,42 @@ def business_test(page,context,p,folder,mobile):
         print('business refusal fixture',bad,flush=True)
         expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
         assert page.locator('#businessReview').is_hidden()
+    original=(p/'blank-business.xlsx').read_bytes()
+    page.locator('#businessTemplate').set_input_files(str(p/'blank-business.xlsx'))
+    page.locator('#businessMode').select_option('cells')
+    def set_mapping(i,addr,key):
+        page.locator('[data-map-addr]').nth(i).fill(addr)
+        page.locator('[data-map-key]').nth(i).select_option(key)
+    for i,(addr,key) in enumerate([('B1','seller.name'),('B2','seller.account'),('B3','buyer.name'),('B4','product')]):
+        if i:page.locator('#businessAddMapping').click()
+        set_mapping(i,addr,key)
+    page.locator('#businessBuild').click()
+    expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    assert page.locator('#businessPreview li').count()==4 and page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    dest=folder/('mapped-'+str(mobile)+'.xlsx');dl.value.save_as(str(dest))
+    a=load_workbook(p/'blank-business.xlsx').active;b=load_workbook(dest).active
+    vals=['ООО Тест & Снабжение','00001234567890123456','ООО Тестовый покупатель','=1+1',7]
+    assert [b[f'B{i}'].value for i in range(1,6)]==vals
+    assert b['B4'].data_type=='s' and b.column_dimensions['B'].width==48
+    for i in range(1,6):
+        assert a[f'A{i}'].value==b[f'A{i}'].value and a[f'B{i}'].style_id==b[f'B{i}'].style_id
+    with zipfile.ZipFile(p/'blank-business.xlsx') as a,zipfile.ZipFile(dest) as b:
+        for n in a.namelist():
+            if n!='xl/worksheets/sheet1.xml':assert a.read(n)==b.read(n),n
+    assert original==(p/'blank-business.xlsx').read_bytes()
+    print('PASS business mapping ordinary styled blank XLSX manual field selection exact values and style, original unchanged',mobile)
+    for addr in ['B5','A1','Z99','B2']:
+        set_mapping(0,addr,'seller.name')
+        assert page.locator('#businessReview').is_hidden() and page.locator('#businessDownload').is_disabled()
+        page.locator('#businessBuild').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
+    for bad in ['merged-business.xlsx','hidden-business.xlsx','contract-template.docx']:
+        page.locator('#businessTemplate').set_input_files(str(p/bad));set_mapping(0,'B1','seller.name')
+        page.locator('#businessBuild').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
+    print('PASS business mapping occupied, absent, repeated, merged, hidden and DOCX targets refused; stale downloads disabled',mobile)
     page.locator('#businessReset').click()
     assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
     assert all(hashlib.sha256((p/f).read_bytes()).hexdigest()==h for f,h in source.items())

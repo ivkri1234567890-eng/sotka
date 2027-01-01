@@ -17,6 +17,20 @@ function addField(parent,key,label){
 }
 for(const side of ['seller','buyer'])for(const [k,label] of Object.entries(Q.businessFields))addField($(side+'Fields'),side+'.'+k,label);
 for(const [k,label] of Object.entries(Q.businessManual))addField($('manualFields'),k,label+' (если нужен в шаблоне)');
+function addMapping(){
+ if($('businessMappings').children.length>=20)return;
+ const row=document.createElement('div');row.className='business-fields';
+ const l=document.createElement('label');l.textContent='Адрес пустой ячейки';
+ const addr=document.createElement('input');addr.placeholder='B4';addr.maxLength=10;addr.dataset.mapAddr='';l.append(addr);
+ const k=document.createElement('label');k.textContent='Какое поле вставить';
+ const select=document.createElement('select');select.dataset.mapKey='';
+ for(const [key,i] of fields){const opt=document.createElement('option');opt.value=key;opt.textContent=(key.startsWith('seller.')?'Продавец · ':key.startsWith('buyer.')?'Покупатель · ':'')+i.parentElement.firstChild.textContent;select.append(opt);}
+ k.append(select);const remove=document.createElement('button');remove.type='button';remove.className='secondary';remove.textContent='Убрать ячейку';remove.onclick=()=>{row.remove();clearResult();};
+ for(const el of [addr,select])el.addEventListener('input',()=>clearResult());
+ row.append(l,k,remove);$('businessMappings').append(row);clearResult();
+}
+$('businessMode').onchange=()=>{clearResult();$('businessMapping').hidden=$('businessMode').value!=='cells';if(!$('businessMapping').hidden&&!$('businessMappings').children.length)addMapping();};
+$('businessAddMapping').onclick=addMapping;
 function choose(kind){
  clearResult();type=kind;$('businessTitle').textContent=kind==='invoice'?'Счёт на оплату':'Заполнение договора';
  $('businessType').value=kind;msg('Загрузите карточки и шаблон. Реквизиты можно исправить вручную.');
@@ -27,7 +41,7 @@ for(const side of ['seller','buyer'])$(side+'Card').addEventListener('change',()
  clearResult();for(const [k,i] of fields)if(k.startsWith(side+'.'))i.value='';
  $(side+'Notice').textContent='';msg('Карточка изменена. Распознайте реквизиты заново.');
 });
-$('businessTemplate').addEventListener('change',()=>{clearResult();msg('Шаблон выбран. Сверьте реквизиты и подготовьте документ.');});
+$('businessTemplate').addEventListener('change',()=>{clearResult();$('businessMappings').replaceChildren();if($('businessMode').value==='cells')addMapping();msg('Шаблон выбран. Сверьте реквизиты и подготовьте документ.');});
 $('businessRead').onclick=async()=>{
  if(controller||!$('sellerCard').files[0]||!$('buyerCard').files[0])return;
  clearResult();const c=new AbortController();controller=c;const run=seq;controls();msg('Читаю карточки…');
@@ -48,11 +62,12 @@ $('businessBuild').onclick=async()=>{
  clearResult();const c=new AbortController();controller=c;const run=seq;controls();msg('Проверяю шаблон и заполняю маркеры…');
  try{
   const values=Object.fromEntries([...fields].map(([k,i])=>[k,i.value.trim()]));
-  const r=await Q.businessPrepare($('businessTemplate').files[0],values,c.signal);
+  const assignments=$('businessMode').value==='cells'?[...$('businessMappings').children].map(row=>({addr:row.querySelector('[data-map-addr]').value.trim().toUpperCase(),key:row.querySelector('[data-map-key]').value})):null;
+  const r=await Q.businessPrepare($('businessTemplate').files[0],values,c.signal,assignments);
   if(run!==seq||c.signal.aborted)return;
   result=r;const list=$('businessPreview');
   for(const e of r.edits){const li=document.createElement('li');li.textContent=e.location+' · {{'+e.token+'}} → '+e.value;list.append(li);}
-  $('businessReview').hidden=false;msg('Заполнено маркеров: '+r.edits.length+'. Скачивание после проверки всех подстановок.');
+  $('businessReview').hidden=false;msg('Заполнено полей: '+r.edits.length+'. Скачивание после проверки всех подстановок.');
  }catch(e){if(run===seq)msg('Документ не создан: '+e.message);}
  finally{if(run===seq){controller=null;controls();}}
 };
@@ -75,7 +90,7 @@ $('businessPDF').onclick=async()=>{
  finally{if(run===seq){controller=null;controls();}}
 };
 $('businessReset').onclick=()=>{
- clearResult();for(const id of ['sellerCard','buyerCard','businessTemplate'])$(id).value='';
+ clearResult();$('businessMode').value='markers';$('businessMapping').hidden=true;$('businessMappings').replaceChildren();for(const id of ['sellerCard','buyerCard','businessTemplate'])$(id).value='';
  for(const i of fields.values())i.value='';$('sellerNotice').textContent='';$('buyerNotice').textContent='';controls();msg('Начните новую операцию.');
 };
 controls();

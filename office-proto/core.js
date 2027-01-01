@@ -1078,12 +1078,13 @@ function businessReplace(s,values,edits,loc){
  });
  assert(!/\{\{|\}\}/.test(result),'Некорректный или разорванный маркер в '+loc+'.');return result;
 }
-async function businessPrepare(template,values,signal){
+async function businessPrepare(template,values,signal,assignments=null){
  const [f]=await loadInput([template],signal,1);
  const map={};for(const side of ['seller','buyer'])for(const k of Object.keys(BUSINESS_FIELDS))map[side+'.'+k]=values[side+'.'+k]??'';
  for(const k of Object.keys(BUSINESS_MANUAL))map[k]=values[k]??'';
  let z,edits=[],changed=new Set(),expected=null,ext,mime;
  if(/\.docx$/i.test(f.name)){
+  assert(assignments===null,'Ручное соответствие пока доступно только в XLSX.');
   ext='docx';mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   const parsed=await businessDocx(f,signal);z=parsed.z;const doc=xml(parsed.raw,'word/document.xml');
   for(const part of Object.values(z.files).filter(x=>!x.dir&&/^word\/.*\.xml$/i.test(x.name)&&x.name!=='word/document.xml')){
@@ -1106,7 +1107,25 @@ async function businessPrepare(template,values,signal){
  }else if(/\.xlsx$/i.test(f.name)){
   ext='xlsx';mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const info=await batchDoc(f,signal);assert(!info.doc.getElementsByTagNameNS(SML,'f').length,'Формулы в шаблоне счёта пока не поддерживаются.');z=info.z;const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],patches=[];expected=[];
-  for(const [addr,node] of info.cells){
+  if(assignments!==null){
+   assert(Array.isArray(assignments)&&assignments.length>0&&assignments.length<=20,'Укажите от 1 до 20 соответствий.');
+   assert(!['mergeCells','sheetProtection','autoFilter','tableParts','conditionalFormatting','dataValidations'].some(k=>info.doc.getElementsByTagNameNS(SML,k).length),'Ручная подстановка: объединённые, защищённые или сложные листы пока не поддерживаются.');
+   const used=new Set();
+   for(const {addr,key} of assignments){
+    assert(typeof addr==='string'&&/^[A-Z]{1,3}[1-9][0-9]{0,6}$/.test(addr)&&!used.has(addr),'Неверный или повторный адрес ячейки: '+addr);
+    used.add(addr);assert(Object.hasOwn(map,key),'Неизвестное поле.');
+    const node=info.cells.get(addr),cell=sh[addr];
+    assert(node&&node.children.length===0&&(!node.hasAttribute('t')||node.getAttribute('t')==='n')&&(!cell||cell.t==='z'),'Ячейка '+addr+' должна быть существующей пустой ячейкой шаблона (например, с рамкой).');
+    const pos=XLSX.utils.decode_cell(addr),range=XLSX.utils.decode_range(info.dimension);
+    assert(pos.r>=range.s.r&&pos.r<=range.e.r&&pos.c>=range.s.c&&pos.c<=range.e.c,'Адрес вне области шаблона.');
+    const parent=node.parentElement;assert(parent?.localName==='row'&&!['1','true'].includes(parent.getAttribute('hidden')),'Скрытая строка не поддерживается.');
+    assert(!Array.from(info.doc.getElementsByTagNameNS(SML,'col')).some(n=>['1','true'].includes(n.getAttribute('hidden'))&&pos.c+1>=Number(n.getAttribute('min'))&&pos.c+1<=Number(n.getAttribute('max'))),'Скрытая колонка не поддерживается.');
+    const after=businessReplace('{{'+key+'}}',map,edits,addr);
+    const raw=rawCell(info.rx,addr),copy=node.cloneNode(false);copy.setAttribute('t','inlineStr');
+    const is=info.doc.createElementNS(SML,'is'),t=info.doc.createElementNS(SML,'t');t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=after;is.append(t);copy.append(is);
+    patches.push({...raw,addr,replacement:new XMLSerializer().serializeToString(copy),shared:false});expected.push([addr,after]);
+   }
+  }else for(const [addr,node] of info.cells){
    const cell=sh[addr];assert(!cell?.f,'Формулы в шаблоне счёта пока не поддерживаются.');
    if(cell?.t!=='s'||!/\{\{|\}\}/.test(String(cell.v)))continue;
    const {value}=literal(info,addr,false);const after=businessReplace(value,map,edits,addr);
@@ -1115,6 +1134,7 @@ async function businessPrepare(template,values,signal){
    patches.push({...raw,replacement:new XMLSerializer().serializeToString(copy),shared:node.getAttribute('t')==='s'});expected.push([addr,after]);
   }
   let rx=info.rx;for(const p of patches.sort((a,b)=>b.start-a.start))rx=rx.slice(0,p.start)+p.replacement+rx.slice(p.end);
+  if(assignments!==null){let undo=rx;for(const x of [...patches].reverse()){const token=rawCell(undo,x.addr);assert(token.raw===x.replacement,'Не совпала запись.');undo=undo.slice(0,token.start)+x.raw+undo.slice(token.end);}assert(undo===info.rx,'Изменены посторонние данные листа.');}
   xml(rx,SHEET);z.file(SHEET,rx);changed.add(SHEET);
   const converted=patches.filter(p=>p.shared).length;
   if(converted&&info.sharedDoc?.documentElement.hasAttribute('count')){
@@ -1123,7 +1143,7 @@ async function businessPrepare(template,values,signal){
    z.file('xl/sharedStrings.xml',info.sharedRaw.slice(0,tag.index)+tag[0].replace(pattern,'count="'+(info.sharedCount-converted)+'"')+info.sharedRaw.slice(tag.index+tag[0].length));changed.add('xl/sharedStrings.xml');
   }
  }else fail('Шаблон должен быть DOCX или XLSX.');
- assert(edits.length>0&&edits.length<=300,'Нужен шаблон с 1–300 явными маркерами вида {{seller.name}}.');
+ assert(edits.length>0&&edits.length<=300,'Нужен шаблон с 1–300 явными маркерами вида {{seller.name}} или ручными соответствиями.');
  const bytes=await z.generateAsync({type:'uint8array',compression:'DEFLATE'});await verifyActualZip(bytes,signal);
  const out=await JSZip.loadAsync(bytes,{checkCRC32:true});const original=await JSZip.loadAsync(f.bytes,{checkCRC32:true});
  const names=o=>Object.values(o.files).filter(x=>!x.dir).map(x=>x.name).sort();
