@@ -4,7 +4,7 @@
    а не через window (иначе получаем undefined). Доступ проверяем через typeof. */
 (function () {
   'use strict';
-  const RELEASE='3.8.9-web-20270101.1';
+  const RELEASE='3.8.9-web-20270102.1';
   // The recorded room schema has no survey-line height. Do not claim a norm or a measured value.
   const MEASURE_SCOPE_NOTES=['Площади рассчитаны по нанесённым контурам.','Высота линии замера в проекте не указана.'];
   const has = n => { try { return typeof eval(n) !== 'undefined'; } catch (e) { return false; } };

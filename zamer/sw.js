@@ -1,4 +1,4 @@
-const RELEASE = '3.8.9-web-20270101.1';
+const RELEASE = '3.8.9-web-20270102.1';
 const scope = self.registration.scope;
 const cachePrefix = 'zamer-media-export:' + scope + ':';
 const cacheName = cachePrefix + RELEASE;
