@@ -439,6 +439,105 @@ def verify_batch(out,targets,reference):
                             assert ET.tostring(br)==ET.tostring(ar),'Shared string content changed'
                     elif name!='xl/worksheets/sheet1.xml':assert before.read(name)==after.read(name),(x,name)
             assert new['B8'].value=='=B4*2'
+def business_fixtures(p):
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    pdfmetrics.registerFont(TTFont('BusinessTest','/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'))
+    d=Document();tab=d.add_table(rows=0,cols=2)
+    for k,v in [('Наименование','ООО Тест & Снабжение'),('ИНН','0123456789'),('КПП','012345678'),('БИК','012345678'),('Расчетный счет','00001234567890123456'),('Юридический адрес','Тестовый адрес 1')]:
+        row=tab.add_row();row.cells[0].text=k;row.cells[1].text=v
+    d.save(p/'seller-card.docx')
+    c=canvas.Canvas(str(p/'buyer-card.pdf'));c.setFont('BusinessTest',12)
+    for i,line in enumerate(['Наименование: ООО Покупатель <Тест>','ИНН: 9876543210','Юридический адрес: Тестовый адрес 2']):
+        c.drawString(50,750-i*24,line)
+    c.save()
+    w=Workbook();s=w.active
+    for row in [('Наименование','ООО Тестовый покупатель'),('ИНН','9876543210'),('ИНН','1111111111'),('КПП','987654321')]:s.append(row)
+    w.save(p/'buyer-card.xlsx')
+    d=Document();d.add_paragraph('Договор № {{number}}')
+    d.add_paragraph('Продавец: {{seller.name}}, ИНН {{seller.inn}}')
+    d.add_paragraph('Покупатель: {{buyer.name}}, ИНН {{buyer.inn}}')
+    d.add_paragraph('Стороны сверяют условия самостоятельно.').runs[0].bold=True
+    t=d.add_table(rows=1,cols=2);t.cell(0,0).text='{{product}}';t.cell(0,1).text='{{total}}'
+    d.save(p/'contract-template.docx')
+    w=Workbook();s=w.active;s.title='Счёт'
+    for row in [('СЧЁТ №','{{number}}'),('Продавец','{{seller.name}}'),('ИНН','{{seller.inn}}'),('Расчётный счёт','{{seller.account}}'),('Покупатель','{{buyer.name}}'),('ИНН','{{buyer.inn}}'),('Товар','{{product}}'),('Стоимость','{{total}}'),('Не изменять',7)]:s.append(row)
+    s['B4'].fill=PatternFill('solid',fgColor='FFFF00');s.column_dimensions['B'].width=40
+    w.save(p/'invoice-template.xlsx')
+    d=Document();pp=d.add_paragraph();pp.add_run('{{seller.');pp.add_run('name}}');d.save(p/'split-business.docx')
+    d=Document();d.add_paragraph('{{unknown}}');d.save(p/'unknown-business.docx')
+    d=Document();d.add_paragraph('{{seller.name}}');d.sections[0].header.paragraphs[0].text='{{buyer.name}}';d.save(p/'header-business.docx')
+    w=Workbook();s=w.active;s['A1']='{{seller.name}}';s['B1']='=1+1';w.save(p/'formula-invoice.xlsx')
+
+def business_test(page,context,p,folder,mobile):
+    source={f:hashlib.sha256((p/f).read_bytes()).hexdigest() for f in ['seller-card.docx','buyer-card.pdf','buyer-card.xlsx','contract-template.docx','invoice-template.xlsx']}
+    api=[]
+    def track(r):
+        if '/api/' in r.url:api.append(r.url)
+    context.on('request',track)
+    page.locator('a[data-business=contract]').click()
+    page.locator('#sellerCard').set_input_files(str(p/'seller-card.docx'))
+    page.locator('#buyerCard').set_input_files(str(p/'buyer-card.pdf'))
+    page.locator('#businessRead').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Реквизиты предложены'),timeout=45000)
+    def f(key):return page.locator('[data-business-field="'+key+'"]')
+    expect(f('seller.name')).to_have_value('ООО Тест & Снабжение')
+    expect(f('seller.inn')).to_have_value('0123456789')
+    expect(f('seller.account')).to_have_value('00001234567890123456')
+    expect(f('buyer.name')).to_have_value('ООО Покупатель <Тест>')
+    expect(f('buyer.inn')).to_have_value('9876543210')
+    page.locator('#business summary').last.click()
+    for k,v in [('number','TEST-001'),('product','Товар & услуга'),('total','123,45')]:f(k).fill(v)
+    page.locator('#businessTemplate').set_input_files(str(p/'contract-template.docx'))
+    page.locator('#businessBuild').click()
+    expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    assert page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    out=folder/('business-contract-'+str(mobile)+'.docx');dl.value.save_as(str(out))
+    doc=Document(out)
+    assert [x.text for x in doc.paragraphs]==['Договор № TEST-001','Продавец: ООО Тест & Снабжение, ИНН 0123456789','Покупатель: ООО Покупатель <Тест>, ИНН 9876543210','Стороны сверяют условия самостоятельно.']
+    assert doc.paragraphs[3].runs[0].bold is True
+    assert [x.text for x in doc.tables[0].rows[0].cells]==['Товар & услуга','123,45']
+    with zipfile.ZipFile(p/'contract-template.docx') as a,zipfile.ZipFile(out) as b:
+        assert set(a.namelist())==set(b.namelist())
+        for n in a.namelist():
+            if n!='word/document.xml':assert a.read(n)==b.read(n),n
+    f('total').fill('246,90');assert page.locator('#businessReview').is_hidden() and page.locator('#businessDownload').is_disabled()
+    print('PASS business DOCX + Russian text PDF cards, exact text and protected ZIP, manual fields, review and stale guard',mobile)
+    page.locator('a[data-business=invoice]').click()
+    page.locator('#buyerCard').set_input_files(str(p/'buyer-card.xlsx'));page.locator('#businessRead').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Реквизиты предложены'),timeout=45000)
+    expect(f('buyer.name')).to_have_value('ООО Тестовый покупатель')
+    expect(f('buyer.inn')).to_have_value('')
+    assert 'Два разных значения' in page.locator('#buyerNotice').inner_text()
+    page.locator('#businessTemplate').set_input_files(str(p/'invoice-template.xlsx'))
+    page.locator('#businessBuild').click();expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:.*buyer.inn'),timeout=45000)
+    assert page.locator('#businessReview').is_hidden()
+    f('buyer.inn').fill('9876543210')
+    f('product').fill('=1+1')
+    page.locator('#businessBuild').click();expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    out=folder/('business-invoice-'+str(mobile)+'.xlsx');dl.value.save_as(str(out))
+    w=load_workbook(out,data_only=False);s=w['Счёт']
+    assert [s[f'B{i}'].value for i in range(1,10)]==['TEST-001','ООО Тест & Снабжение','0123456789','00001234567890123456','ООО Тестовый покупатель','9876543210','=1+1','246,90',7]
+    assert s['B7'].data_type=='s' and s['B4'].fill.fgColor.rgb.endswith('FFFF00') and s.column_dimensions['B'].width==40
+    with zipfile.ZipFile(p/'invoice-template.xlsx') as a,zipfile.ZipFile(out) as b:
+        for n in a.namelist():
+            if n!='xl/worksheets/sheet1.xml':assert a.read(n)==b.read(n),n
+    for bad in ['split-business.docx','unknown-business.docx','header-business.docx','formula-invoice.xlsx']:
+        page.locator('#businessTemplate').set_input_files(str(p/bad));page.locator('#businessBuild').click()
+        expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
+        assert page.locator('#businessReview').is_hidden()
+    page.locator('#businessReset').click()
+    assert page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled()
+    assert all(hashlib.sha256((p/f).read_bytes()).hexdigest()==h for f,h in source.items())
+    assert not api,api
+    context.remove_listener('request',track)
+    print('PASS business XLSX card conflict explicit manual correction, invoice exact 9 values and style, literal formula text, unknown/split/header markers and formula template refused, no API, source SHA',mobile)
+
+
 def main():
     state_tmp=tempfile.TemporaryDirectory()
     state_dir=pathlib.Path(state_tmp.name)
@@ -528,7 +627,7 @@ def main():
         print('PASS durable TEST orders, actual process restart, same receipt, failed writes fail closed, malformed persisted state refuses startup')
 
         with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
-            p=fixtures(pathlib.Path(tmp)/'data');folder=pathlib.Path(tmp)/'downloads';folder.mkdir()
+            p=fixtures(pathlib.Path(tmp)/'data');business_fixtures(p);folder=pathlib.Path(tmp)/'downloads';folder.mkdir()
             browser=pw.chromium.launch(channel='chrome',headless=True,args=['--no-sandbox'])
             for mobile in [False,True]:
                 context=browser.new_context(viewport={'width':390 if mobile else 1366,'height':844 if mobile else 900},is_mobile=mobile,has_touch=mobile,accept_downloads=True)
@@ -537,6 +636,8 @@ def main():
                 context.on('request',lambda r:external.append(r.url) if not r.url.startswith(BASE) and not r.url.startswith('blob:') else None)
                 page.goto(BASE)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+                business_test(page,context,p,folder,mobile)
+                page.goto(BASE)
                 for src in ['article.docx','media.docx']:
                     out=run(page,'word',[p/src],folder)
                     assert doc_content(p/src)==doc_content(out),(src,'text or table changed')

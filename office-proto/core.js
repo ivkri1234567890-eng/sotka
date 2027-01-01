@@ -985,5 +985,159 @@ function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(file
  return out;
 }
 function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit')return auditReport(files,settings);if(kind==='dedup')return deduplicateRows(files);fail('Неизвестная табличная операция.');}
-globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable};
+// Business documents: only explicitly labelled source fields and explicit placeholder tokens.
+const BUSINESS_FIELDS={
+ name:'Наименование',inn:'ИНН',kpp:'КПП',ogrn:'ОГРН / ОГРНИП',address:'Юридический адрес',
+ bank:'Банк',bik:'БИК',account:'Расчётный счёт',corr:'Корреспондентский счёт',director:'Руководитель',phone:'Телефон',email:'Электронная почта'
+};
+const BUSINESS_LABELS={
+ name:['наименование','полное наименование','наименование организации','организация','название организации','контрагент'],
+ inn:['инн'],kpp:['кпп'],ogrn:['огрн','огрнип','огрн / огрнип'],address:['юридический адрес','юр. адрес','юр адрес','адрес'],
+ bank:['банк','наименование банка','банк получателя'],bik:['бик'],account:['расчетный счет','расч. счет','р/с','рс','р.с.'],
+ corr:['корреспондентский счет','корр. счет','к/с','кс','к.с.'],director:['руководитель','генеральный директор','директор','фио руководителя'],
+ phone:['телефон','тел.'],email:['электронная почта','email','e-mail','почта']
+};
+const BUSINESS_MANUAL={number:'Номер документа',date:'Дата документа',product:'Товар / услуга',qty:'Количество',price:'Цена',total:'Стоимость / сумма',vat:'НДС (как в шаблоне)'};
+const businessNorm=s=>headerNorm(s).replace(/ё/g,'е').replace(/\s+/g,' ').replace(/[:：]$/,'').trim();
+const businessLabels=new Map(Object.entries(BUSINESS_LABELS).flatMap(([k,ls])=>ls.map(l=>[businessNorm(l),k])));
+const businessToken=/\{\{([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)?)\}\}/g;
+function businessSafeValue(v){return typeof v==='string'&&v.length<=1000&&!/[\x00-\x1f\x7f{}]/.test(v)}
+function businessFormat(key,v){
+ const tests={inn:/^(?:\d{10}|\d{12})$/,kpp:/^\d{4}[A-Z0-9]{2}\d{3}$/,ogrn:/^(?:\d{13}|\d{15})$/,bik:/^\d{9}$/,account:/^\d{20}$/,corr:/^\d{20}$/};
+ return !tests[key]||tests[key].test(v);
+}
+async function businessDocx(f,signal){
+ await verifyActualZip(f.bytes,signal);const z=await JSZip.loadAsync(f.bytes,{checkCRC32:true});await verifyZipXml(z);await verifyWordSafety(z,signal);
+ const part=z.file('word/document.xml');assert(part,'Нет основного документа Word.');
+ return {z,raw:await part.async('string')};
+}
+function businessParagraph(p){return Array.from(p.getElementsByTagNameNS(W,'t')).map(t=>t.textContent).join('')}
+function businessRowsWord(raw){
+ const doc=xml(raw,'word/document.xml');const rows=[];
+ for(const p of doc.getElementsByTagNameNS(W,'p')){
+  if(p.parentElement?.localName==='tc')continue;
+  const line=businessParagraph(p);if(line.trim())rows.push([line]);
+ }
+ for(const tr of doc.getElementsByTagNameNS(W,'tr')){
+  const cells=Array.from(tr.children).filter(n=>n.namespaceURI===W&&n.localName==='tc');
+  if(cells.length>0)rows.push(cells.map(cell=>Array.from(cell.getElementsByTagNameNS(W,'p')).map(businessParagraph).join(' ').trim()));
+ }
+ return rows;
+}
+async function businessRowsPdf(f,signal){
+ assert(new TextDecoder().decode(f.bytes.slice(0,5))==='%PDF-','Неверная сигнатура PDF.');
+ pdfjsLib.GlobalWorkerOptions.workerSrc='/vendor/pdf.worker.min.js';
+ const task=pdfjsLib.getDocument({data:f.bytes.slice(),isEvalSupported:false,disableFontFace:true,useSystemFonts:true,disableAutoFetch:true});
+ task.onPassword=()=>task.destroy().catch(()=>{});
+ const cancel=()=>task.destroy().catch(()=>{});signal?.addEventListener('abort',cancel,{once:true});
+ try{
+  const doc=await task.promise;assert(doc.numPages>0&&doc.numPages<=5,'Карточка PDF: не более пяти страниц.');
+  let rows=[];
+  for(let i=1;i<=doc.numPages;i++){
+   checkAbort(signal);const p=await doc.getPage(i);try{
+    const items=(await p.getTextContent({disableCombineTextItems:true})).items.filter(x=>typeof x.str==='string'&&x.str.trim());
+    assert(items.length>0&&items.length<=1000,'Нет текстового слоя или слишком сложная страница PDF. Скан пока не распознаётся.');
+    const lines=[];
+    for(const x of items){assert(Math.abs(x.transform[1])<0.01&&Math.abs(x.transform[2])<0.01,'Повернутый текст PDF не поддерживается.');
+     const y=x.transform[5];let line=lines.find(l=>Math.abs(l.y-y)<1.5);if(!line){line={y,items:[]};lines.push(line)}line.items.push(x);}
+    lines.sort((a,b)=>b.y-a.y);
+    for(const line of lines){line.items.sort((a,b)=>a.transform[4]-b.transform[4]);let a=line.items.map(x=>x.str.trim());rows.push(a)}
+   }finally{p.cleanup()}
+  }
+  return rows;
+ }finally{signal?.removeEventListener('abort',cancel);await task.destroy().catch(()=>{})}
+}
+async function businessRead(input,signal){
+ const [f]=await loadInput([input],signal,1);let rows=[];
+ if(/\.docx$/i.test(f.name)){rows=businessRowsWord((await businessDocx(f,signal)).raw)}
+ else if(/\.xlsx$/i.test(f.name)){
+  const info=await batchDoc(f,signal);const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],r=XLSX.utils.decode_range(sh['!ref']);
+  assert(r.e.r-r.s.r<200&&r.e.c-r.s.c<10,'Карточка XLSX: до 200 строк и 10 столбцов.');
+  for(let i=r.s.r;i<=r.e.r;i++){let row=[];for(let j=r.s.c;j<=r.e.c;j++){const c=sh[XLSX.utils.encode_cell({r:i,c:j})];assert(!c?.f,'Формулы в карточке не поддерживаются.');row.push(c?.t==='s'?String(c.v):null)}rows.push(row)}
+ }else if(/\.pdf$/i.test(f.name))rows=await businessRowsPdf(f,signal);else fail('Карточка: DOCX, XLSX или текстовый PDF.');
+ const candidates=Object.fromEntries(Object.keys(BUSINESS_FIELDS).map(k=>[k,new Set()]));
+ const notices=[];for(const raw of rows){
+  const row=raw.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim());if(!row.length)continue;
+  let k=null,v=null;
+  if(row.length===2&&businessLabels.has(businessNorm(row[0]))){k=businessLabels.get(businessNorm(row[0]));v=row[1]}
+  else{const line=row.join(' ');const m=/^([^:：]{1,60})[:：]\s*(.+)$/.exec(line);if(m){k=businessLabels.get(businessNorm(m[1]));v=m[2].trim()}}
+  if(k&&v){if(businessSafeValue(v)&&businessFormat(k,v))candidates[k].add(v);else notices.push(BUSINESS_FIELDS[k]+': значение не принято автоматически, проверьте вручную.')}
+ }
+ const fields={}, conflicts=[];
+ for(const [k,set] of Object.entries(candidates)){if(set.size===1)fields[k]=[...set][0];else if(set.size>1)conflicts.push(BUSINESS_FIELDS[k]);}
+ if(!Object.keys(fields).length)notices.push('Однозначные реквизиты не найдены. Заполните поля вручную по оригиналу.');
+ if(conflicts.length)notices.push('Два разных значения: '+conflicts.join(', ')+'. Поля оставлены пустыми.');
+ checkAbort(signal);return {fields,notices};
+}
+function businessReplace(s,values,edits,loc){
+ const result=s.replace(businessToken,(whole,k)=>{
+  assert(Object.hasOwn(values,k),'Неизвестный маркер '+whole+' в '+loc+'.');
+  const v=values[k];assert(businessSafeValue(v)&&v.trim(),'Заполните '+whole+' по оригиналу или вручную.');
+  const [side,field]=k.split('.');if(field)assert(businessFormat(field,v),'Проверьте формат '+whole+'.');
+  edits.push({location:loc,token:k,value:v});return v;
+ });
+ assert(!/\{\{|\}\}/.test(result),'Некорректный или разорванный маркер в '+loc+'.');return result;
+}
+async function businessPrepare(template,values,signal){
+ const [f]=await loadInput([template],signal,1);
+ const map={};for(const side of ['seller','buyer'])for(const k of Object.keys(BUSINESS_FIELDS))map[side+'.'+k]=values[side+'.'+k]??'';
+ for(const k of Object.keys(BUSINESS_MANUAL))map[k]=values[k]??'';
+ let z,edits=[],changed=new Set(),expected=null,ext,mime;
+ if(/\.docx$/i.test(f.name)){
+  ext='docx';mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  const parsed=await businessDocx(f,signal);z=parsed.z;const doc=xml(parsed.raw,'word/document.xml');
+  for(const part of Object.values(z.files).filter(x=>!x.dir&&/^word\/.*\.xml$/i.test(x.name)&&x.name!=='word/document.xml')){
+   const d=xml(await part.async('string'),part.name);const txt=Array.from(d.getElementsByTagNameNS(W,'t')).map(n=>n.textContent).join('');
+   assert(!/\{\{|\}\}/.test(txt),'Маркеры вне основного текста (колонтитулы и др.) пока не поддерживаются.');
+  }
+  for(const [i,p] of Array.from(doc.getElementsByTagNameNS(W,'p')).entries()){
+   const ts=Array.from(p.getElementsByTagNameNS(W,'t'));
+   const before=ts.map(t=>t.textContent).join('');if(!/\{\{|\}\}/.test(before))continue;
+   const replacement=businessReplace(before,map,[],'абзац '+(i+1));
+   for(const t of ts){if(!/\{\{|\}\}/.test(t.textContent))continue;
+    assert(t.parentElement?.localName==='r'&&t.parentElement.parentElement===p,'Маркеры в поле Word, ссылке или сложной разметке не поддерживаются.');
+    const after=businessReplace(t.textContent,map,edits,'абзац '+(i+1));
+    t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=after;
+   }
+   assert(ts.map(t=>t.textContent).join('')===replacement,'Маркер разорван между фрагментами Word. В шаблоне введите его одним непрерывным фрагментом.');
+  }
+  expected=Array.from(doc.getElementsByTagNameNS(W,'t')).map(t=>t.textContent);
+  z.file('word/document.xml',new XMLSerializer().serializeToString(doc));changed.add('word/document.xml');
+ }else if(/\.xlsx$/i.test(f.name)){
+  ext='xlsx';mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  const info=await batchDoc(f,signal);z=info.z;const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],patches=[];expected=[];
+  for(const [addr,node] of info.cells){
+   const cell=sh[addr];assert(!cell?.f,'Формулы в шаблоне счёта пока не поддерживаются.');
+   if(cell?.t!=='s'||!/\{\{|\}\}/.test(String(cell.v)))continue;
+   const {value}=literal(info,addr,false);const after=businessReplace(value,map,edits,addr);
+   const raw=rawCell(info.rx,addr);const copy=node.cloneNode(false);copy.setAttribute('t','inlineStr');
+   const is=info.doc.createElementNS(SML,'is'),t=info.doc.createElementNS(SML,'t');t.setAttributeNS('http://www.w3.org/XML/1998/namespace','xml:space','preserve');t.textContent=after;is.append(t);copy.append(is);
+   patches.push({...raw,replacement:new XMLSerializer().serializeToString(copy),shared:node.getAttribute('t')==='s'});expected.push([addr,after]);
+  }
+  let rx=info.rx;for(const p of patches.sort((a,b)=>b.start-a.start))rx=rx.slice(0,p.start)+p.replacement+rx.slice(p.end);
+  xml(rx,SHEET);z.file(SHEET,rx);changed.add(SHEET);
+  const converted=patches.filter(p=>p.shared).length;
+  if(converted&&info.sharedDoc?.documentElement.hasAttribute('count')){
+   const tag=/<sst(?=\s|>)[^>]*>/.exec(info.sharedRaw);assert(tag,'Не найден счётчик общих строк.');
+   const pattern=/\bcount\s*=\s*(['"])(\d+)\1/;const cm=pattern.exec(tag[0]);assert(cm&&Number(cm[2])===info.sharedCount,'Некорректный счётчик общих строк.');
+   z.file('xl/sharedStrings.xml',info.sharedRaw.slice(0,tag.index)+tag[0].replace(pattern,'count="'+(info.sharedCount-converted)+'"')+info.sharedRaw.slice(tag.index+tag[0].length));changed.add('xl/sharedStrings.xml');
+  }
+ }else fail('Шаблон должен быть DOCX или XLSX.');
+ assert(edits.length>0&&edits.length<=300,'Нужен шаблон с 1–300 явными маркерами вида {{seller.name}}.');
+ const bytes=await z.generateAsync({type:'uint8array',compression:'DEFLATE'});await verifyActualZip(bytes,signal);
+ const out=await JSZip.loadAsync(bytes,{checkCRC32:true});const original=await JSZip.loadAsync(f.bytes,{checkCRC32:true});
+ const names=o=>Object.values(o.files).filter(x=>!x.dir).map(x=>x.name).sort();
+ assert(same(names(out),names(original)),'Изменился состав архива.');
+ for(const p of names(original)){checkAbort(signal);if(!changed.has(p))assert(await hash(await original.file(p).async('uint8array'))===await hash(await out.file(p).async('uint8array')),'Изменена незапланированная часть: '+p);}
+ if(ext==='docx'){
+  const doc=xml(await out.file('word/document.xml').async('string'),'output DOCX');
+  assert(same(expected,Array.from(doc.getElementsByTagNameNS(W,'t')).map(t=>t.textContent)),'Текст результата не прошёл проверку.');
+ }else{
+  const outBook=XLSX.read(bytes,{type:'array',cellFormula:true});const sheet=outBook.Sheets[outBook.SheetNames[0]];
+  for(const [addr,v] of expected)assert(sheet[addr]?.t==='s'&&sheet[addr].v===v&&!sheet[addr].f,'Ячейка '+addr+' не прошла проверку.');
+ }
+ return {bytes,edits,ext,mime,outputHash:await hash(bytes)};
+}
+
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL};
 })();

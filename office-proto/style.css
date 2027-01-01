@@ -2,3 +2,5 @@
 .compare-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.compare-card{border:1px solid var(--border);padding:12px;border-radius:10px;background:#f8fafc;min-width:0}.compare-card small{display:block;font-weight:400;margin:.3em 0;color:#526476}.compare-card input{width:100%;max-width:100%;min-width:0}#suggestion{overflow-wrap:anywhere}#swap,#suggest{margin:4px 5px 4px 0}@media(max-width:530px){.compare-grid{grid-template-columns:1fr}#swap,#suggest{width:100%}}
 
 .ocr-source{max-width:100%;height:auto;display:block;margin:8px 0}.ocr-cell{font:inherit;font-size:16px;width:130px;min-height:48px;resize:vertical;padding:7px;border:1px solid #8da0b1;border-radius:6px;box-sizing:border-box;background:white;color:#152333}.ocr-low{border:2px solid #c07013;background:#fff7db}.ocr-cell:focus{outline:2px solid #2859ab}
+
+.business-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:4px 14px}.business-fields input{min-width:0;width:100%;box-sizing:border-box}#businessPreview{overflow-wrap:anywhere}#business details{margin:12px 0}#business code{overflow-wrap:anywhere}
