@@ -528,6 +528,7 @@ def business_test(page,context,p,folder,mobile):
             if n!='xl/worksheets/sheet1.xml':assert a.read(n)==b.read(n),n
     for bad in ['split-business.docx','unknown-business.docx','header-business.docx','formula-invoice.xlsx']:
         page.locator('#businessTemplate').set_input_files(str(p/bad));page.locator('#businessBuild').click()
+        print('business refusal fixture',bad,flush=True)
         expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан:'),timeout=45000)
         assert page.locator('#businessReview').is_hidden()
     page.locator('#businessReset').click()

@@ -1051,7 +1051,7 @@ async function businessRead(input,signal){
  const [f]=await loadInput([input],signal,1);let rows=[];
  if(/\.docx$/i.test(f.name)){rows=businessRowsWord((await businessDocx(f,signal)).raw)}
  else if(/\.xlsx$/i.test(f.name)){
-  const info=await batchDoc(f,signal);const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],r=XLSX.utils.decode_range(sh['!ref']);
+  const info=await batchDoc(f,signal);assert(!info.doc.getElementsByTagNameNS(SML,'f').length,'Формулы в карточке не поддерживаются.');const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],r=XLSX.utils.decode_range(sh['!ref']);
   assert(r.e.r-r.s.r<200&&r.e.c-r.s.c<10,'Карточка XLSX: до 200 строк и 10 столбцов.');
   for(let i=r.s.r;i<=r.e.r;i++){let row=[];for(let j=r.s.c;j<=r.e.c;j++){const c=sh[XLSX.utils.encode_cell({r:i,c:j})];assert(!c?.f,'Формулы в карточке не поддерживаются.');row.push(c?.t==='s'?String(c.v):null)}rows.push(row)}
  }else if(/\.pdf$/i.test(f.name))rows=await businessRowsPdf(f,signal);else fail('Карточка: DOCX, XLSX или текстовый PDF.');
@@ -1105,7 +1105,7 @@ async function businessPrepare(template,values,signal){
   z.file('word/document.xml',new XMLSerializer().serializeToString(doc));changed.add('word/document.xml');
  }else if(/\.xlsx$/i.test(f.name)){
   ext='xlsx';mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-  const info=await batchDoc(f,signal);z=info.z;const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],patches=[];expected=[];
+  const info=await batchDoc(f,signal);assert(!info.doc.getElementsByTagNameNS(SML,'f').length,'Формулы в шаблоне счёта пока не поддерживаются.');z=info.z;const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],patches=[];expected=[];
   for(const [addr,node] of info.cells){
    const cell=sh[addr];assert(!cell?.f,'Формулы в шаблоне счёта пока не поддерживаются.');
    if(cell?.t!=='s'||!/\{\{|\}\}/.test(String(cell.v)))continue;
