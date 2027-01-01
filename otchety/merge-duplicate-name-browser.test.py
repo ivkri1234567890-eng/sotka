@@ -1,6 +1,7 @@
 import io, zipfile, re, hashlib, threading, urllib.request, urllib.parse, os, pathlib
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from playwright.sync_api import sync_playwright
+from openpyxl import load_workbook
 source=pathlib.Path(__file__).with_name('index.html').read_text(encoding='utf-8')
 # Test-only PIN; deployed hash is not changed. No live session or private input.
 authhash=hashlib.sha256(b'826415').hexdigest()
@@ -144,6 +145,65 @@ with sync_playwright() as p:
   assert pg.locator('#mgList li b').all_text_contents()==[names[0],names[2],names[3]]
   assert len(errors)==0,errors
   print(name,'4 identical basenames (2 uploads + 2 nested ZIP entries) preserved, XLSX values+verification labels exact; damaged ZIP member warned, later member retained; removal invalidates output PASS',flush=True)
+  # Reset is explicit; cancellation preserves the selected files and warnings.
+  pg.once('dialog',lambda d:d.dismiss())
+  pg.locator('#mgReset').click()
+  assert pg.locator('#mgList li').count()==3
+  assert 'Повреждённый.xlsx' in pg.locator('#mgNotes').inner_text()
+  pg.once('dialog',lambda d:d.accept())
+  pg.locator('#mgReset').click()
+  assert pg.locator('#mgList li').count()==0 and pg.locator('#mgRun').is_disabled()
+  assert pg.locator('#mgReset').is_hidden() and pg.locator('#mgStatus').inner_text()==''
+  # An empty/unsupported archive is not counted as successfully processed.
+  empty=io.BytesIO()
+  with zipfile.ZipFile(empty,'w') as z:z.writestr('readme.txt','not a spreadsheet')
+  pg.locator('#mgFiles').set_input_files({'name':'Пакет.zip','mimeType':'application/zip','buffer':empty.getvalue()})
+  pg.wait_for_function("document.getElementById('mgStatus').textContent.includes('нет подходящих файлов')")
+  assert pg.locator('#mgRun').is_disabled()
+  assert pg.locator('#mgList li').count()==0
+  # A later valid archive with exactly the same name must not erase prior warnings.
+  good=io.BytesIO()
+  with zipfile.ZipFile(good,'w') as z:z.writestr('Новый.xlsx',m3)
+  pg.locator('#mgFiles').set_input_files({'name':'Пакет.zip','mimeType':'application/zip','buffer':good.getvalue()})
+  pg.wait_for_function("document.querySelectorAll('#mgList li').length===1")
+  pg.locator('#mgFiles').set_input_files({'name':'Отчёт.xlsx','mimeType':mime,'buffer':m4})
+  pg.wait_for_function("document.querySelectorAll('#mgList li').length===2 && !document.getElementById('mgRun').disabled")
+  assert 'нет подходящих файлов' in pg.locator('#mgNotes').inner_text()
+  assert 'загрузка №1' in pg.locator('#mgNotes').inner_text()
+  bad={'name':'Пакет.zip','mimeType':'application/zip','buffer':b'broken ZIP'}
+  pg.locator('#mgFiles').set_input_files(bad)
+  pg.wait_for_function("document.getElementById('mgNotes').textContent.includes('загрузка №4') && !document.getElementById('mgRun').disabled")
+  pg.locator('#mgFiles').set_input_files(bad)
+  pg.wait_for_function("document.getElementById('mgNotes').textContent.includes('загрузка №5') && !document.getElementById('mgRun').disabled")
+  for i in [1,4,5]:assert f'загрузка №{i}' in pg.locator('#mgNotes').inner_text()
+  for sel in pg.locator('#mgGroups select').all():
+   if 'stack' in sel.locator('option').evaluate_all('(xs)=>xs.map(x=>x.value)'):sel.select_option('stack')
+  pg.locator('#mgCheck').uncheck()
+  pg.locator('#mgRun').click();pg.locator('#mgResult').wait_for(state='visible')
+  assert 'Частичный свод' in pg.locator('#mgSum').inner_text()
+  for i in [1,4,5]:assert f'загрузка №{i}' in pg.locator('#mgSum').inner_text()
+  with pg.expect_download(timeout=30000) as event:pg.locator('#mgSave').click()
+  book=load_workbook(io.BytesIO(pathlib.Path(event.value.path()).read_bytes()),read_only=True,data_only=True)
+  data=[row for sh in book if not sh.title.startswith('Сверка') for row in sh.values]
+  for key,qty in [('SAME-03',33),('SAME-04',44)]:
+   matches=[row for row in data if key in row];assert len(matches)==1 and qty in matches[0],matches
+  check=[str(v) for sh in book if sh.title.startswith('Сверка') for row in sh.values for v in row if v is not None]
+  for i in [1,4,5]:assert any(f'загрузка №{i}' in v for v in check),check
+  book.close()
+  # Reset with a ready result must invalidate the download and start a clean session.
+  pg.once('dialog',lambda d:d.dismiss());pg.locator('#mgReset').click()
+  assert pg.locator('#mgResult').is_visible()
+  pg.once('dialog',lambda d:d.accept());pg.locator('#mgReset').click()
+  assert pg.locator('#mgResult').is_hidden() and pg.locator('#mgRun').is_disabled()
+  assert pg.locator('#mgList li').count()==0 and pg.locator('#mgReset').is_hidden()
+  pg.locator('#mgFiles').set_input_files([{'name':'A.xlsx','mimeType':mime,'buffer':m1},{'name':'B.xlsx','mimeType':mime,'buffer':m2}])
+  pg.wait_for_function("document.querySelectorAll('#mgList li').length===2 && !document.getElementById('mgRun').disabled")
+  for sel in pg.locator('#mgGroups select').all():
+   if 'stack' in sel.locator('option').evaluate_all('(xs)=>xs.map(x=>x.value)'):sel.select_option('stack')
+  pg.locator('#mgRun').click();pg.locator('#mgResult').wait_for(state='visible')
+  assert 'Свод проверен' in pg.locator('#mgSum').inner_text() and 'загрузка №' not in pg.locator('#mgSum').inner_text()
+  assert len(errors)==0,errors
+  print(name,'empty ZIP explicitly warned; repeated valid/bad same-name ZIP cannot erase warnings; partial XLSX includes all warnings even without check option, independent openpyxl; reset cancel/confirm and clean rebuild PASS',flush=True)
   pg.close()
  browser.close()
 server.shutdown()

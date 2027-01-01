@@ -466,9 +466,9 @@ function uniqueInputName(name,names){
 function ui(){
  const $=id=>document.getElementById(id);
  if(!$('mgView'))return;
- let items=[],an=null,res=null,refIdx=0,collectContactsMode=true,running=false,reading=0;
+ let items=[],an=null,res=null,refIdx=0,collectContactsMode=true,running=false,reading=0,uploadSeq=0;
  const guard=resultGuard();
- const updateRun=()=>{$('mgRun').disabled=!an||running||reading>0;};
+ const updateRun=()=>{const busy=running||reading>0;$('mgRun').disabled=!an||busy;$('mgReset').hidden=!items.length&&!readWarnings.size&& !reading;$('mgReset').disabled=busy;};
  const invalidate=(notice=true)=>{const had=!!res||running;guard.invalidate();res=null;$('mgResult').hidden=true;if(notice&&had)$('mgStatus').textContent='Настройки изменились. Нажмите «Объединить» ещё раз.';};
  const readWarnings=new Map();
  const appendBook=(original,book,sourceLabel)=>{const name=uniqueInputName(original,items.map(x=>x.name));items.push({name,book,original,sourceLabel});};
@@ -479,20 +479,24 @@ function ui(){
   reading++;invalidate(false);updateRun();
   $('mgStatus').textContent='Читаю файлы…';
   for(const f of list){
+   const upload=++uploadSeq;
+   let issue=0;
+   const warn=(label,message)=>readWarnings.set(upload+':'+(++issue),{level:'warn',text:'«'+label+'» (загрузка №'+upload+'): '+message});
    try{
-    readWarnings.delete(f.name);
     if(/\.zip$/i.test(f.name)){
      const z=await JSZip.loadAsync(await f.arrayBuffer());
+     let eligible=0;
      for(const e of Object.values(z.files)){
       if(e.dir||!/\.(xlsx|xlsm|xls|csv)$/i.test(e.name)||/(^|\/)(~\$|__MACOSX)/.test(e.name))continue;
+      eligible++;
       const n=e.name.split('/').pop(),label=f.name+' / '+e.name;
-      readWarnings.delete(label);
       try{appendBook(n,R.readBook(n,await e.async('arraybuffer')),label);}
-      catch(err){readWarnings.set(label,{level:'warn',text:'«'+label+'»: '+(err.message||err)});}
+      catch(err){warn(label,err.message||String(err));}
      }
+     if(!eligible)warn(f.name,'В архиве нет подходящих файлов Excel или CSV.');
     }
     else{appendBook(f.name,R.readBook(f.name,await f.arrayBuffer()),f.name);}
-   }catch(e){readWarnings.set(f.name,{level:'warn',text:'«'+f.name+'»: '+(e.message||e)});}
+   }catch(e){warn(f.name,e.message||String(e));}
    await new Promise(r=>setTimeout(r));
   }
   refIdx=Math.min(refIdx,Math.max(0,items.length-1));
@@ -556,6 +560,11 @@ function ui(){
   $('mgNotes').textContent=notes.map(x=>(x.level==='warn'?'⚠️ ':'')+x.text).join('\n');
  }
  ['mgSrc','mgPer','mgCheck'].forEach(id=>$(id).addEventListener('change',()=>invalidate()));
+ $('mgReset').onclick=()=>{
+  if(running||reading||(!items.length&&!readWarnings.size))return;
+  if(!window.confirm('Начать новый свод? Список файлов и замечания будут очищены. Исходные файлы не изменятся.'))return;
+  items=[];readWarnings.clear();refIdx=0;uploadSeq=0;collectContactsMode=true;reanalyze();
+ };
  $('mgFiles').onchange=()=>{const fs=[...$('mgFiles').files];$('mgFiles').value='';add(fs);};
  const drop=$('mgDrop');
  ['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over');}));

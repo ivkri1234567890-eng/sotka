@@ -1,7 +1,7 @@
-name: Reports duplicate filenames QA
+name: Reports input coverage QA
 on:
   push:
-    branches: [qa/reports-duplicate-filenames-20261231]
+    branches: [qa/reports-input-coverage-20270101]
 permissions:
   contents: read
 jobs:
@@ -17,5 +17,5 @@ jobs:
             /otchety/
             /hub.js
       - run: node otchety/merge-duplicate-name.test.cjs
-      - run: python -m pip install --disable-pip-version-check playwright==1.51.0
+      - run: python -m pip install --disable-pip-version-check playwright==1.51.0 openpyxl==3.1.5
       - run: google-chrome --version && python otchety/merge-duplicate-name-browser.test.py
