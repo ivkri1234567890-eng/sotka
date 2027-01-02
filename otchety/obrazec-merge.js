@@ -467,6 +467,7 @@ function ui(){
  const $=id=>document.getElementById(id);
  if(!$('mgView'))return;
  let items=[],an=null,res=null,refIdx=0,collectContactsMode=true,running=false,reading=0,uploadSeq=0;
+ let readQueue=Promise.resolve();
  const guard=resultGuard();
  const updateRun=()=>{const busy=running||reading>0;$('mgRun').disabled=!an||busy;$('mgReset').hidden=!items.length&&!readWarnings.size&& !reading;$('mgReset').disabled=busy;};
  const invalidate=(notice=true)=>{const had=!!res||running;guard.invalidate();res=null;$('mgResult').hidden=true;if(notice&&had)$('mgStatus').textContent='Настройки изменились. Нажмите «Объединить» ещё раз.';};
@@ -476,8 +477,11 @@ function ui(){
  const setMode=m=>{view.classList.toggle('mg-mode',m==='merge');$('segObrazec').setAttribute('aria-pressed',m!=='merge');$('segMerge').setAttribute('aria-pressed',m==='merge');};
  $('segObrazec').onclick=()=>setMode('obrazec');$('segMerge').onclick=()=>setMode('merge');
  async function add(list){
+  if(!list.length)return;
   reading++;invalidate(false);updateRun();
   $('mgStatus').textContent='Читаю файлы…';
+  // Preserve input order, including the first (formatting-base) file, across rapid uploads.
+  const readBatch=async()=>{
   for(const f of list){
    const upload=++uploadSeq;
    let issue=0;
@@ -499,8 +503,14 @@ function ui(){
    }catch(e){warn(f.name,e.message||String(e));}
    await new Promise(r=>setTimeout(r));
   }
-  refIdx=Math.min(refIdx,Math.max(0,items.length-1));
-  reading--;reanalyze();
+  };
+  const pending=readQueue.then(readBatch);
+  readQueue=pending.catch(()=>{});
+  try{await pending;}finally{
+   reading--;
+   if(!reading){refIdx=Math.min(refIdx,Math.max(0,items.length-1));reanalyze();}
+   else updateRun();
+  }
  }
  function reanalyze(){
   invalidate(false);
