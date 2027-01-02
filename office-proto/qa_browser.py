@@ -1854,6 +1854,59 @@ def main():
                 context.remove_listener('request',rule_track)
                 print('PASS reversed, missing, comma, over-limit, precision, unknown column and equivalent duplicate range refused, zero API',mobile)
 
+                # Explicit list: independently classify exact status strings without coercion.
+                context.on('request',rule_track)
+                src=p/'audit-list.xlsx'
+                w=Workbook();sh=w.active;sh.append(['Код','Статус'])
+                allowed=['Новый','Оплачен','Закрыт','0001','=literal',' с пробелом ']
+                values=allowed+['новый','Новый ',' Закрыт','00001',1,False,None,'   ','=other','Неизвестно']
+                for i,v in enumerate(values,1):
+                    sh.append([str(i),v])
+                    if isinstance(v,str) and v.startswith('='):sh.cell(i+1,2).data_type='s'
+                for i in range(len(values)+1,500):sh.append([str(i),allowed[i%3] if i%7 else 'Ошибка'])
+                w.save(src);hsrc=hashlib.sha256(src.read_bytes()).hexdigest()
+                def list_setup(values='\n'.join(allowed),col='Статус'):
+                    audit_setup(src,'Код','Статус')
+                    page.locator('#rulesDetails summary').click()
+                    fs=page.locator('#auditRules fieldset').first
+                    fs.locator('select').select_option('text_list')
+                    fs.locator('[data-field=a]').fill(col);fs.locator('[data-field=values]').fill(values)
+                    assert fs.locator('[data-field=values]').is_visible()
+                    assert all(fs.locator('[data-field='+f+']').is_hidden() for f in ('b','c','tolerance'))
+                    return fs
+                fs=list_setup()
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                wb=load_workbook(dest);control=dict(list(wb['Контроль'].values)[1:]);counts=[0,0,0,0];expected=[];required=[]
+                for row in load_workbook(src).active.iter_rows(min_row=2):
+                    cell=row[1];v=cell.value
+                    if v is None or isinstance(v,str) and not v.strip():state=3;required.append(cell.coordinate)
+                    elif type(v) is not str:state=2;expected.append((cell.coordinate,'Правило не проверено'))
+                    elif v not in allowed:state=1;expected.append((cell.coordinate,'Логическая ошибка'))
+                    else:state=0
+                    counts[state]+=1
+                assert [control[k+' 1'] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==counts,(control,counts)
+                rows=list(wb['Замечания'].values)[1:]
+                assert [(r[1],r[2]) for r in rows if r[2] in ('Правило не проверено','Логическая ошибка')]==expected
+                assert [r[1] for r in rows if r[2]=='Пропуск обязательного поля']==required
+                assert any(r[7]=='=other' for r in rows) and not any(c.data_type=='f' for row in wb['Замечания'] for c in row)
+                assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc and page.locator('#checkoutControls').is_hidden()
+                fs.locator('[data-field=values]').fill('Новый')
+                assert page.locator('#auditXlsxDownload').is_hidden()
+                print('PASS 499 rows exact allowed text list, case whitespace zero prefixes literal formula-like text, independent counts, no source change',mobile)
+                for vals,col in [('', 'Статус'),('Новый\n\nЗакрыт','Статус'),('Новый\nНовый','Статус'),('\n'.join(str(i) for i in range(11)),'Статус'),('a'*81,'Статус'),('Новый','Нет такого')]:
+                    list_setup(vals,col);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                list_setup('Новый\nЗакрыт');page.locator('#addAuditRule').click()
+                fs=page.locator('#auditRules fieldset').nth(1);fs.locator('select').select_option('text_list')
+                fs.locator('[data-field=a]').fill('Статус');fs.locator('[data-field=values]').fill('Закрыт\nНовый')
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*повторяется'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS invalid text lists, duplicates and reordered duplicate rules refused, no checkout/API',mobile)
+
                 # Selected-column CSV: independent Python csv.reader, lexical preservation,
                 # explicit column order/format, no charge and no stale result.
                 csv_api=[]
