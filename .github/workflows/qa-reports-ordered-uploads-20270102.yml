@@ -1,0 +1,28 @@
+name: Reports ordered uploads QA
+on:
+  push:
+    branches: [qa/reports-ordered-uploads-20270102]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /otchety/
+            /hub.js
+      - run: node otchety/merge-duplicate-name.test.cjs
+      - run: python -m pip install --disable-pip-version-check playwright==1.51.0 openpyxl==3.1.5
+      - run: google-chrome --version && python otchety/merge-duplicate-name-browser.test.py
+      - name: Verify baseline race
+        run: |
+          cp otchety/obrazec-merge.js "$RUNNER_TEMP/reports-candidate.js"
+          trap 'cp "$RUNNER_TEMP/reports-candidate.js" otchety/obrazec-merge.js' EXIT
+          git show HEAD^:otchety/obrazec-merge.js > otchety/obrazec-merge.js
+          REPORTS_EXPECT_OLD_ORDER=1 python otchety/merge-duplicate-name-browser.test.py
