@@ -880,8 +880,10 @@ def business_excel_guide_test(page,p,folder,mobile):
         assert a.cell(i,1).value==b.cell(i,1).value and a.cell(i,2).style_id==b.cell(i,2).style_id
     assert b['B5'].value is None and b['B6'].value=='оставить' and b['D1'].value==123 and b.column_dimensions['B'].width==44
     with zipfile.ZipFile(good) as za,zipfile.ZipFile(dest) as zb:
-        assert set(za.namelist())==set(zb.namelist())
-        for n in za.namelist():
+        # JSZip may add empty directory entries; every actual part must match.
+        an={i.filename for i in za.infolist() if not i.is_dir()};bn={i.filename for i in zb.infolist() if not i.is_dir()}
+        assert an==bn,(an-bn,bn-an)
+        for n in an:
             if n!='xl/worksheets/sheet1.xml':assert za.read(n)==zb.read(n),n
     assert before==good.read_bytes()
     print('PASS guided XLSX exact party-labelled suggestions, confirmation, four text values/styles and source ZIP preservation, no inference of generic INN',mobile)
