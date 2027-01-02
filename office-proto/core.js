@@ -798,12 +798,12 @@ function auditRules(t,headers,settings,add,missing){
   return (neg?'-':'')+(v/scale).toString()+(frac?'.'+frac:'');
  }
  const ids=new Set();const rules=raw.map((r,i)=>{
-  assert(r&&typeof r==='object'&&['mul','sum','sub','le','ge','nonneg','required_if','column_total','type_number','type_text','type_boolean','number_range','text_list'].includes(r.type),'Неизвестное правило '+(i+1)+'.');
+  assert(r&&typeof r==='object'&&['mul','sum','sub','le','ge','nonneg','required_if','column_total','type_number','type_text','type_boolean','number_range','text_list','text_length'].includes(r.type),'Неизвестное правило '+(i+1)+'.');
   const col=h=>{assert(typeof h==='string'&&headers.includes(h),'Правило '+(i+1)+': неизвестный заголовок «'+String(h||'')+'».');return headers.indexOf(h)};
   const typed=['type_number','type_text','type_boolean'].includes(r.type);
   const expectedType={type_number:'n',type_text:'s',type_boolean:'b'}[r.type];
   const typeLabel={n:'число General',s:'текст',b:'логическое TRUE/FALSE'}[expectedType];
-  const a=col(r.a),arith=['mul','sum','sub'].includes(r.type),cmp=['le','ge'].includes(r.type),cond=r.type==='required_if',total=r.type==='column_total',range=r.type==='number_range',listed=r.type==='text_list';
+  const a=col(r.a),arith=['mul','sum','sub'].includes(r.type),cmp=['le','ge'].includes(r.type),cond=r.type==='required_if',total=r.type==='column_total',range=r.type==='number_range',listed=r.type==='text_list',lengthRule=r.type==='text_length';
   let b=-1,c=-1,tol=0n,literal='',min=null,max=null,allowed=[];
   if(arith||cmp)b=col(r.b);
   if(arith||cond||total)c=col(r.c);
@@ -813,6 +813,10 @@ function auditRules(t,headers,settings,add,missing){
   if(range){
    const bound=v=>{assert(typeof v==='string'&&/^-?\d{1,10}(?:\.\d{1,4})?$/.test(v),'Границы: числа до ±1 млрд, до 4 дробных знаков, точка как разделитель.');const d=decimal(Number(v));assert(d!==null,'Недопустимая граница диапазона.');return d;};
    min=bound(r.b);max=bound(r.c);assert(min<=max,'Минимум не должен превышать максимум.');
+  }
+  if(lengthRule){
+   const bound=v=>{assert(typeof v==='string'&&/^\d{1,4}$/.test(v)&&Number(v)>=1&&Number(v)<=1000,'Длина текста: целые границы 1–1000.');return BigInt(v);};
+   min=bound(r.b);max=bound(r.c);assert(min<=max,'Минимум длины не должен превышать максимум.');
   }
   if(listed){
    assert(typeof r.values==='string'&&r.values.length<=820,'Укажите допустимые значения (1–10 строк, до 80 символов каждая).');
@@ -824,8 +828,8 @@ function auditRules(t,headers,settings,add,missing){
   }
   const id=JSON.stringify([r.type,a,b,c,tol.toString(),literal,min===null?null:min.toString(),max===null?null:max.toString(),allowed]);assert(!ids.has(id),'Одинаковое правило повторяется.');ids.add(id);
   const op={mul:'×',sum:'+',sub:'−',le:'≤',ge:'≥'}[r.type];
-  const label=listed?headers[a]+' — одно из точных текстовых значений: '+JSON.stringify(allowed)+' (регистр и пробелы значимы)':range?headers[a]+' в диапазоне ['+fmt(min,S)+'; '+fmt(max,S)+'] (включительно)':typed?'Тип столбца '+headers[a]+': '+typeLabel+' (пустые отдельно)':total?'Итог столбца '+headers[c]+' (последняя строка: '+headers[a]+' = «'+literal+'», допуск '+fmt(tol)+')':arith?headers[a]+' '+op+' '+headers[b]+' = '+headers[c]+' (допуск '+fmt(tol)+')':cmp?headers[a]+' '+op+' '+headers[b]:cond?'Если '+headers[a]+' = «'+literal+'», '+headers[c]+' заполнено':headers[a]+' ≥ 0';
-  return {i:i+1,type:r.type,a,b,c,tol,literal,label,arith,cmp,cond,total,range,min,max,listed,allowed,typed,expectedType,typeLabel,ok:0,failed:0,unverified:0,skipped:0};
+  const label=lengthRule?headers[a]+' — длина текста ['+min.toString()+'; '+max.toString()+'] (кодовые точки Unicode, пробелы значимы)':listed?headers[a]+' — одно из точных текстовых значений: '+JSON.stringify(allowed)+' (регистр и пробелы значимы)':range?headers[a]+' в диапазоне ['+fmt(min,S)+'; '+fmt(max,S)+'] (включительно)':typed?'Тип столбца '+headers[a]+': '+typeLabel+' (пустые отдельно)':total?'Итог столбца '+headers[c]+' (последняя строка: '+headers[a]+' = «'+literal+'», допуск '+fmt(tol)+')':arith?headers[a]+' '+op+' '+headers[b]+' = '+headers[c]+' (допуск '+fmt(tol)+')':cmp?headers[a]+' '+op+' '+headers[b]:cond?'Если '+headers[a]+' = «'+literal+'», '+headers[c]+' заполнено':headers[a]+' ≥ 0';
+  return {i:i+1,type:r.type,a,b,c,tol,literal,label,arith,cmp,cond,total,range,min,max,listed,allowed,lengthRule,typed,expectedType,typeLabel,ok:0,failed:0,unverified:0,skipped:0};
  });
  const scalar=x=>x&&x.t==='n'&&!x.z?decimal(x.v):null;
  const loc=(row,col)=>XLSX.utils.encode_cell({r:row-1,c:col});
@@ -853,6 +857,14 @@ function auditRules(t,headers,settings,add,missing){
    const valid=x.t===r.expectedType&&(x.t!=='n'||!x.z);
    if(valid)r.ok++;
    else {r.failed++;const actual=x.t==='n'&&x.z?'число с форматированием (не General)':({n:'число General',s:'текст',b:'логическое TRUE/FALSE'}[x.t]||'неизвестно');add(row.row,r.a,'Несоответствие типа',detail+'Ожидалось: '+r.typeLabel+'; фактически: '+actual+'. Без преобразования.');}
+   continue;
+  }
+  if(r.lengthRule){
+   const x=v[r.a];
+   if(missing(x)){r.skipped++;continue;}
+   if(x.t!=='s'){unknown(r.a,'Требуется непустой текст; значение другого типа не проверено.');continue;}
+   const n=BigInt(Array.from(x.v).length);
+   if(n<r.min||n>r.max)violation(r.a,'Длина текста '+n.toString()+', допустимо от '+r.min.toString()+' до '+r.max.toString()+' включительно. Без исправления.');else r.ok++;
    continue;
   }
   if(r.listed){

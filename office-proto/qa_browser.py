@@ -1910,7 +1910,7 @@ def main():
                 # One terminal separator is not a value; no trimming of individual values.
                 fs=list_setup('\n'.join(allowed)+'\n');page.locator('#run').click()
                 expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
-                assert page.title()=='Рабочий офис — QA 0.36' and 'QA 0.36' in page.locator('.badge').inner_text()
+                assert page.title()=='Рабочий офис — QA 0.37' and 'QA 0.37' in page.locator('.badge').inner_text()
                 with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
                 dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
                 wb2=load_workbook(dest);control2=dict(list(wb2['Контроль'].values)[1:])
@@ -1937,6 +1937,66 @@ def main():
                 assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
                 context.remove_listener('request',rule_track)
                 print('PASS ten list entries plus final delimiter, blank controls and equivalent duplicate refusal, no API',mobile)
+
+                # Text length is an explicit bound, not VIN validation or normalization.
+                context.on('request',rule_track)
+                src=p/'audit-text-length.xlsx'
+                w=Workbook();sh=w.active;sh.append(['Код','Идентификатор'])
+                samples=['00001234567890123','0000123456789012','000012345678901234','а'*17,'а'*16+'😀','а'*15+'е\u0301',' а'*8+' ','='+'x'*16,'  короткий  ','а\nб','   ',None,123456789012345,False]
+                for i,v in enumerate(samples,1):
+                    sh.append([str(i),v])
+                    if isinstance(v,str) and v.startswith('='):sh.cell(i+1,2).data_type='s'
+                for i in range(len(samples)+1,500):sh.append([str(i),'X'*17 if i%7 else 'Y'*18])
+                w.save(src);hsrc=hashlib.sha256(src.read_bytes()).hexdigest()
+                def length_setup(lo='17',hi='17',col='Идентификатор'):
+                    audit_setup(src,'Код','Идентификатор')
+                    page.locator('#rulesDetails summary').click()
+                    fs=page.locator('#auditRules fieldset').first
+                    fs.locator('select').select_option('text_length')
+                    for key,value in [('a',col),('b',lo),('c',hi)]:fs.locator('[data-field='+key+']').fill(value)
+                    assert fs.locator('[data-field=b]').is_visible() and fs.locator('[data-field=c]').is_visible()
+                    assert fs.locator('[data-field=values]').is_hidden() and fs.locator('[data-field=tolerance]').is_hidden()
+                    return fs
+                for lo,hi in [('17','17'),('1','1000')]:
+                    fs=length_setup(lo,hi);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                    assert page.title()=='Рабочий офис — QA 0.37' and 'QA 0.37' in page.locator('.badge').inner_text()
+                    with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                    dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                    wb=load_workbook(dest);control=dict(list(wb['Контроль'].values)[1:]);counts=[0,0,0,0];expected=[];required=[]
+                    for row in load_workbook(src).active.iter_rows(min_row=2):
+                        cell=row[1];v=cell.value
+                        if v is None or isinstance(v,str) and not v.strip():state=3;required.append(cell.coordinate)
+                        elif type(v) is not str:state=2;expected.append((cell.coordinate,'Правило не проверено'))
+                        elif not int(lo)<=len(v)<=int(hi):state=1;expected.append((cell.coordinate,'Логическая ошибка'))
+                        else:state=0
+                        counts[state]+=1
+                    assert [control[k+' 1'] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==counts,(control,counts)
+                    rows=list(wb['Замечания'].values)[1:]
+                    assert [(r[1],r[2]) for r in rows if r[2] in ('Правило не проверено','Логическая ошибка')]==expected
+                    assert [r[1] for r in rows if r[2]=='Пропуск обязательного поля']==required
+                    for r in rows:
+                        if r[2]=='Логическая ошибка':
+                            assert 'Длина текста '+str(len(r[7]))+',' in r[8]
+                    assert not any(c.data_type=='f' for row in wb['Замечания'] for c in row)
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc and page.locator('#checkoutControls').is_hidden()
+                    with page.expect_download() as ev:page.locator('#auditDownload').click()
+                    txt=ev.value.path().read_text(encoding='utf8')
+                    assert 'Длина текста' in txt if counts[1] else True
+                    fs.locator('[data-field=b]').fill('2')
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                print('PASS 499 rows inclusive exact text length, code points, spaces, combining/supplementary Unicode, independent Python len, source SHA, no coercion',mobile)
+                for lo,hi,col in [('18','17','Идентификатор'),('','17','Идентификатор'),('0','17','Идентификатор'),('1','1001','Идентификатор'),('1.5','17','Идентификатор'),('1e1','17','Идентификатор'),('1','17','Нет такого')]:
+                    length_setup(lo,hi,col);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                length_setup('17','17');page.locator('#addAuditRule').click()
+                fs=page.locator('#auditRules fieldset').nth(1);fs.locator('select').select_option('text_length')
+                for key,value in [('a','Идентификатор'),('b','0017'),('c','17')]:fs.locator('[data-field='+key+']').fill(value)
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*повторяется'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS invalid text-length bounds, unknown header, equivalent duplicate and stale result refused, zero API',mobile)
 
                 # Selected-column CSV: independent Python csv.reader, lexical preservation,
                 # explicit column order/format, no charge and no stale result.
