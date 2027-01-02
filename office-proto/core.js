@@ -1251,8 +1251,49 @@ function patchWordCells(doc,assignments,map,edits){
  assert(same(expected,Array.from(verified.getElementsByTagNameNS(W,'t')).map(t=>t.textContent)),'Контроль текста Word не совпал.');
  return {output,expected};
 }
-async function businessPrepare(template,values,signal,assignments=null,invoice=null){
+// Only exact party-qualified labels; never infer a party from a generic "ИНН".
+const EXCEL_GUIDE_LABELS=new Map();
+for(const [party,word] of [['seller','продавца'],['buyer','покупателя']]){
+ for(const [field,aliases] of Object.entries(BUSINESS_LABELS))
+  for(const alias of aliases)if(!(field==='address'&&alias==='адрес')&&!(field==='name'&&alias==='контрагент'))EXCEL_GUIDE_LABELS.set(businessNorm(alias+' '+word),party+'.'+field);
+ EXCEL_GUIDE_LABELS.set(word==='продавца'?'продавец':'покупатель',party+'.name');
+}
+for(const [label,key] of [['номер документа','number'],['номер договора','number'],['номер счета','number'],['дата документа','date'],['предмет договора','product']])
+ EXCEL_GUIDE_LABELS.set(label,key);
+function guidedExcelTargets(info,sh){
+ assert(!['mergeCells','sheetProtection','autoFilter','tableParts','conditionalFormatting','dataValidations','hyperlinks','drawing','legacyDrawing'].some(k=>info.doc.getElementsByTagNameNS(SML,k).length),'Подсказки: нужен простой лист без объединений, защиты, таблиц, ссылок или объектов.');
+ assert(!info.doc.getElementsByTagNameNS(SML,'f').length,'Шаблон с формулами не поддерживается.');
+ const cells=Array.from(info.doc.getElementsByTagNameNS(SML,'c'));assert(cells.length===info.cells.size&&cells.length<=3000,'Повторные адреса или слишком большой шаблон.');
+ const range=XLSX.utils.decode_range(info.dimension);
+ const columns=Array.from(info.doc.getElementsByTagNameNS(SML,'col'));
+ const visible=(node,pos)=>node.parentElement?.localName==='row'&&Number(node.parentElement.getAttribute('r'))===pos.r+1&&!['1','true'].includes(node.parentElement.getAttribute('hidden'))&&!columns.some(n=>['1','true'].includes(n.getAttribute('hidden'))&&pos.c+1>=Number(n.getAttribute('min'))&&pos.c+1<=Number(n.getAttribute('max')));
+ const inRange=pos=>pos.r>=range.s.r&&pos.r<=range.e.r&&pos.c>=range.s.c&&pos.c<=range.e.c;
+ const targets=[],keys=new Set();
+ for(const [addr,node] of info.cells){
+  const cell=sh[addr];if(cell?.t!=='s')continue;
+  assert(!/\{\{|\}\}/.test(String(cell.v)),'Для шаблона с маркерами выберите режим маркеров.');
+  const key=EXCEL_GUIDE_LABELS.get(businessNorm(String(cell.v)));if(!key)continue;
+  assert(!keys.has(key),'Повторная метка реквизита «'+cell.v+'». Используйте ручное сопоставление.');keys.add(key);
+  const label=literal(info,addr,false).value;
+  assert(label===cell.v&&label.length<=80&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(label),'Нестандартная метка '+addr+'.');
+  const pos=XLSX.utils.decode_cell(addr);
+  assert(inRange(pos)&&visible(node,pos)&&pos.c<16383,'Скрытая или недопустимая метка '+addr+'.');
+  const next={r:pos.r,c:pos.c+1},target=XLSX.utils.encode_cell(next),blank=info.cells.get(target);
+  assert(blank&&inRange(next)&&visible(blank,next)&&blank.parentElement===node.parentElement&&blank.children.length===0&&/^[1-9]\d*$/.test(blank.getAttribute('s')||'')&&(!blank.hasAttribute('t')||blank.getAttribute('t')==='n')&&(!sh[target]||sh[target].t==='z'),'Рядом с меткой '+addr+' («'+label+'») нет существующей видимой пустой оформленной ячейки '+target+'.');
+  literal(info,target,true);rawCell(info.rx,target);
+  targets.push({addr:target,key,context:addr+' «'+label+'» → '+target});
+ }
+ assert(targets.length<=20,'До 20 однозначных меток; используйте ручное сопоставление.');
+ return targets;
+}
+async function inspectExcelGuide(input,signal){
+ const [f]=await loadInput([input],signal,1),info=await batchDoc(f,signal);
+ const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});
+ const targets=guidedExcelTargets(info,book.Sheets[info.name]);checkAbort(signal);return targets;
+}
+async function businessPrepare(template,values,signal,assignments=null,invoice=null,excelGuide=false){
  const [f]=await loadInput([template],signal,1);
+ if(excelGuide)assert(/\.xlsx$/i.test(f.name)&&invoice===null&&Array.isArray(assignments),'Подсказки применимы только к обычному XLSX без позиций.');
  const map={};for(const side of ['seller','buyer'])for(const k of Object.keys(BUSINESS_FIELDS))map[side+'.'+k]=values[side+'.'+k]??'';
  for(const k of Object.keys(BUSINESS_MANUAL))map[k]=values[k]??'';
  const itemKeys=['name','qty','price','rate','net','vat','total'];
@@ -1296,6 +1337,7 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
  }else if(/\.xlsx$/i.test(f.name)){
   ext='xlsx';mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   const info=await batchDoc(f,signal);assert(!info.doc.getElementsByTagNameNS(SML,'f').length,'Формулы в шаблоне счёта пока не поддерживаются.');z=info.z;const book=XLSX.read(f.bytes,{type:'array',cellFormula:true,cellNF:true});const sh=book.Sheets[info.name],patches=[];expected=[];
+  if(excelGuide){const targets=guidedExcelTargets(info,sh);assert(targets.length>0&&same(assignments,targets.map(({addr,key})=>({addr,key}))),'Карта подсказок не совпадает с текущим шаблоном. Проверьте его заново.');}
   if(invoice!==null){
    assert(!['mergeCells','sheetProtection','autoFilter','tableParts','conditionalFormatting','dataValidations'].some(k=>info.doc.getElementsByTagNameNS(SML,k).length),'Таблица позиций: сложные, объединённые или защищённые листы пока не поддерживаются.');
    const locations=new Map(), columns=Array.from(info.doc.getElementsByTagNameNS(SML,'col'));
@@ -1371,6 +1413,6 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
  return {bytes,edits,ext,mime,outputHash:await hash(bytes)};
 }
 
-globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,suggestAuditRules,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,inspectWordCells,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
+globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,suggestAuditRules,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,inspectWordCells,inspectExcelGuide,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
 })();
 

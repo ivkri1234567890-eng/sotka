@@ -833,6 +833,76 @@ def business_test(page,context,p,folder,mobile):
     print('PASS business XLSX card conflict explicit manual correction, invoice exact 9 values and style, literal formula text, unknown/split/header markers and formula template refused, no API, source SHA',mobile)
 
 
+def business_excel_guide_test(page,p,folder,mobile):
+    def make(name,variant=''):
+        w=Workbook();sh=w.active;sh.title='Счёт'
+        labels=['Наименование продавца','ИНН продавца:','Расчётный счёт покупателя','Номер документа','ИНН','Примечание']
+        for i,label in enumerate(labels,1):
+            sh.cell(i,1,label);sh.cell(i,2).fill=PatternFill('solid',fgColor='E0F1B2')
+        sh['B6']='оставить';sh['D1']=123;sh.column_dimensions['B'].width=44
+        if variant=='duplicate':sh['A5']='ИНН продавца'
+        if variant=='filled':sh['B2']='занято'
+        if variant=='unstyled':sh['B2']._style=None;sh['B2']=None
+        if variant=='hidden':sh.row_dimensions[2].hidden=True
+        if variant=='hidden_col':sh.column_dimensions['B'].hidden=True
+        if variant=='formula':sh['D1']='=1+1'
+        if variant=='marker':sh['D1']='{{seller.name}}'
+        if variant=='merged':sh.merge_cells('C2:D2')
+        if variant=='ambiguous':
+            for i in range(1,5):sh.cell(i,1,'ИНН')
+        w.save(p/name);return p/name
+    good=make('guided-business.xlsx');before=good.read_bytes()
+    page.locator('a[data-business=contract]').click();page.locator('#businessReset').click()
+    fields={'seller.name':'ООО Альфа & Бета','seller.inn':'0000001234','buyer.account':'00001234567890123456','number':'Д-002'}
+    for k,v in fields.items():page.locator('[data-business-field="'+k+'"]').fill(v)
+    page.locator('#businessMode').select_option('excelguide');page.locator('#businessTemplate').set_input_files(str(good))
+    assert page.locator('#businessBuild').is_disabled()
+    page.locator('#inspectWord').click()
+    expect(page.locator('#wordMappingStatus')).to_have_text('Найдено подходящих полей: 4.',timeout=45000)
+    rows=page.locator('#businessMappings > div');assert rows.count()==4
+    assert page.locator('#businessAddMapping').is_hidden()
+    for i,(k,v) in enumerate(fields.items(),1):
+        expect(rows.nth(i-1).locator('[data-map-addr]')).to_have_value('B'+str(i))
+        expect(rows.nth(i-1).locator('[data-map-key]')).to_have_value(k)
+        assert rows.nth(i-1).locator('[data-map-key]').is_disabled()
+    assert page.locator('#businessBuild').is_disabled()
+    page.locator('#wordMappingConfirmed').check();page.locator('#businessBuild').click()
+    expect(page.locator('#businessReview')).to_be_visible(timeout=45000)
+    assert page.locator('#businessPreview li').count()==4 and page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReviewed').check()
+    with page.expect_download() as dl:page.locator('#businessDownload').click()
+    dest=folder/('guided-excel-'+str(mobile)+'.xlsx');dl.value.save_as(str(dest))
+    a=load_workbook(good).active;b=load_workbook(dest).active
+    for i,v in enumerate(fields.values(),1):
+        assert b.cell(i,2).value==v and b.cell(i,2).data_type=='s'
+    for i in range(1,7):
+        assert a.cell(i,1).value==b.cell(i,1).value and a.cell(i,2).style_id==b.cell(i,2).style_id
+    assert b['B5'].value is None and b['B6'].value=='оставить' and b['D1'].value==123 and b.column_dimensions['B'].width==44
+    with zipfile.ZipFile(good) as za,zipfile.ZipFile(dest) as zb:
+        assert set(za.namelist())==set(zb.namelist())
+        for n in za.namelist():
+            if n!='xl/worksheets/sheet1.xml':assert za.read(n)==zb.read(n),n
+    assert before==good.read_bytes()
+    print('PASS guided XLSX exact party-labelled suggestions, confirmation, four text values/styles and source ZIP preservation, no inference of generic INN',mobile)
+    page.locator('[data-business-field="number"]').fill('Д-003')
+    assert page.locator('#businessDownload').is_disabled()
+    for variant in ['duplicate','filled','unstyled','hidden','hidden_col','formula','marker','merged','ambiguous']:
+        bad=make('guided-'+variant+'.xlsx',variant)
+        page.locator('#businessTemplate').set_input_files(str(bad))
+        assert rows.count()==0 and page.locator('#businessBuild').is_disabled()
+        page.locator('#inspectWord').click()
+        expect(page.locator('#wordMappingStatus')).to_have_text(re.compile('^(Шаблон не принят:|Нет подходящих)'),timeout=45000)
+        assert rows.count()==0 and page.locator('#businessBuild').is_disabled() and page.locator('#businessDownload').is_disabled(),variant
+    page.locator('#businessTemplate').set_input_files(str(good));page.locator('#inspectWord').click()
+    expect(page.locator('#wordMappingStatus')).to_have_text('Найдено подходящих полей: 4.',timeout=45000)
+    # Simulate a stale/tampered mapping; backend function itself must re-check exact labels.
+    page.locator('#wordMappingConfirmed').check();rows.nth(0).locator('[data-map-key]').evaluate("(el)=>el.value='buyer.name'")
+    page.locator('#businessBuild').click()
+    expect(page.locator('#businessStatus')).to_have_text(re.compile(r'^Документ не создан: Карта подсказок'),timeout=45000)
+    assert page.locator('#businessDownload').is_disabled()
+    page.locator('#businessReset').click()
+    print('PASS guided XLSX refuses duplicated, occupied, missing style, hidden, formula, marker, merged, ambiguous and tampered map; stale invalidation',mobile)
+
 def business_invalid_card_test(page,p,mobile):
     d=Document();t=d.add_table(rows=0,cols=2)
     for label,value in [('Наименование','ООО Тест'),('ИНН','0123456789'),('ИНН','987 654 3210'),('Расчетный счет','00001234567890123456'),('Расчетный счет','0000123456789012345')]:
@@ -1046,6 +1116,8 @@ def main():
                 page.goto(BASE)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
                 business_test(page,context,p,folder,mobile)
+                page.goto(BASE)
+                business_excel_guide_test(page,p,folder,mobile)
                 page.goto(BASE)
                 business_invalid_card_test(page,p,mobile)
                 page.goto(BASE)
