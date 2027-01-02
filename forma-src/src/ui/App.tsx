@@ -14,7 +14,7 @@ import { Toaster, toast, Modal, Boundary } from './common';
 import { projectJson, safeName } from '../docs/bundle';
 import { thumb } from './offscreen';
 
-export const APP_VERSION = '1.2.4';
+export const APP_VERSION = '1.2.5';
 export type DiskState = 'idle' | 'saving' | 'error';
 const PIN_HASH = '3f83c39e586b757844029ad05bdde398b8df962206745d31450bb4cacee3fe1d';
 async function sha(s: string) { const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)); return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join(''); }
@@ -116,11 +116,13 @@ export function App() {
   useEffect(() => {
     if (!isNative()) return; const h = CapApp.addListener('backButton', () => {
       const r = routeRef.current;
-      if (r.s === 'home') CapApp.exitApp(); else if (r.s === 'edit') requestLeave(); else history.back();
+      if (r.s === 'home') CapApp.exitApp(); else if (r.s === 'edit') requestLeave(); else returnTo('/p/' + r.id);
     }); return () => { h.then(x => x.remove()); };
   }, []);
   useEffect(() => { const f = (e: BeforeUnloadEvent) => { if (routeRef.current.s !== 'home' && (curRef.current?.draft || diskRef.current !== 'idle')) { e.preventDefault(); e.returnValue = ''; } }; window.addEventListener('beforeunload', f); return () => window.removeEventListener('beforeunload', f); }, []);
   const go = (h: string) => { location.hash = h; };
+  // Explicit in-app return never navigates to an unrelated browser-history entry.
+  const returnTo = (h: string) => { location.replace('#' + h); };
   const create = async (name: string, c: ProductConfig) => { const p = newProject(name, c); await saveProject(p); setCur(p); await reload(); go('/p/' + p.id); };
   // Save committed edits immediately in order. Even a rapid click on Save or
   // Discard must not leave a delayed draft that can overwrite/resurrect it.
@@ -157,7 +159,7 @@ export function App() {
     try {
       await writes.current.idle();
       if (diskRef.current === 'error') { toast('Изменения не сохранены. Повторите сохранение или скачайте JSON.'); return; }
-      history.back();
+      returnTo('/');
     } finally { leaveBusy.current = false; }
   }
   const discard = async () => {
@@ -185,7 +187,7 @@ export function App() {
     <button type="button" className="btn" onClick={() => go('/')}>На главную</button></div></div>;
   else if (!cur || cur.id !== route.id) body = <div className="wrap">Загрузка…</div>;
   else if (route.s === 'edit') body = <Boundary what="Редактор" onBack={() => go('/')}><EditorWrap cur={cur} change={change} saveNow={saveNow} diskState={diskState} onDocs={() => go('/p/' + cur.id + '/docs')} onBack={requestLeave} /></Boundary>;
-  else body = <Boundary what="Документы" onBack={() => go('/p/' + cur.id)}><Docs project={cur} onChange={change} onBack={() => history.length > 1 ? history.back() : go('/p/' + cur.id)} /></Boundary>;
+  else body = <Boundary what="Документы" onBack={() => go('/p/' + cur.id)}><Docs project={cur} onChange={change} onBack={() => returnTo('/p/' + cur.id)} /></Boundary>;
   return <>{body}
     {leave && <Modal title="Сохранить проект?" text="Проект ещё не сохранён. Сохранить его в «Мои проекты»?" actions={[
       { label: 'Отмена', kind: 'sec', onClick: () => setLeave(false) },
