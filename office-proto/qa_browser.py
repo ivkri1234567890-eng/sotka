@@ -1800,6 +1800,60 @@ def main():
                 context.remove_listener('request',rule_track)
                 print('PASS unknown and duplicate type rules refused; no checkout/API',mobile)
 
+                # Explicit inclusive numeric range: Decimal/openpyxl independent check,
+                # no coercion and invalid cells count as unverified.
+                context.on('request',rule_track)
+                src=p/'audit-range.xlsx'
+                w=Workbook();sh=w.active;sh.append(['Код','Норма'])
+                for i,v in enumerate([-10.25,100.5,-10.2501,100.5001,0,False,'012',None,10.12345,12],1):
+                    sh.append([str(i),v])
+                sh['B11'].number_format='0.00'
+                for i in range(11,500):sh.append([str(i),-0.125 if i%2 else 5.005])
+                w.save(src);hsrc=hashlib.sha256(src.read_bytes()).hexdigest()
+                def range_setup(lo='-10.25',hi='100.5',col='Норма'):
+                    audit_setup(src,'Код','Норма')
+                    page.locator('#rulesDetails summary').click()
+                    fs=page.locator('#auditRules fieldset').first
+                    fs.locator('select').select_option('number_range')
+                    for key,value in [('a',col),('b',lo),('c',hi)]:fs.locator('[data-field='+key+']').fill(value)
+                    assert fs.locator('[data-field=b]').is_visible() and fs.locator('[data-field=c]').is_visible()
+                    assert fs.locator('[data-field=tolerance]').is_hidden()
+                    return fs
+                for lo,hi in [('-10.25','100.5'),('0','0')]:
+                    fs=range_setup(lo,hi)
+                    page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                    with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                    dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                    wb=load_workbook(dest);control=dict(list(wb['Контроль'].values)[1:])
+                    counts=[0,0,0,0];expected=[]
+                    for row in load_workbook(src).active.iter_rows(min_row=2):
+                        c=row[1];v=c.value
+                        if type(v) not in (int,float) or c.number_format!='General' or abs(Decimal(str(v)))>Decimal('1e9') or Decimal(str(v)).as_tuple().exponent<-4:
+                            state=2;expected.append((c.coordinate,'Правило не проверено'))
+                        elif not Decimal(lo)<=Decimal(str(v))<=Decimal(hi):
+                            state=1;expected.append((c.coordinate,'Логическая ошибка'))
+                        else:state=0
+                        counts[state]+=1
+                    assert [control[k+' 1'] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==counts,(control,counts)
+                    got=[(r[1],r[2]) for r in list(wb['Замечания'].values)[1:] if r[2] in ('Правило не проверено','Логическая ошибка')]
+                    assert got==expected,(got,expected)
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc and page.locator('#checkoutControls').is_hidden()
+                    fs.locator('[data-field=b]').fill('2')
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                print('PASS 499 rows inclusive numeric range, exact boundaries, zero range, independent Decimal, invalid types unverified, stale invalidation',mobile)
+                for lo,hi,col in [('2','1','Норма'),('','1','Норма'),('1,2','4','Норма'),('0','1000000001','Норма'),('0','0.00001','Норма'),('0','4','Нет такого')]:
+                    range_setup(lo,hi,col);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                range_setup('0','2');page.locator('#addAuditRule').click()
+                fs=page.locator('#auditRules fieldset').nth(1);fs.locator('select').select_option('number_range')
+                for key,value in [('a','Норма'),('b','0.0000'),('c','2.0000')]:fs.locator('[data-field='+key+']').fill(value)
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*повторяется'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS reversed, missing, comma, over-limit, precision, unknown column and equivalent duplicate range refused, zero API',mobile)
+
                 # Selected-column CSV: independent Python csv.reader, lexical preservation,
                 # explicit column order/format, no charge and no stale result.
                 csv_api=[]
