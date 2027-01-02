@@ -853,6 +853,7 @@ def business_excel_guide_test(page,p,folder,mobile):
         w.save(p/name);return p/name
     good=make('guided-business.xlsx');before=good.read_bytes()
     page.locator('a[data-business=contract]').click();page.locator('#businessReset').click()
+    page.get_by_text('Номер, дата, товар и стоимость (необязательно)',exact=True).click()
     fields={'seller.name':'ООО Альфа & Бета','seller.inn':'0000001234','buyer.account':'00001234567890123456','number':'Д-002'}
     for k,v in fields.items():page.locator('[data-business-field="'+k+'"]').fill(v)
     page.locator('#businessMode').select_option('excelguide');page.locator('#businessTemplate').set_input_files(str(good))
