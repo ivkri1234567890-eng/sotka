@@ -1,5 +1,5 @@
 """Synthetic QA only. Downloads reopened independently using python-docx/openpyxl."""
-import hashlib, base64, io, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random, secrets
+import hashlib, base64, io, csv, json, os, pathlib, subprocess, tempfile, time, urllib.request, urllib.error, zipfile, struct, zlib, re, random, secrets
 from collections import Counter
 from datetime import datetime
 from decimal import Decimal,InvalidOperation
@@ -1672,6 +1672,77 @@ def main():
                 context.remove_listener('request',rule_track)
                 print('PASS ambiguous or absent total label, internal blank, invalid tolerance refused, no API',mobile)
 
+                # Selected-column CSV: independent Python csv.reader, lexical preservation,
+                # explicit column order/format, no charge and no stale result.
+                csv_api=[]
+                def csv_track(req):
+                    if '/api/' in req.url:csv_api.append(req.url)
+                context.on('request',csv_track)
+                src=p/'csv-selected.xlsx'
+                w=Workbook();sh=w.active;sh.append(['Артикул','Описание','Число','Флаг'])
+                sh.append(['000012','Кириллица; "кавычки", строка\nвторая',-12.125,True])
+                sh.append(['000013','  пробелы  ',0,False])
+                sh.append([None,'невыбранное значение',None,None])
+                for i in range(4,500):sh.append([f'{i:06d}',f'строка {i}',i+0.25,False])
+                w.save(src)
+                before=hashlib.sha256(src.read_bytes()).hexdigest()
+                data=list(load_workbook(src).active.values)
+                def lexical(v):
+                    if v is None:return ''
+                    if isinstance(v,bool):return 'TRUE' if v else 'FALSE'
+                    return str(v)
+                def prepare_csv(src,cols,sep):
+                    set_inputs(page,'csvout',[src])
+                    page.locator('#csvCols').fill('\n'.join(cols))
+                    page.locator('#csvSep').select_option(sep)
+                    page.locator('#run').click()
+                for sep in (';',','):
+                    columns=['Флаг','Артикул','Число'];indices=[data[0].index(c) for c in columns]
+                    prepare_csv(src,columns,sep)
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                    assert page.locator('#csvControls').is_visible() and page.locator('#csvDownload').is_disabled()
+                    assert page.locator('#checkoutControls').is_hidden() and page.locator('#download').is_disabled()
+                    page.evaluate("document.querySelector('#reviewed').checked=true;document.querySelector('#pay').disabled=false;document.querySelector('#pay').click()")
+                    page.locator('#csvReviewed').check()
+                    with page.expect_download() as ev:page.locator('#csvDownload').click()
+                    dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                    raw=dest.read_bytes();assert raw.startswith(b'\xef\xbb\xbf') and raw.endswith(b'\r\n')
+                    with dest.open(encoding='utf-8-sig',newline='') as f:got=list(csv.reader(f,delimiter=sep))
+                    assert got==[[lexical(row[i]) for i in indices] for row in data]
+                    assert len(got)==len(data) and got[3]==['','',''] and got[1]==['TRUE','000012','-12.125']
+                    assert hashlib.sha256(src.read_bytes()).hexdigest()==before
+                    page.locator('#csvCols').fill('Описание\nАртикул')
+                    assert page.locator('#csvControls').is_hidden() and page.locator('#csvDownload').is_disabled()
+                    page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                    page.locator('#csvReviewed').check()
+                    with page.expect_download() as ev:page.locator('#csvDownload').click()
+                    ev.value.save_as(dest)
+                    with dest.open(encoding='utf-8-sig',newline='') as f:got=list(csv.reader(f,delimiter=sep))
+                    assert got==[[lexical(row[i]) for i in (1,0)] for row in data]
+                    page.locator('#csvSep').select_option(',' if sep==';' else ';')
+                    assert page.locator('#csvControls').is_hidden() and page.locator('#csvDownload').is_disabled()
+                print('PASS selected CSV independent reader, two separators, 499 rows, leading zero/sign/boolean/quote/newline, empty projection and stale changes',mobile)
+                badfiles=[]
+                for i,(v,fmt) in enumerate([('=SUM(A1:A2)',None),('  +cmd',None),('@foo',None),(12.5,'0.00'),(datetime(2026,12,31),None)]):
+                    w=Workbook();sh=w.active;sh.append(['Код','Значение']);sh.append(['0001',v])
+                    if i==0:sh['B2'].data_type='s'
+                    if fmt:sh['B2'].number_format=fmt
+                    bad=p/f'csv-bad-{i}.xlsx';w.save(bad);badfiles.append(bad)
+                w=Workbook();sh=w.active;sh.append(['Код','Значение']);sh.append(['0001',1]);sh.append(['0002',2]);sh.row_dimensions[3].hidden=True
+                bad=p/'csv-hidden.xlsx';w.save(bad);badfiles.append(bad)
+                for bad in badfiles:
+                    prepare_csv(bad,['Код','Значение'],';')
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#csvControls').is_hidden() and page.locator('#csvDownload').is_disabled() and page.locator('#download').is_disabled()
+                for cols in (['Артикул','Несуществующий'],['Артикул','Артикул'],['Артикул']):
+                    prepare_csv(src,cols,';')
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#csvControls').is_hidden() and page.locator('#csvDownload').is_disabled()
+                assert not csv_api,csv_api
+                context.remove_listener('request',csv_track)
+                print('PASS selected CSV formula-like text/format/date/hidden rows/ambiguous headers blocked and no API',mobile)
+
                 # Independent exact whole-row deduplication with every source coordinate.
                 dedup_api=[]
                 def dedup_track(req):
@@ -1864,3 +1935,4 @@ def main():
         except subprocess.TimeoutExpired:server.kill()
         print(server.stdout.read().decode(errors='replace')[-1000:]);state_tmp.cleanup()
 if __name__=='__main__':main()
+

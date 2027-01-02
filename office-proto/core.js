@@ -993,7 +993,7 @@ async function process(kind,input,settings,signal){
  else if(kind==='pdfmerge'||kind==='pdfsplit'||kind==='pdfrotate')result=await pdfPages(kind,files,settings,signal);
  else if(kind==='batch')result=await patchBatch(files,settings,signal);
  else if(kind==='pptx')result=await pptxFromTable(files,settings,signal);
- else if(kind==='audit'||kind==='dedup')result=await excelAudit(files,settings,signal,kind);
+ else if(kind==='audit'||kind==='dedup'||kind==='csvout')result=await excelAudit(files,settings,signal,kind);
  else fail('Услуга ещё не включена.');
  checkAbort(signal);result.inputHash=inputHash;result.outputHash=await hash(result.bytes);if(result.freeAudit){assert(result.auditXlsxBytes instanceof Uint8Array,'Excel-отчёт не сформирован.');result.auditXlsxHash=await hash(result.auditXlsxBytes);}checkAbort(signal);return result;
 }
@@ -1013,7 +1013,39 @@ function computeSuggestions(files){ const a=sheetsOf(files[0],0),b=sheetsOf(file
  out.sort((x,y)=>Number(y.likely)-Number(x.likely)||y.overlap-x.overlap||x.name.localeCompare(y.name,'ru'));
  return out;
 }
-function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit-suggest')return auditSuggestions(files);if(kind==='audit')return auditReport(files,settings);if(kind==='dedup')return deduplicateRows(files);fail('Неизвестная табличная операция.');}
+
+// CSV is a text interchange format, not XLSX. Refuse lossy formats and executable-looking
+// text, keep every source row (even when all selected cells are empty), preserve order.
+function selectedCSV(files,settings){
+ assert(files.length===1&&/\.xlsx$/i.test(files[0].name),'Выберите один XLSX.');
+ const tables=sheetsOf(files[0],0);assert(tables.length===1,'Нужен один видимый лист.');
+ const t=tables[0],headers=t.header.map(c=>c.v),selected=settings?.columns,sep=settings?.separator;
+ assert(Array.isArray(selected)&&selected.length>=2&&selected.length<=10&&selected.every(x=>typeof x==='string'&&x.length>0)&&new Set(selected).size===selected.length,'Укажите 2–10 разных точных заголовков в нужном порядке.');
+ assert(sep===';'||sep===',','Выберите разделитель CSV.');
+ const idx=selected.map(x=>{const i=headers.indexOf(x);assert(i>=0,'Не найден точный заголовок «'+x+'».');return i});
+ assert(!t.blank.length,'Полностью пустые строки исходника: '+t.blank.join(', ')+'. Уточните диапазон, чтобы не пропустить строки.');
+ const value=(c,at)=>{
+  if(empty(c))return '';
+  assert(!c.z,'Форматированное число или дата '+at+': нужен обычный формат General; CSV не сохраняет оформление.');
+  if(c.t==='n'){const x=String(c.v);assert(Math.abs(c.v)<=1e12&&/^-?\d+(?:\.\d{1,6})?$/.test(x),'Число '+at+' вне точного поддерживаемого десятичного диапазона.');return x}
+  if(c.t==='b')return c.v?'TRUE':'FALSE';
+  assert(c.t==='s','Неподдерживаемый тип '+at+'.');
+  const v=c.v;
+  assert(!/^[\s\uFEFF]*[=+\-@＝＋－＠]/u.test(v)&&!/^\s*[\x00-\x1f]/.test(v)&&!/[\u202a-\u202e\u2066-\u2069]/u.test(v),'Потенциально исполняемый или управляющий текст '+at+'; CSV остановлен без изменения значения.');
+  return v;
+ };
+ const make=(values,row)=>idx.map(i=>value(values[i],XLSX.utils.encode_cell({r:row-1,c:i})));
+ const rows=[make(t.header,1),...t.rows.map(r=>make(r.values,r.row))];
+ const q=v=>'"'+v.replace(/"/g,'""')+'"';
+ const raw='\uFEFF'+rows.map(r=>r.map(q).join(sep)).join('\r\n')+'\r\n';
+ const bytes=new TextEncoder().encode(raw);assert(bytes.length<=5*1024*1024,'CSV больше 5 МБ.');
+ // Separate state-machine parser; compare each character, including quotes, delimiters
+ // and internal line breaks. CSV cannot preserve Excel's cell type metadata.
+ const reread=parseCSV(bytes).map(r=>r.map(c=>c?.v??''));
+ assert(same(rows,reread),'Контрольное чтение CSV не совпало по значениям и порядку.');
+ return {bytes,name:'Колонки — '+safeName(files[0].name.replace(/\.xlsx$/i,''))+'.csv',mime:'text/csv;charset=utf-8',freeCsv:true,report:['Выбрано '+idx.length+' из '+headers.length+' столбцов в указанном порядке; строк данных: '+t.rows.length+'.','Полное обратное чтение CSV совпало со всеми выбранными текстовыми значениями, включая кавычки, разделители, нули и пустые выделенные ячейки.','UTF-8 с BOM, разделитель '+(sep===';'?'точка с запятой':'запятая')+', перенос записи CRLF. Числа General записаны десятичным текстом, TRUE/FALSE — текстом.','CSV не хранит типы и оформление Excel. Для сохранения ведущих нулей при открытии в Excel используйте импорт текста и назначьте тип столбца «Текст». Не открывайте двойным щелчком для контроля. Исходник не изменён.'],preview:[{name:'Все выбранные строки и столбцы',rows}]};
+}
+function spreadsheetCompute(kind,files,settings){if(kind==='merge')return merge(files);if(kind==='reconcile')return reconcile(files,settings);if(kind==='suggest')return computeSuggestions(files);if(kind==='audit-suggest')return auditSuggestions(files);if(kind==='audit')return auditReport(files,settings);if(kind==='dedup')return deduplicateRows(files);if(kind==='csvout')return selectedCSV(files,settings);fail('Неизвестная табличная операция.');}
 // Business documents: only explicitly labelled source fields and explicit placeholder tokens.
 const BUSINESS_FIELDS={
  name:'Наименование',inn:'ИНН',kpp:'КПП',ogrn:'ОГРН / ОГРНИП',address:'Юридический адрес',
@@ -1341,3 +1373,4 @@ async function businessPrepare(template,values,signal,assignments=null,invoice=n
 
 globalThis.OfficeQA={process,hash,zipGuard,suggestKeys,suggestAuditRules,spreadsheetCompute,ocrWorkbook,pptTable,businessRead,businessPrepare,inspectWordCells,businessFields:BUSINESS_FIELDS,businessManual:BUSINESS_MANUAL,invoiceCalculate};
 })();
+
