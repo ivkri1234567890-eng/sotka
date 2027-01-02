@@ -1895,8 +1895,8 @@ def main():
                 fs.locator('[data-field=values]').fill('Новый')
                 assert page.locator('#auditXlsxDownload').is_hidden()
                 print('PASS 499 rows exact allowed text list, case whitespace zero prefixes literal formula-like text, independent counts, no source change',mobile)
-                for vals,col in [('', 'Статус'),('Новый\n\nЗакрыт','Статус'),('Новый\nНовый','Статус'),('\n'.join(str(i) for i in range(11)),'Статус'),('a'*81,'Статус'),('Новый','Нет такого')]:
-                    list_setup(vals,col);page.locator('#run').click()
+                for list_values,col in [('', 'Статус'),('Новый\n\nЗакрыт','Статус'),('Новый\nНовый','Статус'),('\n'.join(str(i) for i in range(11)),'Статус'),('a'*81,'Статус'),('Новый','Нет такого')]:
+                    list_setup(list_values,col);page.locator('#run').click()
                     expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
                     assert page.locator('#auditXlsxDownload').is_hidden()
                 list_setup('Новый\nЗакрыт');page.locator('#addAuditRule').click()
