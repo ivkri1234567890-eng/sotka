@@ -1904,8 +1904,39 @@ def main():
                 fs.locator('[data-field=a]').fill('Статус');fs.locator('[data-field=values]').fill('Закрыт\nНовый')
                 page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*повторяется'),timeout=45000)
                 assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
-                context.remove_listener('request',rule_track)
                 print('PASS invalid text lists, duplicates and reordered duplicate rules refused, no checkout/API',mobile)
+
+                # Pasting a column copied from Excel often ends in a line separator.
+                # One terminal separator is not a value; no trimming of individual values.
+                fs=list_setup('\n'.join(allowed)+'\n');page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                assert page.title()=='Рабочий офис — QA 0.36' and 'QA 0.36' in page.locator('.badge').inner_text()
+                with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                wb2=load_workbook(dest);control2=dict(list(wb2['Контроль'].values)[1:])
+                assert [control2[k+' 1'] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==counts
+                assert list(wb2['Замечания'].values)[1:]==rows
+                assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc
+                fs.locator('[data-field=values]').fill('Новый\n')
+                assert page.locator('#auditXlsxDownload').is_hidden()
+                print('PASS pasted exact text list with one final newline, 499 rows invariant, source SHA and stale protection, visible QA version',mobile)
+
+                # The tenth item plus a trailing separator is valid; double separator,
+                # leading/inner blank and whitespace-only lines still fail closed.
+                ten=allowed+['extra1','extra2','extra3','extra4']
+                list_setup('\r\n'.join(ten)+'\r\n');page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                for bad in ['Новый\n\n','\nНовый','Новый\n   ','Новый\n\nЗакрыт','\n','\n'.join(ten+['11'])+'\n']:
+                    list_setup(bad);page.locator('#run').click()
+                    expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                    assert page.locator('#auditXlsxDownload').is_hidden()
+                list_setup('Новый\nЗакрыт\n');page.locator('#addAuditRule').click()
+                fs=page.locator('#auditRules fieldset').nth(1);fs.locator('select').select_option('text_list')
+                fs.locator('[data-field=a]').fill('Статус');fs.locator('[data-field=values]').fill('Закрыт\nНовый')
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:.*повторяется'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS ten list entries plus final delimiter, blank controls and equivalent duplicate refusal, no API',mobile)
 
                 # Selected-column CSV: independent Python csv.reader, lexical preservation,
                 # explicit column order/format, no charge and no stale result.

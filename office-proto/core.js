@@ -816,7 +816,8 @@ function auditRules(t,headers,settings,add,missing){
   }
   if(listed){
    assert(typeof r.values==='string'&&r.values.length<=820,'Укажите допустимые значения (1–10 строк, до 80 символов каждая).');
-   allowed=r.values.split(/\r?\n/);
+   // A pasted Excel/text list may end with one record separator. Keep every value exact.
+   allowed=r.values.replace(/\r?\n$/,'').split(/\r?\n/);
    assert(allowed.length>=1&&allowed.length<=10&&allowed.every(x=>x.length>=1&&x.length<=80&&x.trim()&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/u.test(x)),'Укажите 1–10 непустых значений по одному на строку, до 80 символов.');
    assert(new Set(allowed).size===allowed.length,'Допустимые значения повторяются.');
    allowed.sort();
