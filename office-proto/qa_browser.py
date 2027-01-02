@@ -1747,6 +1747,59 @@ def main():
                 context.remove_listener('request',rule_track)
                 print('PASS ambiguous or absent total label, internal blank, invalid tolerance refused, no API',mobile)
 
+                # Explicit column types: no coercion, blanks skipped by type rule;
+                # required-field check remains independent, exact source coordinates.
+                context.on('request',rule_track)
+                src=p/'audit-types.xlsx'
+                w=Workbook();sh=w.active;sh.append(['Код','Количество','Артикул','Флаг'])
+                sh.append(['1',12,'00012',True])
+                sh.append(['2','012',12,'TRUE'])
+                sh.append(['3',0,'  ',False])
+                sh.append(['4',None,None,None])
+                sh.append(['5',10,'=not-a-formula',0]);sh['C6'].data_type='s';sh['B6'].number_format='0.00'
+                for i in range(6,500):sh.append([str(i),-0.125,'000'+str(i),bool(i%2)])
+                w.save(src);hsrc=hashlib.sha256(src.read_bytes()).hexdigest()
+                audit_setup(src,'Код','Количество\nАртикул\nФлаг')
+                page.locator('#rulesDetails summary').click()
+                rules=[('type_number','Количество',1),('type_text','Артикул',2),('type_boolean','Флаг',3)]
+                for j,(typ,col,_) in enumerate(rules):
+                    if j:page.locator('#addAuditRule').click()
+                    fs=page.locator('#auditRules fieldset').nth(j)
+                    fs.locator('select').select_option(typ);fs.locator('[data-field=a]').fill(col)
+                    assert fs.locator('[data-field=b]').is_hidden() and fs.locator('[data-field=c]').is_hidden()
+                page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Результат подготовлен'),timeout=45000)
+                with page.expect_download() as ev:page.locator('#auditXlsxDownload').click()
+                dest=folder/ev.value.suggested_filename;ev.value.save_as(dest)
+                wb=load_workbook(dest);control=dict(list(wb['Контроль'].values)[1:])
+                sh=load_workbook(src).active;expected=[];counts=[]
+                for typ,col,ci in rules:
+                    ok=bad=skip=0
+                    for row in sh.iter_rows(min_row=2):
+                        c=row[ci];v=c.value
+                        if v is None or isinstance(v,str) and not v.strip():skip+=1;continue
+                        valid=(type(v) in (int,float) and c.number_format=='General' if typ=='type_number' else type(v) is str if typ=='type_text' else type(v) is bool)
+                        if valid:ok+=1
+                        else:bad+=1;expected.append((c.coordinate,col))
+                    counts.append([ok,bad,0,skip])
+                got=sorted((r[1],r[3]) for r in list(wb['Замечания'].values)[1:] if r[2]=='Несоответствие типа')
+                assert got==sorted(expected),(got,expected)
+                for j,ct in enumerate(counts,1):
+                    assert [control[k+' '+str(j)] for k in ('Верно','Нарушено','Не проверено','Не применимо')]==ct
+                assert hashlib.sha256(src.read_bytes()).hexdigest()==hsrc and page.locator('#checkoutControls').is_hidden()
+                page.locator('#auditRules fieldset').first.locator('[data-field=a]').fill('Нет такого')
+                assert page.locator('#auditXlsxDownload').is_hidden()
+                print('PASS 499 rows explicit types independent openpyxl, no conversion, blank and required checks independent, stale invalidation',mobile)
+                page.locator('#run').click()
+                expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_hidden()
+                fs=page.locator('#auditRules fieldset').first
+                fs.locator('select').select_option('type_text');fs.locator('[data-field=a]').fill('Артикул')
+                page.locator('#run').click();expect(page.locator('#status')).to_have_text(re.compile(r'^Остановлено:'),timeout=45000)
+                assert page.locator('#auditXlsxDownload').is_hidden() and not rule_api
+                context.remove_listener('request',rule_track)
+                print('PASS unknown and duplicate type rules refused; no checkout/API',mobile)
+
                 # Selected-column CSV: independent Python csv.reader, lexical preservation,
                 # explicit column order/format, no charge and no stale result.
                 csv_api=[]

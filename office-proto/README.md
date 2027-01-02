@@ -89,3 +89,6 @@ One visible XLSX sheet A1, 2–10 named columns in explicit order, up to 500 dat
 
 ### QA 0.32 — guided Excel requisites
 In ordinary single-sheet XLSX forms, offer only exact party-qualified Russian text labels (e.g. «ИНН продавца») or narrow explicit document labels, with an existing styled, visible, blank cell immediately to the right. Generic «ИНН» is not assigned to either party. Duplicate recognized fields, occupied/missing/unstyled/hidden targets, markers, formulas and unsupported sheet features stop the suggestion. Read-only address/key preview, explicit map confirmation, rederive the map from the same file before applying the existing byte-preserving patch, independent output verification. Manual Excel mapping remains available for other layouts. Synthetic browser QA reopens the actual download with openpyxl; no production release, payments or external API.
+
+### QA 0.33 — явная проверка типа столбца XLSX
+Новые правила: число General, текст, логическое TRUE/FALSE. Без преобразования, даты/денежные и иные не-General числовые форматы не принимаются как General; пустые значения пропускаются правилом типа, отдельно проверяются обязательными полями. Точный заголовок, координаты, полный XLSX/TXT отчёт, повторяющееся правило блокируется. Исходник не меняется. Только QA.

@@ -798,8 +798,11 @@ function auditRules(t,headers,settings,add,missing){
   return (neg?'-':'')+(v/scale).toString()+(frac?'.'+frac:'');
  }
  const ids=new Set();const rules=raw.map((r,i)=>{
-  assert(r&&typeof r==='object'&&['mul','sum','sub','le','ge','nonneg','required_if','column_total'].includes(r.type),'Неизвестное правило '+(i+1)+'.');
+  assert(r&&typeof r==='object'&&['mul','sum','sub','le','ge','nonneg','required_if','column_total','type_number','type_text','type_boolean'].includes(r.type),'Неизвестное правило '+(i+1)+'.');
   const col=h=>{assert(typeof h==='string'&&headers.includes(h),'Правило '+(i+1)+': неизвестный заголовок «'+String(h||'')+'».');return headers.indexOf(h)};
+  const typed=['type_number','type_text','type_boolean'].includes(r.type);
+  const expectedType={type_number:'n',type_text:'s',type_boolean:'b'}[r.type];
+  const typeLabel={n:'число General',s:'текст',b:'логическое TRUE/FALSE'}[expectedType];
   const a=col(r.a),arith=['mul','sum','sub'].includes(r.type),cmp=['le','ge'].includes(r.type),cond=r.type==='required_if',total=r.type==='column_total';
   let b=-1,c=-1,tol=0n,literal='';
   if(arith||cmp)b=col(r.b);
@@ -809,8 +812,8 @@ function auditRules(t,headers,settings,add,missing){
   if(cond||total){assert(typeof r.b==='string'&&r.b.length>=1&&r.b.length<=80&&!/[\x00-\x1f\x7f]/u.test(r.b)&&r.b.trim(),'Укажите текст условия (до 80 символов).');literal=r.b;}
   const id=JSON.stringify([r.type,a,b,c,tol.toString(),literal]);assert(!ids.has(id),'Одинаковое правило повторяется.');ids.add(id);
   const op={mul:'×',sum:'+',sub:'−',le:'≤',ge:'≥'}[r.type];
-  const label=total?'Итог столбца '+headers[c]+' (последняя строка: '+headers[a]+' = «'+literal+'», допуск '+fmt(tol)+')':arith?headers[a]+' '+op+' '+headers[b]+' = '+headers[c]+' (допуск '+fmt(tol)+')':cmp?headers[a]+' '+op+' '+headers[b]:cond?'Если '+headers[a]+' = «'+literal+'», '+headers[c]+' заполнено':headers[a]+' ≥ 0';
-  return {i:i+1,type:r.type,a,b,c,tol,literal,label,arith,cmp,cond,total,ok:0,failed:0,unverified:0,skipped:0};
+  const label=typed?'Тип столбца '+headers[a]+': '+typeLabel+' (пустые отдельно)':total?'Итог столбца '+headers[c]+' (последняя строка: '+headers[a]+' = «'+literal+'», допуск '+fmt(tol)+')':arith?headers[a]+' '+op+' '+headers[b]+' = '+headers[c]+' (допуск '+fmt(tol)+')':cmp?headers[a]+' '+op+' '+headers[b]:cond?'Если '+headers[a]+' = «'+literal+'», '+headers[c]+' заполнено':headers[a]+' ≥ 0';
+  return {i:i+1,type:r.type,a,b,c,tol,literal,label,arith,cmp,cond,total,typed,expectedType,typeLabel,ok:0,failed:0,unverified:0,skipped:0};
  });
  const scalar=x=>x&&x.t==='n'&&!x.z?decimal(x.v):null;
  const loc=(row,col)=>XLSX.utils.encode_cell({r:row-1,c:col});
@@ -832,6 +835,14 @@ function auditRules(t,headers,settings,add,missing){
   const detail='Правило '+r.i+': '+r.label+'. ';
   const unknown=(col,msg)=>{r.unverified++;add(row.row,col,'Правило не проверено',detail+msg)};
   const violation=(col,msg)=>{r.failed++;add(row.row,col,r.arith?'Арифметическая ошибка':'Логическая ошибка',detail+msg)};
+  if(r.typed){
+   const x=v[r.a];
+   if(missing(x)){r.skipped++;continue;}
+   const valid=x.t===r.expectedType&&(x.t!=='n'||!x.z);
+   if(valid)r.ok++;
+   else {r.failed++;const actual=x.t==='n'&&x.z?'число с форматированием (не General)':({n:'число General',s:'текст',b:'логическое TRUE/FALSE'}[x.t]||'неизвестно');add(row.row,r.a,'Несоответствие типа',detail+'Ожидалось: '+r.typeLabel+'; фактически: '+actual+'. Без преобразования.');}
+   continue;
+  }
   if(r.cond){
    const x=v[r.a];if(missing(x)||x.t!=='s'){unknown(r.a,'Условие требует непустой текст.');continue;}
    if(x.v!==r.literal){r.skipped++;continue;}
